@@ -1,0 +1,1472 @@
+import * as E from './engine.js';
+import { pieceSVG, pieceURL, loadPieces, badgeSVG, ICON, PIECE_KEYS, BADGES } from './pieces.js';
+import { initSound, play, playAny, menuMusic, soundState, setVolume, setMuted, setMusic, setNoVoices } from './sound.js';
+
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const COLORS = ['#f4f4f4', '#4a4a4a', '#e5484d', '#3e8ed0', '#f5c518', '#9b5de5', '#f28a2e', '#1fb5a8', '#ff6fa8', '#a0693a', '#9ad84b', '#00c2e0'];
+const ru = (n, a, b, c) => { const m = n % 100, d = n % 10; return m > 10 && m < 20 ? c : d === 1 ? a : d > 1 && d < 5 ? b : c; };
+const ic = (name, cls = '') => `<i class="${cls}">${ICON[name]}</i>`;
+const fillIcons = root => root.querySelectorAll('[data-icon]').forEach(el => { if (!el.innerHTML) el.innerHTML = ICON[el.dataset.icon] || ''; });
+
+// ======================= СОСТОЯНИЕ КЛИЕНТА =======================
+let ws = null, me = null, code = null, room = null, S = null;
+let clocks = {}, running = false, clockRef = 0, turnCur = null;
+let marks = [];
+let mode = null, sel = null, buyKind = 0, pending = false, dropTo = null, popEl = null;
+let calm = false;   // режим «меньше анимаций» убран из интерфейса
+let s = 38;
+const N = 20;
+const pcs = new Map(), pws = new Map(), lts = new Map(), wls = new Map(), sts = new Map();
+let aimAt = null, premove = null;   // премув: { t: 'pc'|'pw', id, x, y }
+const canPlan = () => S && !S.over && myP()?.alive && !canAct();
+let Q = Promise.resolve();
+const enqueue = f => { Q = Q.then(f).catch(e => console.error(e)); };
+const myP = () => S && me ? E.player(S, me) : null;
+const canAct = () => S && !S.over && running && turnCur === me && myP()?.alive && !pending;
+const colorOf = id => (S && E.player(S, id)?.color) || '#999';
+const isAlly = id => S && me && E.ally(S, id, me);
+const teamChip = t => t == null ? '' : `<span class="team t${t}">${E.TEAM_NAMES[t]}</span>`;
+const coins = p => p.blocks == null ? '?' : p.blocks;
+
+let token = sessionStorage.getItem('ca.token');
+if (!token) { token = Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2); sessionStorage.setItem('ca.token', token); }
+
+// ======================= ВЕРХ: ЗВУК =======================
+function initTop() {
+  const st = soundState();
+  $('vol').value = st.vol; $('chkMusic').checked = st.musicOn; $('chkVoices').checked = st.noVoices;
+  const btn = $('btnSound');
+  const upd = () => { btn.innerHTML = soundState().muted ? ICON.mute : ICON.sound; };
+  upd();
+  btn.onclick = () => { setMuted(!soundState().muted); upd(); };
+  $('vol').oninput = e => setVolume(+e.target.value);
+  $('chkMusic').onchange = e => setMusic(e.target.checked);
+  $('chkVoices').onchange = e => setNoVoices(e.target.checked);
+}
+
+// ======================= ГЛАВНАЯ =======================
+function initHome() {
+  const hb = $('homeBoard');
+  const deco = { 9: ['knight', 2], 12: ['queen', 3], 18: ['king', 0], 21: ['rook', 4], 27: ['bishop', 5], 33: ['pawn', 2, 4], 36: ['king', 7], 42: ['pawn', 3, 2], 45: ['knight', 6], 50: ['pawn', 4, 1], 53: ['bishop', 1], 58: ['pawn', 7, 3], 61: ['rook', 8] };
+  let html = '';
+  for (let i = 0; i < 64; i++) {
+    const x = i % 8, y = i >> 3, d = deco[i];
+    html += `<div class="c" style="background:${(x + y) % 2 ? 'var(--dark)' : 'var(--light)'}">${d ? pieceSVG(d[0], COLORS[d[1]]) : ''}${d && d[2] ? `<div style="position:absolute;width:40%;height:40%;right:-8%;top:-8%;z-index:2">${badgeSVG(d[2])}</div>` : ''}</div>`;
+  }
+  hb.innerHTML = html;
+  $('nickHome').value = localStorage.getItem('ca.name') || '';
+  $('nickHome').oninput = e => localStorage.setItem('ca.name', e.target.value.trim());
+  $('btnCreate').onclick = async () => {
+    if (!saveNickFromHome()) return;
+    const r = await (await fetch('/api/new')).json();
+    go(r.code);
+  };
+  const join = () => { const c = $('codeInput').value.trim().toUpperCase(); if (!/^[A-Z0-9]{6}$/.test(c)) return toast('Код комнаты — 6 символов', 'err'); if (!saveNickFromHome()) return; go(c); };
+  $('btnJoin').onclick = join;
+  $('codeInput').onkeydown = e => { if (e.key === 'Enter') join(); };
+  fillIcons(document.body);
+}
+function saveNickFromHome() {
+  const n = $('nickHome').value.trim();
+  if (!n) { toast('Введи ник', 'err'); $('nickHome').focus(); return false; }
+  localStorage.setItem('ca.name', n); return true;
+}
+function go(c) { history.pushState({}, '', '/r/' + c); route(); }
+function route() {
+  const m = location.pathname.match(/^\/r\/([A-Za-z0-9]{6})$/);
+  if (m) enterRoom(m[1].toUpperCase());
+  else { $('home').classList.remove('hidden'); $('room').classList.add('hidden'); menuMusic(true); if (ws) { ws.onclose = null; ws.close(); ws = null; } }
+}
+addEventListener('popstate', route);
+
+// ======================= СОЕДИНЕНИЕ =======================
+function enterRoom(c) {
+  code = c;
+  $('home').classList.add('hidden'); $('room').classList.remove('hidden');
+  layout();
+  if (!localStorage.getItem('ca.name')) return askName();
+  connect();
+}
+function askName() {
+  modal(`<div class="mhead"><h2>Вход в комнату ${esc(code)}</h2><p>Как тебя называть?</p></div>
+    <div class="mbody"><div class="field"><label>Ник</label><input id="mNick" maxlength="16" autofocus></div></div>
+    <div class="mfoot"><button class="btn big green" id="mOk">Войти</button></div>`);
+  const ok = () => { const n = $('mNick').value.trim(); if (!n) return; localStorage.setItem('ca.name', n); closeModal(); connect(); };
+  $('mOk').onclick = ok; $('mNick').onkeydown = e => { if (e.key === 'Enter') ok(); };
+  setTimeout(() => $('mNick').focus(), 50);
+}
+function connect() {
+  ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws');
+  ws.onopen = () => send({ t: 'join', code, token, name: localStorage.getItem('ca.name'), color: localStorage.getItem('ca.color') });
+  ws.onmessage = e => onMsg(JSON.parse(e.data));
+  ws.onclose = ev => { if (ev.code === 4000) return; toast('Связь потеряна, переподключаюсь…', 'warn'); setTimeout(() => { if (code) connect(); }, 1500); };
+}
+const send = o => { if (ws && ws.readyState === 1) ws.send(JSON.stringify(o)); };
+
+function onMsg(m) {
+  switch (m.t) {
+    case 'welcome': me = m.you; break;
+    case 'room': room = m; if (room.phase === 'lobby') { menuMusic(true); if (!S) showLobbyBanner(); } renderPanel(); renderCards(); renderPlayersTab(); break;
+    case 'chatlog': $('chatList').innerHTML = ''; m.items.forEach(i => addChat(i, true)); break;
+    case 'chat': addChat(m.item); break;
+    case 'marks': marks = m.marks; renderMarks(m); break;
+    case 'admin_ok': toast(m.msg); if (m.sqs) setTimeout(() => { for (const [x, y] of m.sqs) { const d = document.createElement('div'); d.className = 'hl flash'; d.style.transform = T(x, y); $('layerHl').appendChild(d); setTimeout(() => d.remove(), 1600); } }, 400); break;
+    case 'error': pending = false; play('illegal'); toast(m.msg, 'err'); renderPanel(); break;
+    case 'kicked': toast('Хозяин убрал тебя из комнаты', 'err'); code = null; history.pushState({}, '', '/'); route(); break;
+    case 'start': enqueue(() => onStart(m)); break;
+    case 'state': enqueue(() => { S = m.state; clocks = m.clocks; running = m.running; clockRef = performance.now(); turnCur = running ? E.currentId(S) : null; menuMusic(false); hideBanner(); applyState(); }); break;
+    case 'events': enqueue(() => onEvents(m)); break;
+    case 'turn': enqueue(() => onTurn(m)); break;
+    case 'over': enqueue(() => onOver(m)); break;
+    case 'lobby': enqueue(() => { marks = []; renderMarks(); S = null; running = false; turnCur = null; clearBoard(); closeModal(); showLobbyBanner(); menuMusic(true); renderAll(); }); break;
+  }
+}
+
+// ======================= РАЗМЕТКА ДОСКИ =======================
+function layout() {
+  const h = innerHeight - 48 - 28 - 2 * 56, w = innerWidth - 430 - 22 - 40;
+  s = Math.max(22, Math.floor(Math.min(h, w) / N));
+  $('board').style.setProperty('--s', s + 'px');
+  const cv = $('fx'), dpr = devicePixelRatio || 1;
+  cv.width = N * s * dpr; cv.height = N * s * dpr; cv.getContext('2d').setTransform(dpr, 0, 0, dpr, 0, 0);
+  if (!$('squares').children.length) buildSquares();
+  if (S) placeAll();
+  updateView(true);
+}
+addEventListener('resize', () => { if (code) layout(); });
+function buildSquares() {
+  const files = 'abcdefghijklmnopqrst';
+  let html = '';
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+    html += `<div class="sq ${(x + y) % 2 ? 'd' : 'l'}" data-x="${x}" data-y="${y}"></div>`;
+  }
+  $('squares').innerHTML = html;
+  relabel(0, N - 1);
+  void files;
+}
+function relabel(minX, maxY) {
+  const files = 'abcdefghijklmnopqrst';
+  $('squares').querySelectorAll('.cr,.cf').forEach(e => e.remove());
+  for (let y = 0; y < N; y++) sqEl(minX, y).insertAdjacentHTML('beforeend', `<span class="cr">${N - y}</span>`);
+  for (let x = 0; x < N; x++) sqEl(x, maxY).insertAdjacentHTML('beforeend', `<span class="cf">${files[x]}</span>`);
+}
+// ---------- вид: камера приближается к живой части доски ----------
+let view = { k: 1, ox: 0, oy: 0 };
+function updateView(instant) {
+  let minX = N, maxX = -1, minY = N, maxY = -1;
+  if (S) for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) if (S.cells[y * N + x] !== 0) { if (x < minX) minX = x; if (x > maxX) maxX = x; if (y < minY) minY = y; if (y > maxY) maxY = y; }
+  if (maxX < 0) { minX = 0; maxX = N - 1; minY = 0; maxY = N - 1; }
+  const span = Math.max(maxX - minX, maxY - minY) + 1;
+  const nv = { k: N / span, ox: minX - (span - (maxX - minX + 1)) / 2, oy: minY - (span - (maxY - minY + 1)) / 2 };
+  const key = nv.k + ',' + nv.ox + ',' + nv.oy;
+  if (view.key !== key) relabel(minX, maxY);
+  const w = $('world');
+  if (instant) { w.style.transition = 'none'; requestAnimationFrame(() => { w.style.transition = ''; }); }
+  w.style.transform = `scale(${nv.k}) translate(${-nv.ox * s}px,${-nv.oy * s}px)`;
+  w.style.setProperty('--k', nv.k);
+  view = { ...nv, key };
+}
+const toGrid = (ev, rect) => { const wx = (ev.clientX - rect.left) / view.k + view.ox * s, wy = (ev.clientY - rect.top) / view.k + view.oy * s; return { wx, wy, gx: Math.floor(wx / s), gy: Math.floor(wy / s) }; };
+const sqEl = (x, y) => $('squares').children[y * N + x];
+const T = (x, y) => `translate(${x * s}px,${y * s}px)`;
+
+// ======================= ОБЪЕКТЫ НА ДОСКЕ =======================
+function makePiece(pc) {
+  const el = document.createElement('div');
+  el.className = 'obj pc'; el.style.setProperty('--c', colorOf(pc.owner));
+  el.innerHTML = `<div class="body"></div><div class="tag"><span class="nm">${esc(E.player(S, pc.owner)?.name)}</span></div>`;
+  el.dataset.pid = pc.id;
+  el.addEventListener('pointerdown', onObjPointer);
+  $('layerObj').appendChild(el);
+  const o = { el, body: el.querySelector('.body'), kind: -1, x: pc.x, y: pc.y, owner: pc.owner };
+  pcs.set(pc.id, o);
+  return o;
+}
+function updPiece(o, pc) {
+  if (o.kind !== pc.kind) { o.body.innerHTML = pieceSVG(PIECE_KEYS[pc.kind], colorOf(pc.owner)); o.kind = pc.kind; }
+  o.x = pc.x; o.y = pc.y;
+  o.el.style.transform = T(pc.x, pc.y); o.el.style.zIndex = 10 + pc.y * 2;
+  const p = E.player(S, pc.owner);
+  o.el.classList.toggle('mine', pc.owner === me);
+  o.el.classList.toggle('doom1', p.doom === 1); o.el.classList.toggle('doom2', p.doom >= 2);
+  o.el.querySelector('.nm').style.background = pc.owner === me ? '#4b6b2d' : '';
+  let bd = o.el.querySelector('.badge');
+  if (pc.brilliant && !bd) { bd = document.createElement('div'); bd.className = 'badge'; bd.innerHTML = badgeSVG(4); o.el.appendChild(bd); }
+  else if (!pc.brilliant && bd) bd.remove();
+}
+function makePawn(w) {
+  const el = document.createElement('div');
+  el.className = 'obj pw'; el.dataset.id = w.id;
+  el.innerHTML = `<div class="body">${pieceSVG('pawn', colorOf(w.owner))}</div><div class="badge"></div>`;
+  el.addEventListener('pointerdown', onObjPointer);
+  $('layerObj').appendChild(el);
+  const o = { el, badge: el.querySelector('.badge'), level: 0, owner: w.owner, x: w.x, y: w.y };
+  pws.set(w.id, o);
+  return o;
+}
+function updPawn(o, w) {
+  if (o.level !== w.level) { o.badge.innerHTML = badgeSVG(w.level); o.level = w.level; }
+  o.x = w.x; o.y = w.y;
+  o.el.style.transform = T(w.x, w.y); o.el.style.zIndex = 9 + w.y * 2;
+  const p = E.player(S, w.owner);
+  o.el.classList.toggle('mine', w.owner === me);
+  o.el.classList.toggle('doom1', p.doom === 1); o.el.classList.toggle('doom2', p.doom >= 2);
+}
+function makeWall(w) {
+  const el = document.createElement('div');
+  el.className = 'obj wl'; el.style.setProperty('--c', colorOf(w.owner));
+  el.innerHTML = '<div class="stone"><i></i></div>';
+  $('layerObj').appendChild(el);
+  const o = { el, owner: w.owner, x: w.x, y: w.y };
+  wls.set(w.id, o);
+  return o;
+}
+function updWall(o, w) {
+  o.x = w.x; o.y = w.y;
+  o.el.style.transform = T(w.x, w.y); o.el.style.zIndex = 8 + w.y * 2;
+  o.el.classList.toggle('cracked', w.hp < (S.cfg.wallHp || 2));
+  o.el.classList.toggle('mine', w.owner === me);
+}
+function makeStruct(st) {
+  const el = document.createElement('div');
+  el.className = 'obj st ' + st.type; el.dataset.sid = st.id; el.style.setProperty('--c', colorOf(st.owner));
+  el.innerHTML = `<div class="plate"></div><div class="body">${pieceSVG(st.type, colorOf(st.owner))}</div>${st.type === 'aa' ? '<div class="zone"></div>' : st.type === 'silo' ? '<div class="cd"></div>' : ''}`;
+  el.addEventListener('pointerdown', onStructPointer);
+  $('layerObj').appendChild(el);
+  const o = { el, owner: st.owner, type: st.type, x: st.x, y: st.y };
+  sts.set(st.id, o);
+  return o;
+}
+function updStruct(o, st) {
+  o.x = st.x; o.y = st.y;
+  o.el.style.transform = T(st.x, st.y); o.el.style.zIndex = 9 + st.y * 2;
+  o.el.classList.toggle('mine', st.owner === me);
+  const p = E.player(S, st.owner);
+  o.el.classList.toggle('doom1', p?.doom === 1); o.el.classList.toggle('doom2', p?.doom >= 2);
+  const cd = o.el.querySelector('.cd');
+  if (cd) { const w = st.ready != null && p && p.turns != null ? E.siloWait(S, st) : 0; cd.textContent = w || ''; cd.classList.toggle('on', w > 0 && isAlly(st.owner)); o.el.classList.toggle('ready', !w && st.owner === me); }
+}
+function placeAll() {
+  for (const pc of S.pieces) { const o = pcs.get(pc.id); if (o) updPiece(o, pc); }
+  for (const w of S.pawns) { const o = pws.get(w.id); if (o) updPawn(o, w); }
+  renderHl(); renderHints();
+}
+function clearBoard() {
+  for (const m of [pcs, pws, lts, wls, sts]) { for (const o of m.values()) o.el.remove(); m.clear(); }
+  $('layerHl').innerHTML = ''; $('layerHint').innerHTML = ''; $('layerScorch').innerHTML = '';
+  for (const c of $('squares').children) { c.classList.remove('void', 'warn', 'soon', 'water', 'fog'); c.querySelector('.cnt')?.remove(); }
+  closePop();
+  S_view_reset();
+}
+function S_view_reset() { const keep = S; S = null; updateView(true); S = keep; }
+function applyState() {
+  if (!S) return;
+  const warnRing = new Map(S.warn.map(w => [w.ring, w.dropRound - S.round]));
+  const vis = S.fog ? new Set(S.vis) : null;
+  $('board').classList.toggle('fogged', !!vis);
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+    const v = S.cells[y * N + x], el = sqEl(x, y), on = v === 1, r = E.ringOf(S, x, y);
+    el.classList.toggle('void', v === 0); el.classList.toggle('water', v === 2);
+    el.classList.toggle('fog', !!vis && !vis.has(y * N + x));
+    if (v === 2) {
+      el.style.setProperty('--gx', x); el.style.setProperty('--gy', y);
+      const land = (dx, dy) => { const X = x + dx, Y = y + dy; return X >= 0 && Y >= 0 && X < N && Y < N && S.cells[Y * N + X] === 1; };
+      const t = land(0, -1), r = land(1, 0), b = land(0, 1), l = land(-1, 0), sand = 'calc(var(--s) * .16)', rad = 'calc(var(--s) * .32)';
+      el.style.setProperty('--st', t ? sand : '0px'); el.style.setProperty('--sr', r ? sand : '0px');
+      el.style.setProperty('--sb', b ? sand : '0px'); el.style.setProperty('--sl', l ? sand : '0px');
+      el.style.setProperty('--rtl', t && l ? rad : '0px'); el.style.setProperty('--rtr', t && r ? rad : '0px');
+      el.style.setProperty('--rbr', b && r ? rad : '0px'); el.style.setProperty('--rbl', b && l ? rad : '0px');
+      // внутренние углы: обе стороны — вода, а по диагонали суша → песчаный «уголок», чтобы берег не обрывался
+      const inner = 'calc(var(--s) * .16)';
+      el.style.setProperty('--itl', !t && !l && land(-1, -1) ? inner : '0px'); el.style.setProperty('--itr', !t && !r && land(1, -1) ? inner : '0px');
+      el.style.setProperty('--ibr', !b && !r && land(1, 1) ? inner : '0px'); el.style.setProperty('--ibl', !b && !l && land(-1, 1) ? inner : '0px');
+    } el.style.opacity = ''; el.style.transform = '';
+    const left = v !== 0 && warnRing.has(r) ? warnRing.get(r) : 0;
+    el.classList.toggle('warn', left > 0); el.classList.toggle('soon', left > 0 && left <= 1);
+    let cnt = el.querySelector('.cnt');
+    if (left > 0) { if (!cnt) { cnt = document.createElement('span'); cnt.className = 'cnt'; el.appendChild(cnt); } if (cnt.textContent !== String(left)) { cnt.textContent = left; cnt.animate([{ transform: 'scale(1.6)', opacity: 0 }, { transform: 'scale(1)', opacity: 1 }], { duration: 350, delay: (x + y) * 8, fill: 'backwards' }); } }
+    else if (cnt) cnt.remove();
+  }
+  const ids = new Set(S.pieces.map(o => o.id));
+  for (const pc of S.pieces) updPiece(pcs.get(pc.id) || makePiece(pc), pc);
+  for (const [id, o] of pcs) if (!ids.has(id)) { o.el.remove(); pcs.delete(id); }
+  const wids = new Set(S.pawns.map(w => w.id));
+  for (const w of S.pawns) updPawn(pws.get(w.id) || makePawn(w), w);
+  for (const [id, o] of pws) if (!wids.has(id)) { o.el.remove(); pws.delete(id); }
+  const lids = new Set((S.walls || []).map(w => w.id));
+  for (const w of S.walls || []) updWall(wls.get(w.id) || makeWall(w), w);
+  for (const [id, o] of wls) if (!lids.has(id)) { o.el.remove(); wls.delete(id); }
+  const sids = new Set((S.structs || []).map(w => w.id));
+  for (const w of S.structs || []) updStruct(sts.get(w.id) || makeStruct(w), w);
+  for (const [id, o] of sts) if (!sids.has(id)) { o.el.remove(); sts.delete(id); }
+  renderScorch();
+  if (sel && !selObj()) sel = null;
+  if (mode !== 'move') for (const o of [...pcs.values(), ...pws.values()]) o.el.classList.remove('lift');
+  if (mode && !canAct() && !(mode === 'move' && canPlan())) setMode(null);
+  if (premove && !canPlan() && !canAct()) premove = null;
+  refreshTurnMarks();
+  updateView();
+  renderHl(); renderHints(); renderCards(); renderPanel(); renderPlayersTab();
+  $('phRound').textContent = S.over ? '' : `Круг ${S.round}`;
+}
+function renderScorch() {
+  const L = $('layerScorch'), have = new Map([...L.children].map(d => [d.dataset.k, d]));
+  for (const c of S.scorch || []) {
+    const k = c.x + ',' + c.y; let d = have.get(k);
+    if (!d) d = addScorch(c.x, c.y); have.delete(k);
+    d.style.opacity = Math.max(0.35, Math.min(1, (c.until - S.round) / (S.cfg.scorchRounds || 3)));
+  }
+  for (const d of have.values()) d.animate([{ opacity: d.style.opacity }, { opacity: 0 }], { duration: 600 }).finished.then(() => d.remove());
+}
+function addScorch(x, y) {
+  const L = $('layerScorch'), k = x + ',' + y;
+  let d = L.querySelector(`[data-k="${k}"]`);
+  if (d) return d;
+  d = document.createElement('div'); d.className = 'scorch'; d.dataset.k = k;
+  const r = ((x * 73 + y * 151) % 360), sc = 0.85 + ((x * 31 + y * 17) % 30) / 100;
+  d.style.transform = T(x, y); d.style.setProperty('--r', r + 'deg'); d.style.setProperty('--sc', sc);
+  L.appendChild(d); return d;
+}
+function refreshTurnMarks() {
+  const cur = S && running ? E.currentId(S) : null;
+  for (const o of pcs.values()) { o.el.classList.toggle('turn', o.owner === cur && o.kind === 0); o.el.classList.toggle('canact', o.owner === me && canAct()); }
+  for (const o of pws.values()) o.el.classList.toggle('canact', canAct() && o.owner === me);
+}
+
+// ======================= ПОДСВЕТКА И ПОДСКАЗКИ =======================
+let lastSqs = [];
+function renderHl() {
+  const L = $('layerHl'); L.innerHTML = '';
+  const add = (x, y, cls) => { const d = document.createElement('div'); d.className = 'hl ' + cls; d.style.transform = T(x, y); L.appendChild(d); return d; };
+  const last = S && S.log.length ? S.log.filter(l => l.kind !== 'kill').slice(-1)[0] : null;
+  lastSqs = last ? last.sqs : [];
+  for (const [x, y] of lastSqs) add(x, y, 'last');
+  if (S) for (const o of S.pieces) if (o.brilliant) add(o.x, o.y, 'brill');
+  if (S) for (const st of S.strikes || []) for (const [x, y] of E.strikeArea(S, st.x, st.y)) add(x, y, 'strike' + (x === st.x && y === st.y ? ' tgt' : '') + (st.owner === me ? ' own' : ''));
+  if (S && !S.over) for (const k of E.kingsInCheck(S)) add(k.x, k.y, 'check');
+  const sp = selObj();
+  if (mode === 'move' && sp) add(sp.x, sp.y, canAct() ? 'sel' : 'premove');
+  if (premove && S) {
+    const o = premove.t === 'pw' ? S.pawns.find(w => w.id === premove.id) : S.pieces.find(q => q.id === premove.id);
+    if (o) { add(o.x, o.y, 'premove'); const g = add(premove.x, premove.y, 'premove ghost'); g.innerHTML = pieceSVG(premove.t === 'pw' ? 'pawn' : PIECE_KEYS[o.kind], myP()?.color || '#fff'); }
+  }
+  if ((mode === 'buy') && myP()?.king) { const k = E.kingOf(S, me); if (k) add(k.x, k.y, 'sel'); }
+  if (mode === 'aim') { const si = S.structs.find(o => o.id === sel); if (si) add(si.x, si.y, 'sel'); if (aimAt) for (const [x, y] of E.strikeArea(S, aimAt[0], aimAt[1])) add(x, y, 'aimprev' + (x === aimAt[0] && y === aimAt[1] ? ' tgt' : '')); }
+}
+function enemyAttackSet() {
+  const set = new Set();
+  for (const o of S.pieces) if (o.owner !== me) for (const [x, y] of E.legalMoves(S, o)) set.add(x + ',' + y);
+  return set;
+}
+function renderHints() {
+  const L = $('layerHint'); L.innerHTML = '';
+  if (!S || !mode) return;
+  const add = (x, y, cls, i) => { const d = document.createElement('div'); d.className = 'hint ' + cls; d.style.transform = T(x, y); d.style.animationDelay = (i * 12) + 'ms'; d.dataset.x = x; d.dataset.y = y; L.appendChild(d); return d; };
+  if (mode === 'move') {
+    const pc = selObj(); if (!pc) return;
+    const mv = selMoves().sort((a, b) => Math.hypot(a[0] - pc.x, a[1] - pc.y) - Math.hypot(b[0] - pc.x, b[1] - pc.y));
+    mv.forEach(([x, y, cap], i) => {
+      const t = cap && E.pieceAt(S, x, y);
+      add(x, y, !canAct() ? 'pre' + (t && t.owner !== me ? ' precap' : '') : cap ? 'cap' + (t && t.kind === 0 ? ' danger' : '') : '', i).onclick = () => doMove(sel, x, y);
+    });
+  } else if (mode === 'buy') {
+    E.buyTargets(S, me).forEach(([x, y], i) => add(x, y, 'spawn', i).onclick = () => sendAct({ type: 'buy', kind: buyKind, x, y }));
+  } else if (mode === 'build') {
+    E.buildTargets(S, me).forEach(([x, y], i) => add(x, y, 'build', i).onclick = () => sendAct({ type: 'build', x, y }));
+  } else if (mode === 'wall') {
+    E.buildTargets(S, me).forEach(([x, y], i) => add(x, y, 'wallh', i).onclick = () => sendAct({ type: 'wall', x, y }));
+  } else if (mode === 'silo' || mode === 'aa' || mode === 'bag') {
+    E.buildTargets(S, me).forEach(([x, y], i) => add(x, y, 'build', i).onclick = () => sendAct({ type: mode, x, y }));
+  } else if (mode === 'aim') {
+    const si = S.structs.find(o => o.id === sel); if (!si) return;
+    for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+      if (!S.cells[y * N + x] || !E.inRange(S, si, x, y)) continue;
+      const d = add(x, y, 'range', 0);
+      d.onpointerenter = () => { aimAt = [x, y]; renderHl(); };
+      d.onclick = () => { aimAt = null; sendAct({ type: 'launch', silo: si.id, x, y }); };
+    }
+  }
+}
+function setMode(m, opt) {
+  closePop();
+  mode = m;
+  if (m !== 'move') { sel = null; for (const o of [...pcs.values(), ...pws.values()]) o.el.classList.remove('lift'); }
+  aimAt = null;
+  if (m === 'aim') sel = opt;
+  if (m === 'buy') buyKind = opt;
+  if (m === 'move') { sel = opt; for (const [id, o] of pcs) o.el.classList.toggle('lift', opt.t === 'pc' && id === opt.id); for (const [id, o] of pws) o.el.classList.toggle('lift', opt.t === 'pw' && id === opt.id); }
+  renderHl(); renderHints(); renderPanel();
+}
+
+// ======================= АДМИН-ПАНЕЛЬ (только хозяин) =======================
+function openAdmin() {
+  if (!S || room.hostId !== me) return;
+  const alive = S.players.filter(p => p.alive);
+  modal(`<div class="mhead"><h2>Админ-панель</h2><p>Видно только хозяину комнаты. Действия видны всем в чате.</p></div>
+    <div class="mbody adm">
+      <h4>Выдать монеты</h4>
+      <div class="admrow"><select id="admWho">${alive.map(p => `<option value="${p.id}" ${p.id === me ? 'selected' : ''}>${esc(p.name)}${p.id === me ? ' (ты)' : ''}</option>`).join('')}</select></div>
+      <div class="admrow">${[10, 50, 100, 500].map(n => `<button class="btn gray sm" data-give="${n}">+${n} ${ic('brick')}</button>`).join('')}<button class="btn gray sm" data-give="-50">−50</button></div>
+      <h4>Тест бриллиантового хода</h4>
+      <p class="admnote">Ставит твоего коня и ладью соперника так, что следующим ходом конь даёт вилку королю и ладье. Нужный ход подсветится.</p>
+      <button class="btn green sm" id="admFork">Подготовить вилку</button>
+      <h4>Ракеты</h4>
+      <p class="admnote">Снимает перезарядку с твоей ракетной станции.</p>
+      <button class="btn green sm" id="admReload">Перезарядить станцию</button>
+    </div>
+    <div class="mfoot"><button class="btn gray" id="admClose">Закрыть</button></div>`);
+  document.querySelectorAll('[data-give]').forEach(b => b.onclick = () => send({ t: 'admin', op: 'coins', id: $('admWho').value, amount: +b.dataset.give }));
+  $('admFork').onclick = () => { send({ t: 'admin', op: 'fork' }); closeModal(); };
+  $('admReload').onclick = () => { send({ t: 'admin', op: 'reload' }); closeModal(); };
+  $('admClose').onclick = closeModal;
+}
+document.addEventListener('keydown', e => { if (e.ctrlKey && e.shiftKey && (e.key === 'A' || e.key === 'Ф')) { e.preventDefault(); openAdmin(); } });
+
+// ======================= ПТИЦЫ =======================
+const BIRD = '<svg viewBox="0 0 48 24"><path class="wing" d="M24 13 C19 3 10 1 1 5 C9 6 15 10 21 16 Z M24 13 C29 3 38 1 47 5 C39 6 33 10 27 16 Z" fill="#26241f"/><path d="M24 9 C26 9 27 12 26.5 16 L24 21 L21.5 16 C21 12 22 9 24 9 Z" fill="#26241f"/></svg>';
+function flock() {
+  const wrap = $('board'); if (!wrap || document.hidden || $('room').classList.contains('hidden')) return;
+  const W = wrap.clientWidth, H = wrap.clientHeight; if (!W) return;
+  const n = 2 + Math.floor(Math.random() * 4), size = Math.max(30, s * 1.15);
+  // случайное направление через доску
+  const a = Math.random() * Math.PI * 2, cx = W / 2, cy = H / 2, R = Math.hypot(W, H) / 2 + size * 2;
+  const from = [cx - Math.cos(a) * R, cy - Math.sin(a) * R + (Math.random() - 0.5) * H * 0.5], to = [cx + Math.cos(a) * R, cy + Math.sin(a) * R + (Math.random() - 0.5) * H * 0.5];
+  const ang = Math.atan2(to[1] - from[1], to[0] - from[0]) * 180 / Math.PI + 90;
+  const dur = 9000 + Math.random() * 5000;
+  for (let i = 0; i < n; i++) {
+    const off = [(-i) * size * 0.9 * Math.cos(a) + (i % 2 ? 1 : -1) * size * 0.8 * Math.ceil(i / 2) * Math.sin(a), (-i) * size * 0.9 * Math.sin(a) - (i % 2 ? 1 : -1) * size * 0.8 * Math.ceil(i / 2) * Math.cos(a)];
+    const sc = 0.8 + Math.random() * 0.35, delay = Math.random() * 300;
+    for (const shadow of [true, false]) {
+      const b = document.createElement('div'); b.className = 'bird' + (shadow ? ' shadow' : '');
+      b.innerHTML = BIRD; b.style.width = size * sc + 'px'; b.style.height = size * sc / 2 + 'px';
+      b.querySelector('.wing').style.animationDuration = (420 + Math.random() * 160) + 'ms';
+      const sx = shadow ? size * 1.4 : 0, sy = shadow ? size * 2.2 : 0;
+      const kf = []; for (let k = 0; k <= 10; k++) { const t = k / 10, x = from[0] + (to[0] - from[0]) * t + off[0] + sx, y = from[1] + (to[1] - from[1]) * t + off[1] + sy + Math.sin(t * Math.PI * 3 + i) * size * 0.25; kf.push({ transform: `translate(${x}px,${y}px) rotate(${ang}deg)` }); }
+      wrap.appendChild(b);
+      b.animate(kf, { duration: dur, delay, easing: 'linear', fill: 'both' }).finished.then(() => b.remove());
+    }
+  }
+}
+(function birdsLoop() { setTimeout(() => { flock(); birdsLoop(); }, 30000 + Math.random() * 40000); })();
+setTimeout(flock, 6000);
+window.flyBirds = flock;   // можно вызвать из консоли браузера
+
+// ======================= МЕТКИ (правая кнопка) =======================
+function renderMarks(m) {
+  const L = $('layerMark'); L.innerHTML = '';
+  for (const k of marks) {
+    const d = document.createElement('div'); d.className = 'mk';
+    d.style.setProperty('--tr', T(k.x, k.y)); d.style.transform = T(k.x, k.y);
+    if (!(m && m.x === k.x && m.y === k.y)) d.style.animation = 'none';
+    L.appendChild(d);
+  }
+}
+$('board').addEventListener('contextmenu', e => {
+  e.preventDefault();
+  if (!S || !myP()?.alive) return;
+  const { gx, gy } = toGrid(e, $('board').getBoundingClientRect());
+  if (gx < 0 || gy < 0 || gx >= N || gy >= N) return;
+  send({ t: 'mark', x: gx, y: gy });
+});
+$('board').addEventListener('mousemove', e => {
+  const tip = $('markTip');
+  if (!S || !marks.length) { tip.classList.add('hidden'); return; }
+  const rect = $('board').getBoundingClientRect(), { gx, gy } = toGrid(e, rect);
+  const k = marks.find(o => o.x === gx && o.y === gy);
+  if (!k) { tip.classList.add('hidden'); return; }
+  tip.innerHTML = `<i style="background:${k.color}"></i>Отметил${k.id === me ? ' ты' : ': ' + esc(k.name)}`;
+  tip.style.left = (e.clientX - rect.left + 14) + 'px'; tip.style.top = (e.clientY - rect.top + 14) + 'px';
+  tip.classList.remove('hidden');
+});
+$('board').addEventListener('mouseleave', () => $('markTip').classList.add('hidden'));
+
+// ======================= ВВОД =======================
+let drag = null;
+function onObjPointer(e) {
+  const isPw = e.currentTarget.classList.contains('pw');
+  const id = +(isPw ? e.currentTarget.dataset.id : e.currentTarget.dataset.pid);
+  const o = (isPw ? pws : pcs).get(id);
+  if (o && e.button === 0 && o.owner !== me && clickTarget(o.x, o.y)) { e.preventDefault(); e.stopPropagation(); return; }
+  if (o && !isPw && o.owner !== me && canAct() && e.button === 0 && E.canGive(S, me, o.owner) && E.kingOf(S, o.owner)?.id === id) { e.preventDefault(); e.stopPropagation(); return showGivePop(o.owner); }
+  if (!o || o.owner !== me || e.button !== 0 || !(canAct() || canPlan())) return;
+  e.preventDefault(); e.stopPropagation();
+  if (premove && premove.t === (isPw ? 'pw' : 'pc') && premove.id === id) { premove = null; setMode(null); toast('Премув отменён'); return; }
+  const rect = $('board').getBoundingClientRect();
+  const key = { t: isPw ? 'pw' : 'pc', id };
+  drag = { o, key, sx: e.clientX, sy: e.clientY, moved: false, wasSel: mode === 'move' && sel && sel.t === key.t && sel.id === id };
+  if (!drag.wasSel) setMode('move', key);
+  o.el.setPointerCapture(e.pointerId);
+  o.el.onpointermove = ev => {
+    if (!drag) return;
+    if (!drag.moved && Math.hypot(ev.clientX - drag.sx, ev.clientY - drag.sy) < 5) return;
+    if (!drag.moved) closePop();
+    drag.moved = true; o.el.classList.add('dragging');
+    const { wx, wy, gx, gy } = toGrid(ev, rect);
+    o.el.style.transform = `translate(${wx - s / 2}px,${wy - s / 2}px)`;
+    for (const h of $('layerHint').children) h.classList.toggle('dragover', +h.dataset.x === gx && +h.dataset.y === gy);
+  };
+  o.el.onpointerup = ev => {
+    o.el.onpointermove = o.el.onpointerup = null;
+    const d = drag; drag = null;
+    o.el.classList.remove('dragging');
+    if (!d) return;
+    if (!d.moved) { if (d.wasSel) setMode(null); else if (isPw && canAct()) showPawnPop(id); return; }
+    const { gx, gy } = toGrid(ev, rect);
+    const cur0 = selObj();
+    if (cur0 && !canAct() && selMoves().some(([x, y]) => x === gx && y === gy)) { o.el.style.transform = T(cur0.x, cur0.y); doMove(key, gx, gy); }
+    else if (cur0 && selMoves().some(([x, y]) => x === gx && y === gy)) { o.el.style.transform = T(gx, gy); o.el.style.zIndex = (isPw ? 9 : 10) + gy * 2; void o.el.offsetWidth; dropTo = { t: key.t, id, x: gx, y: gy }; doMove(key, gx, gy); }
+    else if (cur0) {
+      const cur = new DOMMatrix(getComputedStyle(o.el).transform);
+      o.el.animate([{ transform: `translate(${cur.e}px,${cur.f}px)` }, { transform: T(cur0.x, cur0.y) }], { duration: 180, easing: 'ease-out' });
+      o.el.style.transform = T(cur0.x, cur0.y);
+      if ((gx !== cur0.x || gy !== cur0.y) && canAct()) { play('illegal'); toast(isPw ? 'Пешка ходит только к центру, а бьёт по диагонали' : 'Так эта фигура не ходит', 'err'); }
+    }
+  };
+}
+function onStructPointer(e) {
+  const id = +e.currentTarget.dataset.sid, o = sts.get(id), st = S && S.structs.find(q => q.id === id);
+  if (!o || !st || e.button !== 0) return;
+  e.stopPropagation();
+  if (st.owner !== me && clickTarget(st.x, st.y)) return;
+  if (st.type === 'aa') { o.el.classList.add('showzone'); clearTimeout(o.zt); o.zt = setTimeout(() => o.el.classList.remove('showzone'), 1800); return; }
+  if (st.owner !== me || !canAct()) return;
+  e.preventDefault();
+  if (!E.siloReady(S, st)) { play('illegal'); const w = E.siloWait(S, st); return toast(`Станция перезаряжается: ещё ${w} ${ru(w, 'ход', 'хода', 'ходов')}`, 'err'); }
+  setMode(mode === 'aim' ? null : 'aim', id);
+}
+function showGivePop(to) {
+  const p = myP(), q = E.player(S, to), k = E.kingOf(S, to);
+  if (!p || !q || !k) return;
+  closePop();
+  const pop = document.createElement('div'); pop.className = 'pop give';
+  pop.innerHTML = `<h5><i>${pieceSVG('king', q.color)}</i>Передать монеты: ${esc(q.name)}</h5>
+    <p>Ход не тратится. У тебя ${p.blocks} ${ic('brick')}</p>
+    <div class="giverow"><input type="number" min="1" max="${p.blocks}" value="${Math.min(10, p.blocks)}" id="giveAmt">${[5, 10, 25].map(n => `<button class="btn gray sm" data-n="${n}">${n}</button>`).join('')}<button class="btn gray sm" data-n="all">Все</button></div>
+    <button class="btn green sm" id="giveGo" ${p.blocks < 1 ? 'disabled' : ''}>Передать</button>`;
+  pop.style.left = Math.min((k.x + 1 - view.ox) * s * view.k, N * s - 250) + 'px'; pop.style.top = Math.max(0, (k.y - view.oy) * s * view.k - 40) + 'px';
+  $('boardWrap').appendChild(pop); popEl = pop;
+  pop.querySelectorAll('[data-n]').forEach(b => b.onclick = () => { $('giveAmt').value = b.dataset.n === 'all' ? p.blocks : Math.min(+b.dataset.n, p.blocks); });
+  const go = () => { const a = Math.floor(+$('giveAmt').value); if (a >= 1) { send({ t: 'give', to, amount: a }); closePop(); } };
+  $('giveGo').onclick = go; $('giveAmt').onkeydown = ev => { if (ev.key === 'Enter') go(); };
+}
+/** Выбрана своя фигура и кликнули по цели (вражеской фигуре/постройке) — ходим туда. */
+function clickTarget(x, y) {
+  if (mode !== 'move' || !sel || !selMoves().some(m => m[0] === x && m[1] === y)) return false;
+  doMove(sel, x, y); return true;
+}
+function doMove(o, x, y) {
+  if (!canAct()) { premove = { t: o.t, id: o.id, x, y }; setMode(null); play('move-self', 0.5); renderHl(); return; }
+  premove = null;
+  sendAct(o.t === 'pw' ? { type: 'pawn_move', pawn: o.id, x, y } : { type: 'move', piece: o.id, x, y }); }
+const selObj = () => !sel || !S ? null : sel.t === 'pw' ? S.pawns.find(w => w.id === sel.id && w.owner === me) : S.pieces.find(o => o.id === sel.id && o.owner === me);
+const selMoves = () => { const o = selObj(); return !o ? [] : !canAct() ? preMoves(sel.t, o) : sel.t === 'pw' ? E.pawnMoves(S, o) : E.legalMoves(S, o); };
+/** Куда можно поставить премув: все клетки, куда фигура в принципе могла бы пойти (сквозь фигуры, но не через воду и пропасть). */
+function preMoves(t, o) {
+  const out = [], land = (x, y) => x >= 0 && y >= 0 && x < N && y < N && S.cells[y * N + x] === 1;
+  const push = (x, y) => { if (land(x, y)) out.push([x, y, false]); };
+  if (t === 'pw') {
+    const [fx, fy] = E.DIR8[myP().fwd ?? 0];
+    push(o.x + fx, o.y + fy); if (!o.moved && land(o.x + fx, o.y + fy)) push(o.x + 2 * fx, o.y + 2 * fy);
+    for (const [dx, dy] of fx === 0 ? [[-1, fy], [1, fy]] : [[fx, -1], [fx, 1]]) push(o.x + dx, o.y + dy);
+    return out;
+  }
+  const K = [[1, -2], [2, -1], [2, 1], [1, 2], [-1, 2], [-2, 1], [-2, -1], [-1, -2]];
+  if (o.kind === 0) { for (const [dx, dy] of E.DIR8) push(o.x + dx, o.y + dy); return out; }
+  if (o.kind === 1) { for (const [dx, dy] of K) push(o.x + dx, o.y + dy); return out; }
+  E.DIR8.forEach(([dx, dy], i) => { if (!(o.kind === 4 || (o.kind === 2 ? i % 2 === 1 : i % 2 === 0))) return; let x = o.x + dx, y = o.y + dy; while (land(x, y)) { push(x, y); x += dx; y += dy; } });
+  return out;
+}
+/** В начале своего хода пробуем выполнить премув. */
+function tryPremove() {
+  const pm = premove; premove = null; renderHl();
+  if (!pm) return;
+  const o = pm.t === 'pw' ? S.pawns.find(w => w.id === pm.id && w.owner === me) : S.pieces.find(q => q.id === pm.id && q.owner === me);
+  if (!o) { play('illegal'); return toast('Премув отменён: этой фигуры больше нет', 'warn'); }
+  const ok = (pm.t === 'pw' ? E.pawnMoves(S, o) : E.legalMoves(S, o)).some(([x, y]) => x === pm.x && y === pm.y);
+  if (!ok) { play('illegal'); return toast('Премув отменён: этот ход уже невозможен', 'warn'); }
+  sel = { t: pm.t, id: pm.id }; dropTo = null;
+  sendAct(pm.t === 'pw' ? { type: 'pawn_move', pawn: pm.id, x: pm.x, y: pm.y } : { type: 'move', piece: pm.id, x: pm.x, y: pm.y });
+}
+function sendAct(a) {
+  if (!canAct()) return;
+  pending = true; closePop();
+  mode = null; sel = null;
+  for (const o of [...pcs.values(), ...pws.values()]) o.el.classList.remove('lift');
+  $('layerHint').innerHTML = '';
+  send({ t: 'act', action: a });
+  renderPanel(); refreshTurnMarks();
+}
+function showPawnPop(id) {
+  const w = S && S.pawns.find(o => o.id === id);
+  if (!w || w.owner !== me || !canAct()) return;
+  const p = myP(), cost = w.level < 4 ? E.pawnUpCost(S, w) : null, inc = S.cfg.pawnIncome;
+  if (popEl) popEl.remove();
+  const pop = document.createElement('div'); pop.className = 'pop';
+  pop.innerHTML = `<h5><i>${badgeSVG(w.level)}</i>Пешка, уровень ${w.level}</h5>` + (cost == null
+    ? `<p>Максимальный уровень. Приносит +${inc[3]} за ход.</p>`
+    : `<p>Доход +${inc[w.level - 1]} → <b style="color:#fff">+${inc[w.level]}</b> монет за ход.</p><button class="btn green sm" ${p.blocks < cost ? 'disabled' : ''}>Улучшить до <span style="display:inline-block;width:18px;height:18px">${badgeSVG(w.level + 1)}</span> за ${cost}</button>`);
+  pop.style.left = Math.min((w.x + 1 - view.ox) * s * view.k, N * s - 230) + 'px'; pop.style.top = Math.max(0, (w.y - view.oy) * s * view.k - 40) + 'px';
+  $('boardWrap').appendChild(pop); popEl = pop;
+  const b = pop.querySelector('button'); if (b) b.onclick = () => sendAct({ type: 'upgrade_pawn', pawn: w.id });
+}
+function closePop() { if (popEl) { popEl.remove(); popEl = null; } }
+document.addEventListener('pointerdown', e => { if (popEl && !popEl.contains(e.target)) closePop(); });
+$('board').addEventListener('click', e => { if (e.target.closest('.sq')) { if (premove && !mode) { premove = null; renderHl(); } if (mode) setMode(null); else for (const o of [...pcs.values(), ...pws.values()]) o.el.classList.remove('lift'); closePop(); } });
+document.addEventListener('keydown', e => {
+  if (e.target.tagName === 'INPUT') return;
+  if (e.key === 'Escape') { if (premove) { premove = null; renderHl(); toast('Премув отменён'); } return setMode(null); }
+  if (!canAct()) return;
+  const k = e.key.toLowerCase();
+  if (['1', '2', '3', '4'].includes(k)) toggleBuy(+k);
+  else if (k === 'z' || k === 'я') toggleBuild();
+  else if (k === 'x' || k === 'ч') toggleWall();
+  else if (k === 'c' || k === 'с') { const si = E.structsOf(S, me, 'silo')[0]; if (si) onStructKey(si); else toggleStruct('silo'); }
+  else if (k === 'v' || k === 'м') toggleStruct('aa');
+  else if (k === 'b' || k === 'и') toggleStruct('bag');
+});
+function onStructKey(si) {
+  if (!E.siloReady(S, si)) { play('illegal'); const w = E.siloWait(S, si); return toast(`Станция перезаряжается: ещё ${w} ${ru(w, 'ход', 'хода', 'ходов')}`, 'err'); }
+  setMode(mode === 'aim' ? null : 'aim', si.id);
+}
+function toggleStruct(type) {
+  const p = myP(), d = E.STRUCT[type];
+  if (!E.canStruct(S, me, type)) return play('illegal'), toast(!p.king ? 'Без короля строить нельзя' : type === 'bag' && E.bagsLeft(S, me) <= 0 ? `За партию можно поставить только ${S.cfg.bagsPerGame} мешка` : E.structsOf(S, me, type).length >= S.cfg[d.max] ? `${d.name}: не больше ${S.cfg[d.max]}` : p.blocks < S.cfg[d.cost] ? 'Не хватает монет' : 'Некуда поставить', 'err');
+  setMode(mode === type ? null : type);
+}
+function toggleBuy(kind) {
+  if (!E.canBuy(S, me, kind)) return play('illegal'), toast(!myP().king ? 'Без короля покупать нельзя' : E.piecesOf(S, me).length >= S.cfg.maxPieces ? `Не больше ${S.cfg.maxPieces} фигур` : !E.buyTargets(S, me).length ? 'Вокруг короля нет места' : 'Не хватает монет', 'err');
+  setMode(mode === 'buy' && buyKind === kind ? null : 'buy', kind);
+}
+function toggleWall() {
+  const p = myP();
+  if (!p.king) return play('illegal'), toast('Без короля строить нельзя', 'err');
+  if (E.wallsOf(S, me).length >= S.cfg.maxWalls) return play('illegal'), toast(`Не больше ${S.cfg.maxWalls} стен`, 'err');
+  if (p.blocks < S.cfg.wallCost) return play('illegal'), toast('Не хватает монет на стену', 'err');
+  if (!E.buildTargets(S, me).length) return play('illegal'), toast('Некуда поставить стену', 'err');
+  setMode(mode === 'wall' ? null : 'wall');
+}
+function toggleBuild() {
+  if (!E.canBuild(S, me)) return play('illegal'), toast(!myP().king ? 'Без короля строить нельзя' : 'Не хватает монет или места', 'err');
+  setMode(mode === 'build' ? null : 'build');
+}
+
+// ======================= ХОД ПАРТИИ =======================
+async function onStart(m) {
+  S = m.state; clocks = m.clocks; running = false; turnCur = null; pending = false; mode = null; sel = null;
+  closeModal(); clearBoard(); menuMusic(false);
+  applyState();
+  play('start');
+  const bb = $('boardBanner');
+  bb.classList.remove('hidden');
+  for (const n of [3, 2, 1]) { bb.innerHTML = `<div class="bb"><p>Партия начинается</p><div class="count">${n}</div><p class="bbmode"><img src="/${m.mode}.png" alt="">${esc(E.MODES[m.mode].name)} · ${esc(E.MODES[m.mode].label)}</p></div>`; await sleep(500); }
+  hideBanner();
+  for (const o of pcs.values()) o.el.animate([{ transform: o.el.style.transform + ' translateY(-60%) scale(0)', opacity: 0 }, { transform: o.el.style.transform, opacity: 1 }], { duration: 450, easing: 'cubic-bezier(.3,1.6,.5,1)' });
+}
+async function onEvents(m) {
+  running = m.keepRunning || false; clocks = m.clocks; clockRef = performance.now();
+  if (!m.keepRunning) { turnCur = null; refreshTurnMarks(); }
+  pending = false;
+  if (mode) setMode(null);
+  await animateEvents(m.events);
+  S = m.state; dropTo = null;
+  applyState();
+}
+function onTurn(m) {
+  running = true; clocks = m.clocks; clockRef = performance.now(); turnCur = m.cur; pending = false;
+  applyState();
+  if (m.cur === me && premove) return tryPremove();
+  if (m.cur === me) for (const o of pcs.values()) if (o.owner === me) o.body.animate([{ transform: 'none' }, { transform: 'translateY(-12%)' }, { transform: 'none' }], { duration: 380, delay: Math.random() * 120, easing: 'ease-out' });
+}
+function onOver(m) {
+  S = m.state; clocks = m.clocks; running = false; turnCur = null;
+  applyState();
+  play('start');
+  const w = S.winner ? E.player(S, S.winner) : null;
+  const myWin = S.teams ? (myP() && myP().team === S.winTeam) : (w && w.id === me);
+  if (w && !calm && (!myP() || myWin)) confetti();
+  if (w) { const k = S.pieces.find(o => o.owner === w.id && o.kind === 0); if (k) { const d = document.createElement('div'); d.className = 'wbadge'; d.innerHTML = resBadge(true); d.style.left = (k.x + 0.62) * s + 'px'; d.style.top = (k.y - 0.42) * s + 'px'; d.style.width = d.style.height = s * 0.62 + 'px'; $('layerFloat').appendChild(d); setTimeout(() => d.remove(), 15000); } }
+  const rows = [...S.players].sort((a, b) => a.place - b.place).map(p => `<div class="rr"><span class="pl">${p.place}</span><span class="sw" style="background:#3a3835">${pieceSVG('king', p.color)}</span><span class="n">${esc(p.name)}${p.id === me ? ' <small>(ты)</small>' : ''} ${S.teams ? teamChip(p.team) : ''}</span><span class="rb">${resBadge(p.place === 1)}</span><small>взятий ${p.stats.captures} · ${p.place === 1 ? 'победитель' : causeText(p.cause)}</small></div>`).join('');
+  const my = myP(), isHost = room && room.hostId === me;
+  const head = S.teams ? (S.winTeam == null ? 'Ничья' : my ? (my.team === S.winTeam ? 'Твоя команда победила!' : `Победила команда «${E.TEAM_NAMES[S.winTeam]}»`) : `Победила команда «${E.TEAM_NAMES[S.winTeam]}»`) : w ? (w.id === me ? 'Ты победил!' : esc(w.name) + ' победил') : 'Ничья';
+  const sub = S.teams ? `Партия длилась ${S.round} ${ru(S.round, 'круг', 'круга', 'кругов')}` : my ? (my.place === 1 ? 'Твой король остался последним' : `Твоё место: ${my.place} из ${S.players.length}`) : `Партия длилась ${S.round} ${ru(S.round, 'круг', 'круга', 'кругов')}`;
+  modal(`<div class="mhead"><div class="winbig"><div class="tw wl">${resBadge(!my || (S.teams ? my.team === S.winTeam : my.place === 1))}</div><h2>${head}</h2>
+      <p>${sub}</p></div></div>
+    <div class="mbody res">${rows}${my ? `<p style="color:var(--muted);font-size:13px;margin:12px 0 0">Взятий ${my.stats.captures}, потеряно фигур ${my.stats.lost} · куплено ${my.stats.bought}, пешек ${my.stats.built} · заработано монет ${my.stats.earned}</p>` : ''}</div>
+    <div class="mfoot">${isHost ? '<button class="btn green" id="mRe">Реванш</button>' : '<button class="btn gray" disabled>Ждём хозяина…</button>'}<button class="btn gray" id="mView">К доске</button></div>`);
+  if ($('mRe')) $('mRe').onclick = () => send({ t: 'rematch' });
+  $('mView').onclick = closeModal;
+}
+const resBadge = win => `<img class="pz" alt="" src="/badges/${win ? 'win' : 'loss'}.png">`;
+const causeText = c => ({ captured: 'король взят', void: 'король упал с доски', storm: 'шторм', time: 'время вышло', left: 'сдался', wiped: 'армия уничтожена' }[c] || '');
+
+// ======================= АНИМАЦИИ =======================
+async function animateEvents(ev) {
+  for (const e of ev) {
+    const d = E.eventDuration(e);
+    try { FX[e.type] && FX[e.type](e, d); } catch (err) { console.error(err); }
+    if (d && !document.hidden) await sleep(d);
+  }
+}
+const center = (x, y) => [(x + 0.5) * s, (y + 0.5) * s];
+const FX = {
+  move(e, d) {
+    let o = pcs.get(e.piece);
+    if (!e.from || !e.to) { play('move-opponent'); return fogMove(o, e, pcs, () => { const pc = { id: e.piece, owner: e.id, kind: e.kind, x: e.to[0], y: e.to[1] }, q = makePiece(pc); updPiece(q, pc); return q; }, updPiece, { id: e.piece, owner: e.id, kind: e.kind }); }
+    if (!o) return;
+    play(e.id === me ? 'move-self' : 'move-opponent');
+    lastHl([e.from, e.to]);
+    o.x = e.to[0]; o.y = e.to[1];
+    if (dropTo && dropTo.t === 'pc' && dropTo.id === e.piece && dropTo.x === e.to[0] && dropTo.y === e.to[1]) { o.el.style.transform = T(e.to[0], e.to[1]); return; }
+    o.el.style.zIndex = 900;
+    const a = T(e.from[0], e.from[1]), b = T(e.to[0], e.to[1]);
+    let kf;
+    if (e.kind === 1) {
+      const mx = (e.from[0] + e.to[0]) / 2, my = (e.from[1] + e.to[1]) / 2;
+      kf = [{ transform: a }, { transform: `translate(${mx * s}px,${(my - 0.9) * s}px) scale(1.22)`, offset: 0.5 }, { transform: b + ' scale(.92)', offset: 0.88 }, { transform: b }];
+    } else kf = [{ transform: a }, { transform: b }];
+    o.el.animate(kf, { duration: d * 0.9, easing: e.kind === 1 ? 'ease-in-out' : 'cubic-bezier(.35,.05,.25,1)' }).finished.then(() => {
+      if (e.kind === 1 && !calm) burst(...center(...e.to), '#cdbf9b', 10, 2.2, { g: 0.12, life: 30 });
+    });
+    o.el.style.transform = b; setTimeout(() => { o.el.style.zIndex = 10 + e.to[1] * 2; }, d);
+  },
+  pawn_move(e, d) {
+    const o = pws.get(e.pawn);
+    if (!e.from || !e.to) { play('move-opponent'); return fogMove(o, e, pws, null); }
+    if (!o) return;
+    play(e.id === me ? 'move-self' : 'move-opponent');
+    lastHl([e.from, e.to]);
+    o.x = e.to[0]; o.y = e.to[1];
+    const b = T(e.to[0], e.to[1]);
+    if (!(dropTo && dropTo.t === 'pw' && dropTo.id === e.pawn)) {
+      o.el.style.zIndex = 900;
+      o.el.animate([{ transform: T(e.from[0], e.from[1]) }, { transform: b }], { duration: d * 0.9, easing: 'cubic-bezier(.35,.05,.25,1)' });
+      setTimeout(() => { o.el.style.zIndex = 9 + e.to[1] * 2; }, d);
+    }
+    o.el.style.transform = b;
+  },
+  brilliant(e) {
+    const o = pcs.get(e.piece);
+    play('pawn-max');
+    if (o) {
+      let bd = o.el.querySelector('.badge');
+      if (!bd) { bd = document.createElement('div'); bd.className = 'badge'; bd.innerHTML = badgeSVG(4); o.el.appendChild(bd); }
+      bd.animate([{ transform: 'scale(0) rotate(-140deg)' }, { transform: 'scale(1.7) rotate(12deg)', offset: 0.6 }, { transform: 'none' }], { duration: 600, easing: 'ease-out' });
+      o.body.animate([{ transform: 'none' }, { transform: 'translateY(-18%) scale(1.12)' }, { transform: 'none' }], { duration: 500, easing: 'ease-out' });
+    }
+    const d = document.createElement('div'); d.className = 'hl brill'; d.style.transform = T(e.x, e.y); $('layerHl').appendChild(d);
+    d.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 300 });
+    burst((e.x + 0.85) * s, (e.y + 0.15) * s, '#1bada6', calm ? 12 : 44, 4.5, { star: true });
+    burst(...center(e.x, e.y), '#ffffff', 14, 3);
+    shake(1);
+  },
+  captured(e) {
+    const col = e.what === 'wall' ? '#a8a39a' : colorOf(e.owner);
+    const MAP = { piece: pcs, wall: wls, pawn: pws, struct: sts }[e.what];
+    const o = MAP.get(e.id);
+    if (o) {
+      const tr = T(e.x, e.y);
+      o.el.style.zIndex = 950;
+      o.el.animate([{ transform: tr, opacity: 1 }, { transform: tr + ' scale(1.3) rotate(-14deg)', offset: 0.25 }, { transform: tr + ' translateY(-40%) scale(0) rotate(50deg)', opacity: 0 }], { duration: 460, easing: 'ease-in' }).finished.then(() => o.el.remove());
+      MAP.delete(e.id);
+    }
+    const king = e.what === 'piece' && e.kind === 0;
+    burst(...center(e.x, e.y), col, king ? 70 : 34, king ? 6.5 : 4.5, { size: king ? 6 : 4.5 });
+    burst(...center(e.x, e.y), e.storm ? '#a66bff' : '#ffffff', 12, 3);
+    if (e.reward) floatText(e.x, e.y - 0.45, `+${e.reward}${ic('brick')}`, '#ffd34d', king ? 1.2 : 0.95);
+    if (e.by && e.blocks != null) bumpBlocks(e.by, e.blocks);
+    shake(king ? 3 : 1.4);
+    play('hurt');
+    if (e.owner === me) { flashScreen(e.storm ? 'rgba(140,80,255,.2)' : 'rgba(255,40,40,.16)'); }
+    if (king) play('check');
+  },
+  king_down(e) {
+    const p = S && E.player(S, e.id);
+    if (p) { p.king = false; p.doom = 1; }
+    for (const o of [...pcs.values(), ...pws.values()]) if (o.owner === e.id) {
+      o.el.classList.add('doom1');
+      o.el.animate([{ transform: o.el.style.transform }, { transform: o.el.style.transform + ' translateY(-12%)' }, { transform: o.el.style.transform }], { duration: 400, delay: Math.random() * 200 });
+    }
+    const by = e.by ? E.player(S, e.by) : null;
+    if (e.id === me) toast(by ? `${by.name} взял твоего короля! У тебя ${S.cfg.doomTurns} хода, потом армия исчезнет` : 'Твой король пал!', 'err');
+    else toast(`Король ${p ? p.name : ''} пал${by ? ' — его взял ' + by.name : ''}`, 'warn');
+    if (!calm) { flashScreen('rgba(255,255,255,.12)'); }
+    renderPlayersTab(); renderCards();
+  },
+  doom(e) {
+    for (const o of [...pcs.values(), ...pws.values()]) if (o.owner === e.id) { o.el.classList.remove('doom1'); o.el.classList.add('doom2'); }
+    const p = S && E.player(S, e.id); if (p) p.doom = e.doom;
+  },
+  dissolve(e) {
+    setTimeout(() => {
+      const col = colorOf(e.id);
+      for (const it of [...e.pieces.map(x => ({ ...x, m: pcs, key: x.id })), ...e.pawns.map(x => ({ ...x, m: pws, key: x.id })), ...(e.walls || []).map(x => ({ ...x, m: wls, key: x.id })), ...(e.structs || []).map(x => ({ ...x, m: sts, key: x.id }))]) {
+        const o = it.m.get(it.key);
+        if (o) {
+          const tr = o.el.style.transform;
+          o.el.animate([{ transform: tr, opacity: 1, filter: 'none' }, { transform: tr + ' translateY(-30%) scale(1.08)', opacity: 0, filter: 'blur(3px) brightness(2)' }], { duration: 700, easing: 'ease-in', fill: 'forwards' }).finished.then(() => o.el.remove());
+          it.m.delete(it.key);
+        }
+        dust(it.x, it.y, col);
+      }
+      if (e.id === me) toast('Твоя армия растворилась', 'err');
+    }, e.delay || 0);
+  },
+  buy(e) {
+    const pc = e.piece;
+    if (!S.pieces.find(o => o.id === pc.id)) S.pieces.push({ ...pc });
+    const o = pcs.get(pc.id) || makePiece(pc);
+    updPiece(o, pc);
+    const tr = T(pc.x, pc.y);
+    o.el.animate([{ transform: tr + ' translateY(-160%) scale(.4)', opacity: 0 }, { transform: tr + ' translateY(8%) scale(1.15,.85)', opacity: 1, offset: 0.6 }, { transform: tr + ' translateY(-8%) scale(.95,1.06)', offset: 0.8 }, { transform: tr }], { duration: 620, easing: 'ease-in' });
+    setTimeout(() => { burst(...center(pc.x, pc.y), '#ffd34d', calm ? 8 : 26, 4, { star: true }); burst(...center(pc.x, pc.y), colorOf(pc.owner), 16, 3); shake(0.8); }, 380);
+    play('promote-' + PIECE_KEYS[pc.kind]);
+    floatText(pc.x, pc.y - 0.7, E.PIECE_NAMES[pc.kind] + '!', '#ffd34d', 0.8);
+    bumpBlocks(e.id, e.blocks);
+    lastHl([[pc.x, pc.y]]);
+  },
+  build(e) {
+    const w = e.pawn;
+    if (!S.pawns.find(o => o.id === w.id)) S.pawns.push({ ...w });
+    const o = pws.get(w.id) || makePawn(w);
+    updPawn(o, w);
+    o.el.animate([{ transform: T(w.x, w.y) + ' translateY(25%) scale(0)' }, { transform: T(w.x, w.y) + ' translateY(-12%) scale(1.18)', offset: 0.65 }, { transform: T(w.x, w.y) }], { duration: 480, easing: 'cubic-bezier(.3,1.3,.5,1)' });
+    flashBadge(o);
+    o.badge.animate([{ transform: 'scale(0)' }, { transform: 'scale(0)', offset: 0.6 }, { transform: 'scale(1.3)', offset: 0.85 }, { transform: 'scale(1)' }], { duration: 520 });
+    burst(...center(w.x, w.y), '#9ad84b', 14, 2.6);
+    if (e.id === me) play('build');
+    bumpBlocks(e.id, e.blocks);
+    lastHl([[w.x, w.y]]);
+  },
+  pawn_up(e) {
+    const o = pws.get(e.pawn);
+    if (o) {
+      o.badge.innerHTML = badgeSVG(e.level); o.level = e.level; flashBadge(o);
+      o.badge.animate([{ transform: 'scale(0) rotate(-120deg)' }, { transform: 'scale(1.6) rotate(10deg)', offset: 0.6 }, { transform: 'scale(1) rotate(0)' }], { duration: 520, easing: 'ease-out' });
+      o.el.querySelector('.body').animate([{ transform: 'none' }, { transform: 'translateY(-22%)' }, { transform: 'none' }], { duration: 380, easing: 'ease-out' });
+    }
+    const b = BADGES[e.level - 1];
+    burst((e.x + 0.9) * s, (e.y + 0.1) * s, b.color, e.level === 4 ? 40 : 18, e.level === 4 ? 4.5 : 3, { star: true });
+    floatText(e.x, e.y - 0.3, `+${S.cfg.pawnIncome[e.level - 1]}${ic('brick')}`, b.color, 0.9);
+    if (e.level === 4) { play('pawn-max'); shake(1); }
+    bumpBlocks(e.id, e.blocks);
+  },
+  income(e) {
+    for (const w of e.pawns) {
+      for (let k = 0; k < Math.min(4, w.amount); k++) flyBrick(w.x, w.y, e.x, e.y, k * 70 + Math.random() * 60);
+      floatText(w.x, w.y - 0.2, '+' + w.amount, '#c8ffb0', 0.7);
+    }
+    setTimeout(() => { floatText(e.x, e.y - 0.55, `+${e.amount}${ic('brick')}`, '#a8f08a', 0.95); bumpBlocks(e.id, e.blocks); }, e.pawns.length ? 360 : 0);
+  },
+  ring_warn(e) {
+    toast(`Край доски упадёт через ${S.cfg.warnRounds} ${ru(S.cfg.warnRounds, 'круг', 'круга', 'кругов')}!`, 'warn');
+    let i = 0;
+    for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) if (E.ringOf(S, x, y) === e.ring && S.cells[y * N + x]) { const el = sqEl(x, y); setTimeout(() => el.classList.add('warn'), (i++ % 40) * 12); }
+  },
+  ring_drop(e) {
+    shake(3); toast('Край доски обвалился!', 'warn');
+    const c = (N - 1) / 2;
+    for (const [x, y] of e.cells) {
+      const el = sqEl(x, y), ang = Math.atan2(y - c, x - c), delay = ((ang + Math.PI) / (Math.PI * 2)) * 650, rot = (Math.random() - 0.5) * 50;
+      el.classList.remove('warn', 'soon'); el.style.zIndex = 2;
+      el.animate([{ transform: 'none', opacity: 1 }, { transform: `translateY(-8%) rotate(${rot * 0.2}deg)`, offset: 0.25 }, { transform: `translateY(60%) scale(.55) rotate(${rot}deg)`, opacity: 0 }], { duration: 650, delay, easing: 'ease-in', fill: 'forwards' })
+        .finished.then(() => { el.classList.add('void'); el.getAnimations().forEach(a => a.cancel()); el.style.zIndex = ''; });
+      setTimeout(() => { if (!calm || Math.random() < 0.3) burst(...center(x, y), '#8c7a5a', 3, 1.6, { g: 0.05, life: 40 }); }, delay + 200);
+    }
+    for (const id of e.pieces) { const o = pcs.get(id); if (o) { o.el.animate([{ transform: o.el.style.transform }, { transform: o.el.style.transform + ' scale(.3) rotate(90deg)', opacity: 0 }], { duration: 700, delay: 300, fill: 'forwards' }).finished.then(() => o.el.remove()); pcs.delete(id); if (o.owner === me) play('hurt'); } }
+    for (const id of e.pawns) setTimeout(() => poofPawn(id, '#8c7a5a'), 300);
+    for (const id of e.structs || []) { const o = sts.get(id); if (o) { o.el.animate([{ opacity: 1 }, { opacity: 0, transform: o.el.style.transform + ' scale(.4)' }], { duration: 600, delay: 300, fill: 'forwards' }).finished.then(() => o.el.remove()); sts.delete(id); } }
+    for (const id of e.walls || []) { const o = wls.get(id); if (o) { o.el.animate([{ opacity: 1 }, { opacity: 0, transform: o.el.style.transform + ' scale(.4)' }], { duration: 600, delay: 300, fill: 'forwards' }).finished.then(() => o.el.remove()); wls.delete(id); } }
+  },
+  pass(e) { floatText(e.x, e.y - 0.4, 'пропуск', '#c8c7c5', 0.75); },
+  wall(e) {
+    const w = e.wall;
+    if (!S.walls.find(o => o.id === w.id)) S.walls.push({ ...w });
+    const o = wls.get(w.id) || makeWall(w);
+    updWall(o, w);
+    o.el.animate([{ transform: T(w.x, w.y) + ' translateY(30%) scaleY(0)', opacity: 0 }, { transform: T(w.x, w.y) + ' translateY(-6%) scaleY(1.12)', opacity: 1, offset: 0.7 }, { transform: T(w.x, w.y) }], { duration: 460, easing: 'cubic-bezier(.3,1.3,.5,1)' });
+    burst(...center(w.x, w.y), '#b9b4aa', 14, 2.6);
+    if (e.id === me) play('build');
+    bumpBlocks(e.id, e.blocks);
+    lastHl([[w.x, w.y]]);
+  },
+  wall_hit(e) {
+    const o = wls.get(e.wall);
+    const att = e.piece != null ? pcs.get(e.piece) : pws.get(e.pawn);
+    if (att) {
+      const [fx, fy] = e.from, dx = (e.x - fx), dy = (e.y - fy), len = Math.hypot(dx, dy) || 1, k = Math.min(0.45, (len - 0.6) / len);
+      att.el.style.zIndex = 900;
+      att.el.animate([{ transform: T(fx, fy) }, { transform: `translate(${(fx + dx * k) * s}px,${(fy + dy * k) * s}px)`, offset: 0.45 }, { transform: T(fx, fy) }], { duration: 480, easing: 'ease-in-out' });
+      setTimeout(() => { att.el.style.zIndex = 10 + fy * 2; }, 500);
+    }
+    setTimeout(() => {
+      if (o) { o.el.classList.add('cracked'); o.el.querySelector('.stone').animate([{ transform: 'none' }, { transform: 'translateX(-7%) rotate(-3deg)' }, { transform: 'translateX(6%) rotate(2deg)' }, { transform: 'none' }], { duration: 260 }); }
+      burst(...center(e.x, e.y), '#a8a39a', 16, 3.2);
+      shake(0.8); play('hurt');
+    }, 210);
+    lastHl(e.from ? [e.from, [e.x, e.y]] : [[e.x, e.y]]);
+  },
+  check(e) {
+    play('check');
+    for (const k of e.kings) {
+      const d = document.createElement('div'); d.className = 'hl check'; d.style.transform = T(k.x, k.y); $('layerHl').appendChild(d);
+      d.animate([{ opacity: 0, transform: T(k.x, k.y) + ' scale(1.6)' }, { opacity: 1, transform: T(k.x, k.y) }], { duration: 300, easing: 'ease-out' });
+      floatText(k.x, k.y - 0.6, 'Шах!', '#ff6b6b', 0.85);
+      const o = [...pcs.values()].find(q => q.x === k.x && q.y === k.y);
+      if (o) o.body.animate([{ transform: 'none' }, { transform: 'translateX(-8%)' }, { transform: 'translateX(7%)' }, { transform: 'none' }], { duration: 320 });
+      if (k.id === me) toast('Тебе шах!', 'err');
+    }
+  },
+  round(e) { $('phRound').textContent = `Круг ${e.round}`; if (e.fogOff) { toast('Туман войны рассеялся — теперь видно всю доску', 'warn'); play('start'); } },
+  hidden_move() { play('move-opponent'); },
+  respawn(e) {
+    const bo = sts.get(e.bag);
+    if (bo) { bo.el.animate([{ opacity: 1 }, { opacity: 0, transform: bo.el.style.transform + ' scale(1.3)' }], { duration: 400, fill: 'forwards' }).finished.then(() => bo.el.remove()); sts.delete(e.bag); }
+    const p = E.player(S, e.id);
+    if (p) p.blocks = 0;
+    bumpBlocks(e.id, 0);
+    if (!e.piece) return;
+    const k = e.piece;
+    if (!S.pieces.find(o => o.id === k.id)) S.pieces.push({ ...k });
+    const o = pcs.get(k.id) || makePiece(k); updPiece(o, k);
+    o.el.animate([{ transform: T(k.x, k.y) + ' scale(.2)', opacity: 0, filter: 'brightness(3) blur(3px)' }, { transform: T(k.x, k.y) + ' scale(1.25)', opacity: 1, offset: 0.6 }, { transform: T(k.x, k.y), filter: 'none' }], { duration: 700, delay: 200, easing: 'ease-out', fill: 'backwards' });
+    setTimeout(() => { burst(...center(k.x, k.y), '#ffffff', 26, 3.5, { star: true }); burst(...center(k.x, k.y), colorOf(e.id), 18, 3); }, 350);
+    floatText(k.x, k.y - 0.7, 'Король спасён!', '#9ad84b', 0.75);
+    lastHl([[k.x, k.y]]);
+    play('pawn-max', 0.7);
+    if (e.id === me) toast(`Король проснулся в спальном мешке! Монеты ушли ${e.by ? E.player(S, e.by)?.name || 'врагу' : 'в никуда'}. Мешков осталось: ${e.left}`, 'warn');
+    else toast(`${p ? p.name : 'Игрок'}: король спасся в спальном мешке`, 'warn');
+  },
+  struct(e) {
+    const w = e.struct;
+    if (!S.structs.find(o => o.id === w.id)) S.structs.push({ ...w });
+    const o = sts.get(w.id) || makeStruct(w);
+    updStruct(o, w);
+    o.el.animate([{ transform: T(w.x, w.y) + ' translateY(-140%) scale(.5)', opacity: 0 }, { transform: T(w.x, w.y) + ' translateY(6%) scale(1.12,.88)', opacity: 1, offset: 0.65 }, { transform: T(w.x, w.y) }], { duration: 560, easing: 'ease-in' });
+    setTimeout(() => { burst(...center(w.x, w.y), '#b9b4aa', 22, 3.2); shake(0.8); }, 360);
+    if (e.id === me) play('build');
+    floatText(w.x, w.y - 0.7, E.STRUCT[w.type].name, '#ffd34d', 0.62);
+    bumpBlocks(e.id, e.blocks);
+    lastHl([[w.x, w.y]]);
+  },
+  launch(e) {
+    zoneFlash(e.x, e.y, e.id === me);
+    if (e.from) lastHl([e.from, [e.x, e.y]]);
+    playAny(['rocket', 'launch']) || play(e.id === me ? 'move-self' : 'move-opponent');
+    if (!e.from) return;
+    const so = [...sts.values()].find(o => o.x === e.from[0] && o.y === e.from[1]);
+    if (so) so.el.querySelector('.body').animate([{ transform: 'none' }, { transform: 'translateY(8%) scaleY(.9)' }, { transform: 'none' }], { duration: 260, iterations: e.n || 4 });
+    for (let i = 0; i < (e.n || 4); i++) {
+      const tgt = [e.x + ((i % 3) - 1) * 0.6, e.y + ((i >> 1) % 2 ? 0.5 : -0.5)], seed = rseed(e.strike, i);
+      setTimeout(() => {
+        burst(...center(...e.from), '#ffb347', 10, 2.4, { g: 0.05, life: 22 });
+        puff(...center(...e.from), 10, 1.6);
+        flyRocket(rocketPath(e.from, tgt, seed), 0, 0.26, 950, { fadeOut: true });
+      }, i * 190);
+    }
+  },
+  strike(e) {
+    const from = e.from || [e.x - 7, e.y - 9];
+    e.missiles.forEach((m, i) => {
+      const seed = rseed(e.strike, i), path = rocketPath(from, m.to, seed);
+      const end = m.hit ? 1 : m.t, start = Math.max(0, Math.min(0.26, end - 0.3)), dur = Math.max(750, 1050 * (end - start) / 0.74);
+      setTimeout(() => {
+        if (!m.hit && m.aaPos) setTimeout(() => aaFire(m.aaPos, path(end)), Math.max(0, dur - 320));
+        flyRocket(path, start, end, dur, { fadeIn: true }).then(pt => {
+          if (m.hit) explode(m.to[0], m.to[1]);
+          else airBurst(pt, m.crash);
+        });
+      }, i * 220);
+    });
+    setTimeout(() => { for (const z of $('layerHl').querySelectorAll('.zoneflash')) z.remove(); }, 2200);
+  },
+  give(e) {
+    for (let k = 0; k < Math.min(8, e.amount); k++) flyBrick(e.from[0], e.from[1], e.at[0], e.at[1], k * 60);
+    floatText(e.at[0], e.at[1] - 0.55, `+${e.amount}${ic('brick')}`, '#ffd34d', 0.95);
+    bumpBlocks(e.id, e.blocks); setTimeout(() => bumpBlocks(e.to, e.toBlocks), 450);
+    play('build');
+    if (e.to === me) toast(`${E.player(S, e.id)?.name} передал тебе ${e.amount} монет`);
+  },
+};
+// ---------- туман: фигура вышла из тумана или ушла в него ----------
+function fogMove(o, e, map, create) {
+  if (e.to && !o && create) { o = create(); }
+  if (e.to && o) {
+    o.x = e.to[0]; o.y = e.to[1]; o.el.style.transform = T(...e.to);
+    o.el.animate([{ opacity: 0, filter: 'blur(4px)' }, { opacity: 1, filter: 'none' }], { duration: 350 });
+    lastHl([e.to]);
+  } else if (!e.to && o) {
+    o.el.animate([{ opacity: 1 }, { opacity: 0, filter: 'blur(4px)' }], { duration: 300, fill: 'forwards' }).finished.then(() => o.el.remove());
+    map.delete([...map.entries()].find(([, v]) => v === o)?.[0]);
+  }
+}
+// ---------- ракеты ----------
+const ROCKET = '<svg viewBox="-4 0 20 34"><path d="M6 0C9.4 4 10.4 9 10.4 14v11H1.6V14C1.6 9 2.6 4 6 0z" fill="#f4f4f4" stroke="#333" stroke-width="1.3"/><path d="M6 0C8.3 2.4 9.3 5 9.6 7.4H2.4C2.7 5 3.7 2.4 6 0z" fill="#e5484d" stroke="#333" stroke-width="1"/><path d="M1.6 17-2.6 27h4.2zM10.4 17l4.2 10h-4.2z" fill="#9a9a9a" stroke="#333" stroke-width="1.1"/><path d="M3 25h6l-1 3H4z" fill="#555"/></svg>';
+const rseed = (a, b) => { const x = Math.sin(a * 12.9898 + b * 78.233) * 43758.5453; return x - Math.floor(x); };
+/** Неровная дуга от станции к клетке: позиция на земле, высота и боковой «вилянец». */
+function rocketPath(from, to, seed) {
+  const [ax, ay] = center(...from), [bx, by] = center(...to);
+  const dx = bx - ax, dy = by - ay, L = Math.hypot(dx, dy) || 1, nx = -dy / L, ny = dx / L;
+  const bend = (seed - 0.5) * L * 0.55, H = Math.min(5.5, 1.6 + L / s * 0.3) * s;
+  return t => {
+    const arc = Math.sin(Math.PI * t), wob = Math.sin(t * Math.PI * 3 + seed * 9) * s * 0.35 * arc;
+    const gx = ax + dx * t + nx * (bend * arc + wob), gy = ay + dy * t + ny * (bend * arc + wob);
+    return { gx, gy, h: H * arc * (t < 0.5 ? 1 : 1) , H };
+  };
+}
+function flyRocket(path, t0, t1, dur, o = {}) {
+  return new Promise(res => {
+    const L = $('layerFloat');
+    const r = document.createElement('div'); r.className = 'rocket'; r.innerHTML = ROCKET;
+    const sh = document.createElement('div'); sh.className = 'rocket shadow'; sh.innerHTML = ROCKET;
+    const sz = s * 0.42; for (const el of [sh, r]) { el.style.width = sz + 'px'; el.style.height = sz * 1.7 + 'px'; L.appendChild(el); }
+    const t00 = performance.now(); let last = null, k = 0;
+    const step = now => {
+      const q = Math.min(1, (now - t00) / dur), e = o.fadeOut ? q * q * 0.6 + q * 0.4 : q < 1 ? q : 1, t = t0 + (t1 - t0) * (o.fadeOut ? e : q);
+      const p = path(t), x = p.gx, y = p.gy - p.h, sc = 0.75 + (p.h / p.H) * 0.75;
+      const ang = last ? Math.atan2(y - last[1], x - last[0]) * 180 / Math.PI + 90 : 0;
+      const op = o.fadeOut ? Math.min(1, (1 - q) * 3) : o.fadeIn ? Math.min(1, q * 5) : 1;
+      r.style.transform = `translate(${x - sz / 2}px,${y - sz * 0.85}px) rotate(${ang}deg) scale(${sc})`; r.style.opacity = op;
+      sh.style.transform = `translate(${p.gx + p.h * 0.35 - sz / 2}px,${p.gy + p.h * 0.12 - sz * 0.85}px) rotate(${ang}deg) scale(${0.9 - p.h / p.H * 0.25})`; sh.style.opacity = op * (0.35 - p.h / p.H * 0.15);
+      if (last && k++ % 1 === 0 && op > 0.2) { const tx = x - Math.sin(ang * Math.PI / 180) * sz * 0.8 * sc, ty = y + Math.cos(ang * Math.PI / 180) * sz * 0.8 * sc; puff(tx, ty, 1, 0.3, sc); if (k % 2) parts.push({ x: tx, y: ty, vx: 0, vy: 0, g: 0, life: 8, t: 0, size: 4 * sc, color: '#ffb347' }); }
+      last = [x, y];
+      if (q < 1) requestAnimationFrame(step);
+      else { r.remove(); sh.remove(); res({ x, y, gx: p.gx, gy: p.gy }); }
+    };
+    requestAnimationFrame(step);
+  });
+}
+function puff(x, y, n = 6, power = 1, sc = 1) {
+  for (let i = 0; i < n; i++) { const a = Math.random() * 7, v = power * Math.random(); parts.push({ x: x + (Math.random() - 0.5) * 4, y: y + (Math.random() - 0.5) * 4, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 0.15, g: -0.004, life: 45 + Math.random() * 35, t: 0, size: (5 + Math.random() * 5) * sc, color: Math.random() < 0.5 ? '#e9e6df' : '#c9c4ba', smoke: true }); }
+}
+function zoneFlash(x, y, own) {
+  for (const [X, Y] of E.strikeArea(S, x, y)) {
+    const d = document.createElement('div'); d.className = 'hl strike zoneflash' + (own ? ' own' : '') + (X === x && Y === y ? ' tgt' : ''); d.style.transform = T(X, Y); $('layerHl').appendChild(d);
+    d.animate([{ opacity: 0, transform: T(X, Y) + ' scale(.4)' }, { opacity: 1, transform: T(X, Y) }], { duration: 380, delay: (Math.abs(X - x) + Math.abs(Y - y)) * 70, easing: 'ease-out', fill: 'backwards' });
+  }
+}
+function explode(x, y) {
+  const [cx, cy] = center(x, y);
+  const ring = document.createElement('div'); ring.className = 'boom'; ring.style.left = cx + 'px'; ring.style.top = cy + 'px'; ring.style.width = ring.style.height = s * 1.6 + 'px';
+  $('layerFloat').appendChild(ring); ring.animate([{ transform: 'translate(-50%,-50%) scale(.2)', opacity: 1 }, { transform: 'translate(-50%,-50%) scale(1.15)', opacity: 0 }], { duration: 520, easing: 'ease-out' }).finished.then(() => ring.remove());
+  burst(cx, cy, '#ffcf4d', 26, 5, { size: 5, life: 30 }); burst(cx, cy, '#ff6a2b', 22, 4, { size: 6, life: 26 }); burst(cx, cy, '#3b3631', 14, 3.5, { size: 4 });
+  puff(cx, cy, 16, 1.4, 1.3);
+  if (S.cells[y * N + x] === 2) burst(cx, cy, '#cfe9ff', 26, 4.5, { size: 4 });
+  else addScorch(x, y).animate([{ opacity: 0 }, { opacity: 1 }], { duration: 300 });
+  shake(2.4); playAny(['explosion', 'boom']) || play('hurt');
+}
+function aaFire(aa, pt) {
+  const [ax, ay] = center(...aa), tx = pt.gx, ty = pt.gy - pt.h;
+  const o = [...sts.values()].find(q => q.x === aa[0] && q.y === aa[1]);
+  if (o) o.el.querySelector('.body').animate([{ transform: 'none' }, { transform: `translate(${-(tx - ax) / 40}px,${-(ty - ay) / 40}px) scale(.94)` }, { transform: 'none' }], { duration: 120, iterations: 3 });
+  for (let k = 0; k < 3; k++) setTimeout(() => {
+    burst(ax, ay - s * 0.25, '#ffe08a', 8, 2.5, { g: 0, life: 10, size: 3 }); puff(ax, ay - s * 0.25, 3, 0.6, 0.7);
+    const l = document.createElement('div'); l.className = 'tracer';
+    const jx = tx + (Math.random() - 0.5) * s * 0.4, jy = ty + (Math.random() - 0.5) * s * 0.4, len = Math.hypot(jx - ax, jy - ay);
+    l.style.width = len + 'px'; l.style.left = ax + 'px'; l.style.top = (ay - s * 0.25) + 'px'; l.style.transform = `rotate(${Math.atan2(jy - ay + s * 0.25, jx - ax)}rad)`;
+    $('layerFloat').appendChild(l); l.animate([{ opacity: 1, clipPath: 'inset(0 100% 0 0)' }, { opacity: 1, clipPath: 'inset(0 0 0 0)', offset: 0.4 }, { opacity: 0, clipPath: 'inset(0 0 0 60%)' }], { duration: 220 }).finished.then(() => l.remove());
+  }, k * 90);
+  playAny(['aa', 'flak']) || play('move-opponent', 0.8);
+}
+function airBurst(pt, crash) {
+  const x = pt.x, y = pt.y;
+  burst(x, y, '#ffcf4d', 18, 4, { g: 0.02, life: 22 }); burst(x, y, '#ffffff', 8, 3, { g: 0, life: 12 }); puff(x, y, 10, 1, 1.1);
+  const fl = document.createElement('div'); fl.className = 'boom small'; fl.style.left = x + 'px'; fl.style.top = y + 'px'; fl.style.width = fl.style.height = s + 'px';
+  $('layerFloat').appendChild(fl); fl.animate([{ transform: 'translate(-50%,-50%) scale(.3)', opacity: 1 }, { transform: 'translate(-50%,-50%) scale(1)', opacity: 0 }], { duration: 380 }).finished.then(() => fl.remove());
+  play('hurt', 0.6);
+  // обломки падают на клетку под траекторией
+  const [cx, cy] = center(...crash), deb = document.createElement('div'); deb.className = 'rocket debris'; deb.innerHTML = ROCKET;
+  const sz = s * 0.34; deb.style.width = sz + 'px'; deb.style.height = sz * 1.7 + 'px'; $('layerFloat').appendChild(deb);
+  const t0 = performance.now(), dur = 520, spin = (Math.random() < 0.5 ? -1 : 1) * 540;
+  const step = now => {
+    const q = Math.min(1, (now - t0) / dur), px = x + (cx - x) * q, py = y + (cy - y) * q * q;
+    deb.style.transform = `translate(${px - sz / 2}px,${py - sz * 0.85}px) rotate(${spin * q}deg) scale(${1 - q * 0.3})`;
+    if (Math.random() < 0.6) puff(px, py, 1, 0.2, 0.7);
+    if (q < 1) requestAnimationFrame(step);
+    else { deb.remove(); burst(cx, cy, '#8a8378', 14, 2.6); burst(cx, cy, '#ff8a3d', 8, 2, { life: 16 }); puff(cx, cy, 8, 0.8); if (S.cells[crash[1] * N + crash[0]] === 1) addScorch(crash[0], crash[1]); shake(0.7); }
+  };
+  requestAnimationFrame(step);
+}
+function flashBadge(o) { o.el.classList.add('showbadge'); clearTimeout(o.bt); o.bt = setTimeout(() => o.el.classList.remove('showbadge'), 1800); }
+function dust(x, y, col) {
+  const [cx, cy] = center(x, y), n = calm ? 18 : 60;
+  for (let i = 0; i < n; i++) {
+    const px = cx + (Math.random() - 0.5) * s * 0.7, py = cy + (Math.random() - 0.2) * s * 0.8;
+    parts.push({ x: px, y: py, vx: (Math.random() - 0.5) * 0.8, vy: -0.4 - Math.random() * 1.6, g: -0.015, life: 50 + Math.random() * 50, t: 0, size: 2 + Math.random() * 3, color: Math.random() < 0.5 ? col : '#9a9894', conf: true, rot: Math.random() * 6 });
+  }
+}
+function poofPawn(id, col) {
+  const o = pws.get(id); if (!o) return;
+  const m = new DOMMatrix(getComputedStyle(o.el).transform);
+  burst(m.e + s / 2, m.f + s / 2, col, 16, 3);
+  o.el.animate([{ transform: o.el.style.transform, opacity: 1 }, { transform: o.el.style.transform + ' scale(1.4)', opacity: 0 }], { duration: 300 }).finished.then(() => o.el.remove());
+  pws.delete(id);
+}
+function lastHl(sqs) { lastSqs = sqs; const L = $('layerHl'); L.querySelectorAll('.last').forEach(x => x.remove()); for (const [x, y] of sqs) { const d = document.createElement('div'); d.className = 'hl last'; d.style.transform = T(x, y); L.appendChild(d); } }
+function bumpBlocks(id, v) {
+  if (v == null) return;
+  if (S) { const p = E.player(S, id); if (p) p.blocks = v; }
+  document.querySelectorAll(`[data-blocks="${id}"]`).forEach(el => { el.textContent = v; el.animate([{ transform: 'scale(1.5)', color: '#ffd34d' }, { transform: 'scale(1)' }], { duration: 400 }); });
+}
+function floatText(x, y, html, color = '#fff', size = 1) {
+  const d = document.createElement('div'); d.className = 'float';
+  d.innerHTML = html; d.style.color = color; d.style.left = (x + 0.5) * s + 'px'; d.style.top = (y + 0.5) * s + 'px'; d.style.fontSize = (s * 0.42 * size) + 'px';
+  $('layerFloat').appendChild(d); setTimeout(() => d.remove(), 1150);
+}
+function flyBrick(fx, fy, tx, ty, delay) {
+  const d = document.createElement('div'); d.className = 'float'; d.style.animation = 'none';
+  d.innerHTML = ic('brick'); d.style.fontSize = s * 0.38 + 'px'; d.style.left = '0'; d.style.top = '0';
+  $('layerFloat').appendChild(d);
+  const [ax, ay] = center(fx, fy), [bx, by] = center(tx, ty), mx = (ax + bx) / 2, my = Math.min(ay, by) - s * 1.4;
+  d.animate([{ transform: `translate(${ax}px,${ay}px) translate(-50%,-50%) scale(.4)`, opacity: 0 }, { transform: `translate(${mx}px,${my}px) translate(-50%,-50%) scale(1)`, opacity: 1, offset: 0.5 }, { transform: `translate(${bx}px,${by}px) translate(-50%,-50%) scale(.5)`, opacity: 0.2 }], { duration: 520, delay, easing: 'ease-in-out', fill: 'backwards' }).finished.then(() => d.remove());
+}
+function shake(level) {
+  if (calm) return;
+  const b = $('boardWrap'), k = level * 2;
+  b.animate([{ transform: 'none' }, { transform: `translate(${-k}px,${k / 2}px)` }, { transform: `translate(${k}px,${-k / 2}px)` }, { transform: `translate(${-k / 2}px,${-k / 3}px)` }, { transform: 'none' }], { duration: 320 });
+}
+function flashScreen(col) {
+  const d = document.createElement('div'); d.style.cssText = `position:fixed;inset:0;background:${col};pointer-events:none;z-index:90`;
+  document.body.appendChild(d); d.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 500 }).finished.then(() => d.remove());
+}
+
+// ---------- частицы ----------
+const parts = [];
+function burst(x, y, color, n, power = 3, o = {}) {
+  if (calm) n = Math.ceil(n / 3);
+  for (let i = 0; i < n; i++) {
+    const a = Math.random() * Math.PI * 2, v = power * (0.4 + Math.random() * 0.8);
+    parts.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v - power * 0.5, g: o.g ?? 0.16, life: (o.life ?? 42) * (0.6 + Math.random() * 0.6), t: 0, size: (o.size ?? 3.5) * (0.6 + Math.random() * 0.8), color, star: o.star && Math.random() < 0.6, rot: Math.random() * 6 });
+  }
+}
+function confetti() {
+  const W = N * s, cols = ['#81b64c', '#f7c631', '#5b8bd6', '#1baca6', '#e5484d', '#ff6fa8', '#fff'];
+  for (let i = 0; i < 220; i++) parts.push({ x: Math.random() * W, y: -20 - Math.random() * W * 0.6, vx: (Math.random() - 0.5) * 1.5, vy: 1.5 + Math.random() * 2.5, g: 0.02, life: 260, t: 0, size: 4 + Math.random() * 4, color: cols[i % cols.length], conf: true, rot: Math.random() * 6 });
+}
+function drawStar(c, x, y, r) { c.beginPath(); for (let i = 0; i < 10; i++) { const a = -Math.PI / 2 + i * Math.PI / 5, rr = i % 2 ? r * 0.45 : r; c.lineTo(x + Math.cos(a) * rr, y + Math.sin(a) * rr); } c.closePath(); c.fill(); }
+function fxLoop() {
+  const cv = $('fx'), c = cv.getContext('2d');
+  c.clearRect(0, 0, cv.width, cv.height);
+  for (let i = parts.length - 1; i >= 0; i--) {
+    const p = parts[i];
+    p.t++; p.vy += p.g; p.x += p.vx; p.y += p.vy; p.vx *= 0.985; p.rot += 0.15;
+    if (p.t > p.life) { parts.splice(i, 1); continue; }
+    c.globalAlpha = Math.min(1, (p.life - p.t) / 15); c.fillStyle = p.color;
+    if (p.smoke) { c.globalAlpha = 0.42 * (1 - p.t / p.life); c.beginPath(); c.arc(p.x, p.y, p.size * (0.5 + p.t / p.life * 1.4), 0, 7); c.fill(); continue; }
+    if (p.star) drawStar(c, p.x, p.y, p.size * 1.3);
+    else if (p.conf) { c.save(); c.translate(p.x, p.y); c.rotate(p.rot); c.fillRect(-p.size / 2, -p.size / 4, p.size, p.size / 2); c.restore(); }
+    else { c.beginPath(); c.arc(p.x, p.y, p.size / 2, 0, 7); c.fill(); }
+  }
+  c.globalAlpha = 1;
+  tickClocks();
+  requestAnimationFrame(fxLoop);
+}
+
+// ======================= ЧАСЫ =======================
+function clockMs(id) {
+  let v = clocks[id] ?? 0;
+  if (running && id === turnCur) v -= performance.now() - clockRef;
+  return Math.max(0, v);
+}
+function fmtClock(ms) {
+  if (ms < 10000) return `0:0${Math.floor(ms / 1000)}.${Math.floor(ms / 100) % 10}`;
+  const t = Math.ceil(ms / 1000); return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`;
+}
+const lowMs = () => (S && E.MODES[S.mode]?.low) || 20000;
+let lowWarned = false;
+function tickClocks() {
+  if (S && me && running && turnCur === me) { const ms = clockMs(me); if (ms < lowMs() && ms > 0 && !lowWarned) { lowWarned = true; play('lowtime'); } else if (ms >= lowMs()) lowWarned = false; }
+  document.querySelectorAll('[data-clock]').forEach(el => {
+    const id = el.dataset.clock, ms = clockMs(id), txt = fmtClock(ms);
+    const t = el.querySelector('.ct') || el;
+    if (t.textContent !== txt) t.textContent = txt;
+    el.classList.toggle('on', running && id === turnCur);
+    el.classList.toggle('low', ms < lowMs() && S && E.player(S, id)?.alive);
+  });
+}
+
+// ======================= КАРТОЧКИ ИГРОКОВ =======================
+function armyHTML(id) {
+  const ps = E.piecesOf(S, id).sort((a, b) => a.kind - b.kind);
+  return `<span class="army">${ps.map(o => pieceSVG(PIECE_KEYS[o.kind], colorOf(id))).join('')}</span>`;
+}
+function renderCards() {
+  const top = $('cardTop'), bot = $('cardBottom');
+  if (!S) {
+    const mm = room && room.members.find(m => m.id === me);
+    top.innerHTML = room ? `<div class="av" style="background:#3a3835">${pieceSVG('knight', '#81b64c')}</div><div class="who"><div class="nm">Комната ${esc(room.code)}</div><div class="meta">Игроков: ${room.members.filter(m => m.role === 'player').length} · ждём старта</div></div>` : '';
+    bot.innerHTML = mm ? `<div class="av" style="background:#3a3835">${pieceSVG('king', mm.color)}</div><div class="who"><div class="nm">${esc(mm.name)} <small>(ты)</small></div><div class="meta">${mm.role === 'player' ? 'Игрок' : 'Зритель'}</div></div>` : '';
+    return;
+  }
+  const alive = S.order.filter(id => E.player(S, id).alive);
+  const cur = E.currentId(S);
+  const next = id => { const i = alive.indexOf(id); return alive[(i + 1) % alive.length]; };
+  const mine = myP();
+  const bottomId = mine ? mine.id : cur;
+  let topId = cur !== bottomId ? cur : next(cur);
+  if (topId === bottomId) topId = S.players.find(p => p.id !== bottomId)?.id;
+  bot.innerHTML = cardHTML(E.player(S, bottomId), cur);
+  top.innerHTML = topId ? cardHTML(E.player(S, topId), cur) : '';
+}
+const fmtInc = v => Number.isInteger(v) ? v : v.toFixed(1).replace('.', ',');
+function cardHTML(p, cur) {
+  if (!p) return '';
+  const alive = S.order.filter(id => E.player(S, id).alive), i = alive.indexOf(cur), nx = alive[(i + 1) % alive.length];
+  const tag = !p.alive ? `<span class="tag-next">${p.place} место</span>` : !p.king ? '<span class="tag-next kingdead">король пал</span>' : p.id === cur && !S.over ? '<span class="tag-turn">ХОДИТ</span>' : p.id === nx && !S.over ? '<span class="tag-next">ДАЛЕЕ</span>' : '';
+  return `<div class="av" style="background:#3a3835">${pieceSVG('king', p.king ? p.color : '#777')}</div>
+    <div class="who"><div class="nm">${esc(p.name)}${p.id === me ? ' <small>(ты)</small>' : ''} ${S.teams ? teamChip(p.team) : ''} ${tag}</div>
+    <div class="meta">${p.hidden ? '<span class="fogtxt">скрыто туманом</span>' : `${armyHTML(p.id)}<span class="bk"><i>${ICON.brick}</i><span data-blocks="${p.id}">${coins(p)}</span></span><span>+${fmtInc(E.incomeOf(S, p.id))}/ход</span><span>пешек ${E.pawnsOf(S, p.id).length}/${S.cfg.maxPawns}</span>`}</div></div>
+    <div class="clock" data-clock="${p.id}"><span class="ci">${ICON.clock}</span><span class="ct">${fmtClock(clockMs(p.id))}</span></div>`;
+}
+
+// ======================= ПАНЕЛЬ =======================
+function renderPanel() {
+  const el = $('tab-game');
+  if (!room) { el.innerHTML = '<div class="waiting">Подключаюсь…</div>'; return; }
+  if (!S) return renderLobby(el);
+  $('phTitle').textContent = S.over ? 'Партия окончена' : 'Игра';
+  const p = myP(), cur = E.current(S), my = canAct();
+  let coach;
+  if (S.over) coach = S.teams ? (S.winTeam != null ? `Победила команда <b>${E.TEAM_NAMES[S.winTeam]}</b>. Хозяин может начать реванш.` : 'Ничья.') : S.winner ? `Победил <b>${esc(E.player(S, S.winner).name)}</b>. Хозяин может начать реванш.` : 'Ничья.';
+  else if (!p) coach = `Ты смотришь партию. Ходит <b>${esc(cur.name)}</b>.`;
+  else if (!p.alive) coach = `Ты выбыл (${p.place} место). Можно смотреть и писать в чат.`;
+  else if (!p.king && turnCur === me) coach = `<b>Король пал.</b> ${p.doom >= S.cfg.doomTurns ? 'Это последний ход твоей армии' : 'Осталось ' + (S.cfg.doomTurns - p.doom + 1) + ' хода'} — забери с собой кого-нибудь!`;
+  else if (turnCur !== me) {
+    const alive = S.order.filter(id => E.player(S, id).alive), dist = (alive.indexOf(me) - alive.indexOf(cur.id) + alive.length) % alive.length;
+    coach = `Ходит <b>${esc(cur.name)}</b>. ${dist === 1 ? 'Ты следующий — готовься!' : `Твой ход через ${dist}.`}${p.king ? '' : ' Твой король пал: армия скоро исчезнет.'}`;
+  } else if (pending) coach = 'Отправляю ход…';
+  else if (mode === 'move') { const pc = selObj(); coach = !pc ? '' : sel.t === 'pw' ? `Пешка ходит к центру на 1 клетку${pc.moved ? '' : ' (первый ход — до 2)'} и бьёт по диагонали вперёд. Улучшение — в окошке рядом.` : `${E.PIECE_NAMES[pc.kind]}: выбери клетку. Серое кольцо — взятие, красное — взятие короля.`; }
+  else if (mode === 'buy') coach = `Куда поставить <b>${E.PIECE_ACC[buyKind]}</b>? Зелёные клетки — рядом с королём.`;
+  else if (mode === 'build') coach = 'Выбери клетку рядом со своей фигурой для пешки-фермы.';
+  else if (mode === 'silo') coach = `Ракетная станция раз в ${S.cfg.siloCooldown} хода запускает залп из ${S.cfg.salvo} ракет на расстояние до ${S.cfg.siloRange} клеток. Выбери клетку рядом со своей фигурой.`;
+  else if (mode === 'bag') coach = `Спальный мешок спасает короля: если его возьмут, он появится на мешке, но все твои монеты достанутся тому, кто его взял. Мешок один на доске, за партию — ${S.cfg.bagsPerGame}.`;
+  else if (mode === 'aa') coach = `Пушка ПВО сбивает до ${S.cfg.aaCap} вражеских ракет, которые пролетают над квадратом 5×5 вокруг неё. Две пушки рядом сбивают весь залп.`;
+  else if (mode === 'aim') coach = `Наведи на клетку — красный квадрат 3×3 покажет зону удара. ${S.cfg.salvo} ракеты упадут в случайные клетки зоны в начале твоего следующего хода и уничтожат всё, что там стоит, даже своих.`;
+  else if (mode === 'wall') coach = `Стена перекрывает дорогу всем, кроме коня. Чтобы сломать её, врагу нужно ${S.cfg.wallHp} удара. Выбери клетку рядом со своей фигурой.`;
+  else coach = `<b>Твой ход!</b> Перетащи фигуру или купи новую. Взятие короля выбивает игрока. Доход: +${fmtInc(E.incomeOf(S, me))} монет в начале хода.${S.teams && S.players.some(q => E.canGive(S, me, q.id)) ? ' Нажми на короля союзника, чтобы передать ему монеты.' : ''}`;
+
+  let acts = '';
+  if (p && p.alive && !S.over) {
+    const dis = c => (!my || c) ? 'disabled' : '';
+    acts = `<div class="shop">${[1, 2, 3, 4].map(k => `<button class="shopbtn ${mode === 'buy' && buyKind === k ? 'on' : ''}" data-buy="${k}" ${dis(!E.canBuy(S, me, k))}><span class="si">${pieceSVG(PIECE_KEYS[k], p.color)}</span><b>${E.PIECE_NAMES[k]}</b><small>${S.cfg.buy[k]} ${ic('brick')}</small><kbd>${k}</kbd></button>`).join('')}</div>
+      <div class="acts">
+      <button class="act ${mode === 'build' ? 'on' : ''}" data-a="build" ${dis(!E.canBuild(S, me))}><span class="ai">${pieceSVG('pawn', p.color)}</span><span class="at"><b>Пешка-ферма</b><small>${S.cfg.pawnCost} ${ic('brick')} · ${E.pawnsOf(S, me).length}/${S.cfg.maxPawns}</small></span><kbd>Z</kbd></button>
+      <button class="act ${mode === 'wall' ? 'on' : ''}" data-a="wall" ${dis(!p.king || p.blocks < S.cfg.wallCost || E.wallsOf(S, me).length >= S.cfg.maxWalls || !E.buildTargets(S, me).length)}><span class="ai"><span class="wlicon"></span></span><span class="at"><b>Стена</b><small>${S.cfg.wallCost} ${ic('brick')} · ${E.wallsOf(S, me).length}/${S.cfg.maxWalls}</small></span><kbd>X</kbd></button>
+      ${siloBtn(p, dis)}
+      <button class="act ${mode === 'aa' ? 'on' : ''}" data-a="aa" ${dis(!E.canStruct(S, me, 'aa'))}><span class="ai">${pieceSVG('aa', p.color)}</span><span class="at"><b>Пушка ПВО</b><small>${S.cfg.aaCost} ${ic('brick')} · ${E.structsOf(S, me, 'aa').length}/${S.cfg.maxAA}</small></span><kbd>V</kbd></button>
+      <button class="act ${mode === 'bag' ? 'on' : ''}" data-a="bag" ${dis(!E.canStruct(S, me, 'bag'))}><span class="ai">${pieceSVG('bag', p.color)}</span><span class="at"><b>Спальный мешок</b><small>${S.cfg.bagCost} ${ic('brick')} · осталось ${E.bagsLeft(S, me)}</small></span><kbd>B</kbd></button>
+    </div>`;
+  }
+  const isMe = turnCur === me && !S.over;
+  el.innerHTML = `<div class="turnbar ${isMe ? 'me' : ''}"><span class="dot" style="background:${cur.color}"></span>${S.over ? 'Партия окончена' : isMe ? 'Твой ход' : 'Ходит ' + esc(cur.name)}<span class="sub">${S.fog ? `туман до ${S.cfg.fogLiftRound} круга · ` : ''}Круг ${S.round}${S.warn.length ? ' · обвал через ' + Math.min(...S.warn.map(w => w.dropRound - S.round)): ''}</span></div>
+    <div class="coach"><div class="ava">${pieceSVG('knight', '#ffffff')}</div><div class="bub">${coach}</div></div>
+    ${acts}
+    <div class="movelist" id="moveList">${moveRows()}</div>
+    <div class="navbar">${p ? `<span class="stat">${ic('brick')}<span data-blocks="${p.id}">${p.blocks}</span></span><span class="stat">+${fmtInc(E.incomeOf(S, p.id))} за ход</span><span class="stat">фигур ${E.piecesOf(S, me).length}/${S.cfg.maxPieces}</span>` : '<span class="stat">Зритель</span>'}<span class="sp"></span>${p && p.alive && !S.over ? '<button class="btn gray" id="btnResign">' + ICON.flag.replace('<svg', '<svg width="14" height="14"') + ' Сдаться</button>' : ''}${!S.over && room.hostId === me ? '<button class="btn gray" id="btnAdmin">Админ</button>' : ''}${S.over && room.hostId === me ? '<button class="btn green sm" id="btnRe">Реванш</button>' : ''}</div>`;
+  el.querySelectorAll('[data-buy]').forEach(b => b.onpointerdown = e => shopDrag(e, b, 'buy', +b.dataset.buy, () => toggleBuy(+b.dataset.buy)));
+  el.querySelectorAll('.act').forEach(b => {
+    const a = b.dataset.a;
+    const click = () => { if (a === 'wall') toggleWall(); else if (a === 'aa' || a === 'bag' || a === 'silo') toggleStruct(a); else if (a === 'fire') onStructKey(E.structsOf(S, me, 'silo')[0]); else toggleBuild(); };
+    if (a === 'fire') b.onclick = click; else b.onpointerdown = e => shopDrag(e, b, a, null, click);
+  });
+  if ($('btnResign')) $('btnResign').onclick = () => { if (window.confirm('Сдаться и выйти из партии?')) send({ t: 'resign' }); };
+  if ($('btnRe')) $('btnRe').onclick = () => send({ t: 'rematch' });
+  if ($('btnAdmin')) $('btnAdmin').onclick = openAdmin;
+  const ml = $('moveList'); ml.scrollTop = ml.scrollHeight;
+  ml.querySelectorAll('.mrow').forEach(r => r.onclick = () => {
+    for (const [x, y] of JSON.parse(r.dataset.sqs)) { const d = document.createElement('div'); d.className = 'hl flash'; d.style.transform = T(x, y); $('layerHl').appendChild(d); setTimeout(() => d.remove(), 1600); }
+  });
+}
+function siloBtn(p, dis) {
+  const si = E.structsOf(S, me, 'silo')[0];
+  if (!si) return `<button class="act ${mode === 'silo' ? 'on' : ''}" data-a="silo" ${dis(!E.canStruct(S, me, 'silo'))}><span class="ai">${pieceSVG('silo', p.color)}</span><span class="at"><b>Ракетная станция</b><small>${S.cfg.siloCost} ${ic('brick')} · 0/1</small></span><kbd>C</kbd></button>`;
+  const w = E.siloWait(S, si);
+  return `<button class="act fire ${mode === 'aim' ? 'on' : ''}" data-a="fire" ${dis(w > 0)}><span class="ai">${pieceSVG('silo', p.color)}</span><span class="at"><b>${w ? 'Перезарядка' : 'Залп!'}</b><small>${w ? `ещё ${w} ${ru(w, 'ход', 'хода', 'ходов')}` : `до ${S.cfg.siloRange} клеток · 3×3`}</small></span><kbd>C</kbd></button>`;
+}
+// ---------- перетаскивание прямо из магазина ----------
+const SHOP = {
+  buy: { img: k => pieceSVG(PIECE_KEYS[k], myP().color), targets: () => E.buyTargets(S, me), act: (k, x, y) => ({ type: 'buy', kind: k, x, y }), ok: k => E.canBuy(S, me, k) },
+  build: { img: () => pieceSVG('pawn', myP().color), targets: () => E.buildTargets(S, me), act: (k, x, y) => ({ type: 'build', x, y }), ok: () => E.canBuild(S, me) },
+  wall: { img: () => '<div class="stone"><i></i></div>', targets: () => E.buildTargets(S, me), act: (k, x, y) => ({ type: 'wall', x, y }), ok: () => myP().king && myP().blocks >= S.cfg.wallCost && E.wallsOf(S, me).length < S.cfg.maxWalls },
+  silo: { img: () => pieceSVG('silo', myP().color), targets: () => E.buildTargets(S, me), act: (k, x, y) => ({ type: 'silo', x, y }), ok: () => E.canStruct(S, me, 'silo') },
+  aa: { img: () => pieceSVG('aa', myP().color), targets: () => E.buildTargets(S, me), act: (k, x, y) => ({ type: 'aa', x, y }), ok: () => E.canStruct(S, me, 'aa') },
+  bag: { img: () => pieceSVG('bag', myP().color), targets: () => E.buildTargets(S, me), act: (k, x, y) => ({ type: 'bag', x, y }), ok: () => E.canStruct(S, me, 'bag') },
+};
+function shopDrag(e, btn, kind, k, click) {
+  if (e.button !== 0 || btn.disabled) return;
+  const spec = SHOP[kind];
+  if (!spec || !canAct() || !spec.ok(k)) return click();
+  e.preventDefault();
+  const sx = e.clientX, sy = e.clientY, targets = spec.targets(), key = t => t[0] + ',' + t[1];
+  const set = new Set(targets.map(key));
+  let ghost = null, preview = null, moved = false, cell = null;
+  const move = ev => {
+    if (!moved && Math.hypot(ev.clientX - sx, ev.clientY - sy) < 6) return;
+    if (!moved) {
+      moved = true;
+      setMode(kind === 'build' ? 'build' : kind, k);   // подсветка клеток, куда можно поставить
+      ghost = document.createElement('div'); ghost.className = 'dragghost' + (kind === 'wall' ? ' wl' : '');
+      ghost.innerHTML = spec.img(k); ghost.style.width = ghost.style.height = s * view.k + 'px';
+      document.body.appendChild(ghost);
+      preview = document.createElement('div'); preview.className = 'hl preset' + (kind === 'wall' ? ' wl' : ''); preview.innerHTML = spec.img(k); preview.style.display = 'none';
+      $('layerHint').appendChild(preview);
+    }
+    const rect = $('board').getBoundingClientRect(), { gx, gy } = toGrid(ev, rect);
+    cell = set.has(gx + ',' + gy) ? [gx, gy] : null;
+    ghost.style.transform = `translate(${ev.clientX - s * view.k / 2}px,${ev.clientY - s * view.k / 2}px)`;
+    ghost.style.opacity = cell ? 0 : 0.9;
+    if (!preview.isConnected) $('layerHint').appendChild(preview);   // слой подсветки мог перерисоваться
+    preview.style.display = cell ? '' : 'none';
+    if (cell) preview.style.transform = T(...cell);
+    for (const h of $('layerHint').children) h.classList.toggle('dragover', cell && +h.dataset.x === cell[0] && +h.dataset.y === cell[1]);
+  };
+  const up = () => {
+    removeEventListener('pointermove', move); removeEventListener('pointerup', up);
+    if (ghost) ghost.remove(); if (preview) preview.remove();
+    if (!moved) return click();
+    if (cell && canAct()) sendAct(spec.act(k, ...cell));
+    else setMode(null);
+  };
+  addEventListener('pointermove', move); addEventListener('pointerup', up);
+}
+function moveRows() {
+  return S.log.slice(-150).map(l => {
+    const p = E.player(S, l.id);
+    let badge = '';
+    if (l.kind === 'upgrade_pawn') badge = `<span class="mb">${badgeSVG(+l.san.slice(-1))}</span>`;
+    else if (l.kind === 'buy') badge = `<span class="mb">${pieceSVG(PIECE_KEYS[E.PIECE_SAN.indexOf(l.san.slice(1).split(' ')[0])], p.color)}</span>`;
+    else if (l.kind === 'move') badge = `<span class="mb">${pieceSVG(PIECE_KEYS[E.PIECE_SAN.indexOf(l.san.split(' ')[0])], p.color)}</span>`;
+    if (l.san.endsWith('!!')) badge += `<span class="mb">${badgeSVG(4)}</span>`;
+    if (l.kind === 'silo' || l.kind === 'launch' || l.kind === 'strike') badge = `<span class="mb">${pieceSVG('silo', p.color)}</span>`;
+    if (l.kind === 'aa') badge = `<span class="mb">${pieceSVG('aa', p.color)}</span>`;
+    if (l.kind === 'bag' || l.kind === 'respawn') badge = `<span class="mb">${pieceSVG('bag', p.color)}</span>`;
+    if (l.kind === 'give') badge = `<span class="mb">${ICON.brick}</span>`;
+    return `<div class="mrow ${l.kind === 'kill' || l.san.includes('✝') ? 'kill' : ''} ${l.kind === 'strike' ? 'boomrow' : ''} ${l.san.endsWith('!!') ? 'brill' : ''}" data-sqs='${JSON.stringify(l.sqs || [])}'><span class="r">${l.round}.</span><span class="d" style="background:${p.color}"></span><span class="w">${esc(p.name)}</span>${badge}<span class="s">${esc(l.san)}</span></div>`;
+  }).join('') || '<div class="waiting">Ходов пока нет</div>';
+}
+function renderLobby(el) {
+  $('phTitle').textContent = 'Новая партия'; $('phRound').textContent = '';
+  const host = room.hostId === me, mm = room.members.find(m => m.id === me);
+  const players = room.members.filter(m => m.role === 'player'), specs = room.members.filter(m => m.role === 'spectator');
+  const used = new Set(players.filter(m => m.id !== me).map(m => m.color));
+  const link = location.origin + '/r/' + room.code;
+  const modeIcon = { bullet: '<img class="pz" src="/bullet.png" alt="">', blitz: '<img class="pz" src="/blitz.png" alt="">', rapid: '<img class="pz" src="/rapid.png" alt="">' };
+  el.innerHTML = `<div class="tscroll">
+    <div class="sect"><h4>Комната</h4><div class="roomcode"><b>${esc(room.code)}</b><button class="btn gray sm" id="btnCopy"><span style="width:16px;height:16px;display:inline-block">${ICON.copy}</span>Ссылка</button></div></div>
+    <div class="sect"><h4>Контроль времени</h4><div class="modes">${Object.entries(E.MODES).map(([k, v]) => `<button class="mode ${room.settings.mode === k ? 'on' : ''}" data-mode="${k}" ${host ? '' : 'disabled'}><div class="mi">${modeIcon[k]}</div><b>${v.name}</b><span>${v.label}</span></button>`).join('')}</div>
+      <div class="optrow"><span>Сжатие доски${room.settings.rts ? ' <small>(в RTS выключено)</small>' : ''}</span><input type="checkbox" id="optShrink" ${room.settings.shrink && !room.settings.rts ? 'checked' : ''} ${host && !room.settings.rts ? '' : 'disabled'} style="accent-color:var(--green);width:18px;height:18px"></div>
+      <div class="optrow"><span>Командный режим <small>две команды, союзников бить нельзя</small></span><input type="checkbox" id="optTeams" ${room.settings.teams ? 'checked' : ''} ${host ? '' : 'disabled'} style="accent-color:var(--green);width:18px;height:18px"></div>
+      <div class="optrow"><span>RTS <small>туман войны до ${E.CFG.fogLiftRound} круга, только с командами</small></span><input type="checkbox" id="optRts" ${room.settings.rts ? 'checked' : ''} ${host ? '' : 'disabled'} style="accent-color:var(--green);width:18px;height:18px"></div>
+      <div class="optrow"><span>Максимум игроков</span><select id="optMax" ${host ? '' : 'disabled'}>${Array.from({ length: 11 }, (_, i) => i + 2).map(n => `<option ${room.settings.maxPlayers === n ? 'selected' : ''}>${n}</option>`).join('')}</select></div></div>
+    <div class="sect"><h4>Игроки · ${players.length}/${room.settings.maxPlayers}${room.settings.teams && host ? '<button class="btn gray sm" id="btnShuffle" style="float:right;margin-top:-6px">Перемешать</button>' : ''}</h4>${room.settings.teams ? teamLobby(players, host) : ''}<div class="plist" ${room.settings.teams ? 'style="display:none"' : ''}>${players.map(m => `<div class="pl ${m.connected ? '' : 'off'}"><span class="sw" style="background:#3a3835">${pieceSVG('king', m.color)}</span><span class="n">${esc(m.name)}${m.id === room.hostId ? `<i title="Хозяин">${ICON.crown}</i>` : ''}${m.bot ? '<small>бот</small>' : ''}${m.id === me ? '<small>(ты)</small>' : ''}</span>${host && m.id !== me ? `<button class="x" data-kick="${m.id}" title="Убрать">×</button>` : ''}</div>`).join('')}</div>
+      ${host ? `<button class="btn gray sm" id="btnBot" style="margin-top:10px" ${players.length >= room.settings.maxPlayers ? 'disabled' : ''}><span style="width:16px;height:16px;display:inline-block">${ICON.bot}</span>Добавить бота</button>` : ''}
+      ${specs.length ? `<p style="color:var(--muted);font-size:13px;margin:10px 0 0">Зрители: ${specs.map(m => esc(m.name)).join(', ')}</p>` : ''}</div>
+    ${mm ? `<div class="sect"><h4>Ты</h4><div class="field" style="margin:0"><input id="myNick" maxlength="16" value="${esc(mm.name)}"></div>
+      ${mm.role === 'player' ? `<div class="colors">${COLORS.map(c => `<button style="background:${c}" data-color="${c}" class="${c === mm.color ? 'on' : ''} ${used.has(c) ? 'taken' : ''}" ${used.has(c) ? 'disabled' : ''}></button>`).join('')}</div>` : ''}
+      <button class="btn gray sm" id="btnRole" style="margin-top:12px">${mm.role === 'player' ? 'Только смотреть' : 'Играть'}</button></div>` : ''}
+  </div>
+  <div class="pbottom">${host ? `<button class="btn big green" id="btnStart" ${players.length < 2 ? 'disabled' : ''}>Начать игру</button>${players.length < 2 ? '<div class="waiting">Нужно минимум 2 игрока: позови друга или добавь бота</div>' : ''}` : '<div class="waiting">Ждём, когда хозяин начнёт партию…</div>'}</div>`;
+  $('btnCopy').onclick = () => { navigator.clipboard?.writeText(link).then(() => toast('Ссылка скопирована')).catch(() => prompt('Ссылка на комнату:', link)); };
+  el.querySelectorAll('[data-mode]').forEach(b => b.onclick = () => send({ t: 'settings', mode: b.dataset.mode }));
+  if ($('optShrink')) $('optShrink').onchange = e => send({ t: 'settings', shrink: e.target.checked });
+  if ($('optTeams')) $('optTeams').onchange = e => send({ t: 'settings', teams: e.target.checked });
+  if ($('optRts')) $('optRts').onchange = e => send({ t: 'settings', rts: e.target.checked });
+  if ($('btnShuffle')) $('btnShuffle').onclick = () => send({ t: 'shuffle_teams' });
+  el.querySelectorAll('[data-team]').forEach(b => b.onclick = () => send({ t: 'team', team: +b.dataset.team, id: b.dataset.who || undefined }));
+  if ($('optMax')) $('optMax').onchange = e => send({ t: 'settings', maxPlayers: +e.target.value });
+  el.querySelectorAll('[data-kick]').forEach(b => b.onclick = () => send({ t: 'kick', id: b.dataset.kick }));
+  if ($('btnBot')) $('btnBot').onclick = () => send({ t: 'add_bot' });
+  if ($('btnStart')) $('btnStart').onclick = () => send({ t: 'start' });
+  if ($('myNick')) $('myNick').onchange = e => { const n = e.target.value.trim(); if (n) { localStorage.setItem('ca.name', n); send({ t: 'profile', name: n }); } };
+  el.querySelectorAll('[data-color]').forEach(b => b.onclick = () => { localStorage.setItem('ca.color', b.dataset.color); send({ t: 'profile', color: b.dataset.color }); });
+  if ($('btnRole')) $('btnRole').onclick = () => send({ t: 'role', role: mm.role === 'player' ? 'spectator' : 'player' });
+  showLobbyBanner();
+}
+function teamLobby(players, host) {
+  return `<div class="tcols">${[0, 1].map(t => `<div class="tcol t${t}"><div class="th">${E.TEAM_NAMES[t]} · ${players.filter(m => (m.team | 0) === t).length}${players.find(m => m.id === me && (m.team | 0) !== t) ? `<button class="btn gray sm" data-team="${t}">Перейти</button>` : ''}</div>
+    ${players.filter(m => (m.team | 0) === t).map(m => `<div class="pl ${m.connected ? '' : 'off'}"><span class="sw" style="background:#3a3835">${pieceSVG('king', m.color)}</span><span class="n">${esc(m.name)}${m.id === room.hostId ? `<i title="Хозяин">${ICON.crown}</i>` : ''}${m.bot ? '<small>бот</small>' : ''}${m.id === me ? '<small>(ты)</small>' : ''}</span>${host && m.id !== me ? `<button class="x" data-team="${1 - t}" data-who="${m.id}" title="В другую команду">⇄</button><button class="x" data-kick="${m.id}" title="Убрать">×</button>` : ''}</div>`).join('')}</div>`).join('')}</div>`;
+}
+function showLobbyBanner() {
+  if (S || !room) return;
+  const bb = $('boardBanner'); bb.classList.remove('hidden');
+  const n = room.members.filter(m => m.role === 'player').length;
+  bb.innerHTML = `<div class="bb"><h2>Комната ${esc(room.code)}</h2><p>Игроков: ${n} из ${room.settings.maxPlayers}</p><p style="margin-top:8px">Отправь друзьям ссылку из панели справа</p></div>`;
+}
+function hideBanner() { $('boardBanner').classList.add('hidden'); }
+
+function renderPlayersTab() {
+  const el = $('tab-players');
+  if (!S) {
+    el.innerHTML = `<div class="tscroll ptable">${room ? room.members.map(m => `<div class="pr"><span class="sw" style="background:#3a3835">${pieceSVG('king', m.color)}</span><div class="info"><b>${esc(m.name)}</b><small>${m.role === 'player' ? 'игрок' : 'зритель'}${m.bot ? ' · бот' : ''}${m.connected ? '' : ' · не в сети'}</small></div></div>`).join('') : ''}</div>`;
+    return;
+  }
+  const cur = E.currentId(S);
+  const order = [...S.order].sort((a, b) => { const A = E.player(S, a), B = E.player(S, b); return (B.alive - A.alive) || (A.alive ? S.order.indexOf(a) - S.order.indexOf(b) : A.place - B.place); });
+  el.innerHTML = `<div class="tscroll ptable">${order.map(id => {
+    const p = E.player(S, id), online = room ? room.members.find(m => m.id === id) : null;
+    return `<div class="pr ${p.alive && id === cur && !S.over ? 'cur' : ''} ${p.alive ? '' : 'dead'}"><span class="sw" style="background:#3a3835">${pieceSVG('king', p.king ? p.color : '#777')}</span>
+      <div class="info"><b>${esc(p.name)}${id === me ? ' (ты)' : ''} ${S.teams ? teamChip(p.team) : ''}</b><small>${p.alive ? p.hidden ? '<span class="fogtxt">скрыто туманом</span>' : `${armyHTML(id)}<span>${ic('brick')} <span data-blocks="${id}">${coins(p)}</span></span><span>+${fmtInc(E.incomeOf(S, id))}/ход</span>${p.king ? '' : '<span class="kingdead">король пал</span>'}` : `${p.place} место · ${causeText(p.cause)}`}${online && !online.connected && !online.bot ? ' · не в сети' : ''}</small></div>
+      <span class="mc" data-clock="${id}">${fmtClock(clockMs(id))}</span></div>`;
+  }).join('')}</div>`;
+}
+
+
+// ======================= ЧАТ, ТОСТЫ, МОДАЛКИ =======================
+let unread = false;
+function addChat(i, quiet) {
+  const d = document.createElement('div'); d.className = 'cm' + (i.sys ? ' sys' : '');
+  d.innerHTML = i.sys ? esc(i.text) : `<b style="color:${i.color}">${esc(i.name)}</b>${esc(i.text)}`;
+  const L = $('chatList'); L.appendChild(d); L.scrollTop = L.scrollHeight;
+  if (!quiet && !i.sys && !$('tab-chat').classList.contains('on')) $('chatBadge').classList.remove('hidden');
+  void unread;
+}
+$('chatForm').onsubmit = e => { e.preventDefault(); const t = $('chatInput').value.trim(); if (t) send({ t: 'chat', text: t }); $('chatInput').value = ''; };
+document.querySelectorAll('#tabs button').forEach(b => b.onclick = () => {
+  document.querySelectorAll('#tabs button').forEach(x => x.classList.toggle('on', x === b));
+  document.querySelectorAll('.tab').forEach(x => x.classList.toggle('on', x.id === 'tab-' + b.dataset.tab));
+  if (b.dataset.tab === 'chat') { $('chatBadge').classList.add('hidden'); $('chatInput').focus(); }
+});
+function toast(text, kind = '') {
+  const d = document.createElement('div'); d.className = 'toast ' + kind;
+  const icon = kind === 'err' ? '/badges/loss.png' : kind === 'warn' ? '/badges/lvl1.png' : '/badges/lvl2.png';
+  d.innerHTML = `<img class="ti" src="${icon}" alt=""><span>${esc(text)}</span>`;
+  $('toasts').appendChild(d); setTimeout(() => d.remove(), 3100);
+  while ($('toasts').children.length > 4) $('toasts').firstChild.remove();
+}
+function modal(html) { $('mbox').innerHTML = html; $('modal').classList.remove('hidden'); }
+function closeModal() { $('modal').classList.add('hidden'); }
+function renderAll() { renderPanel(); renderCards(); renderPlayersTab(); }
+
+
+function renderRules() {
+  const cfg = E.CFG;
+  const rows = [['king', 'Король', '1 клетка в любую сторону', 'есть с начала'], ['knight', 'Конь', 'буквой «Г», перепрыгивает', cfg.buy[1]], ['bishop', 'Слон', 'по диагонали сколько угодно', cfg.buy[2]], ['rook', 'Ладья', 'по прямой сколько угодно', cfg.buy[3]], ['queen', 'Ферзь', 'в любую сторону сколько угодно', cfg.buy[4]]];
+  $('tab-rules').innerHTML = `<div class="tscroll rules">
+    <h3>Цель</h3><p>Сохранить своего короля, когда все остальные потеряли своих. Доска 20×20, игроки ходят по очереди.</p>
+    <h3>Фигуры</h3><table>${rows.map(r => `<tr><td><div class="rp">${pieceSVG(r[0], '#f4f4f4')}</div></td><td><b>${r[1]}</b></td><td>${r[2]}</td><td>${r[3]}${typeof r[3] === 'number' ? ' монет' : ''}</td></tr>`).join('')}</table>
+    <p>Купленная фигура появляется на свободной клетке рядом с королём. Всего не больше ${cfg.maxPieces} фигур вместе с королём.</p>
+    <h3>Ход</h3><p>За ход одно действие: сходить фигурой или пешкой, купить фигуру, поставить или улучшить пешку, поставить стену. В начале хода: +${cfg.turnIncome} монеты и доход пешек.</p>
+    <h3>Взятие</h3><p>Встал на клетку врага — забрал фигуру. У всех фигур одна жизнь. За взятие фигуры получаешь половину её цены, за пешку +${cfg.pawnReward}, за короля — половину монет его хозяина.</p>
+    <h3>Король пал</h3><p>Если твоего короля взяли, армия сереет. Ты делаешь ещё ${cfg.doomTurns} хода (покупать и строить уже нельзя), после этого фигуры растворяются.</p>
+    <h3>Стены</h3><p>${cfg.wallCost} монет, ставится рядом с любой своей фигурой, до ${cfg.maxWalls} штук (клавиша X). Сквозь стену не пройти и не проскользить — только конь перепрыгивает. Чтобы сломать чужую стену, нужно ${cfg.wallHp} удара: после первого она трескается, после второго фигура встаёт на её место. </p>
+    <h3>Вода</h3><p>Озёра каждый раз разные. На воду нельзя встать, ладья, слон и ферзь через неё не скользят, конь перепрыгивает. В центре доски воды не бывает.</p>
+    <h3>Шах</h3><p>Король под ударом подсвечивается красным. Если взять короля, его армия сереет и через два хода исчезает.</p>
+    <h3>Пешки-фермы</h3><p>${cfg.pawnCost} монет, ставится рядом с любой своей фигурой, до ${cfg.maxPawns} штук. Ходит только к центру доски (направление у каждого игрока своё и не меняется, пешка может пройти центр до края): на 1 клетку, первый ход — до 2. Бьёт по диагонали вперёд. Нажми на свою пешку — увидишь ходы и окошко улучшения.</p>
+    <table>${BADGES.map((b, i) => `<tr><td><span class="bdg">${badgeSVG(i + 1)}</span></td><td>Уровень ${i + 1}</td><td>+${cfg.pawnIncome[i]} за ход</td><td>${i === 0 ? cfg.pawnCost + ' (постройка)' : cfg.pawnUp[i - 1]}</td></tr>`).join('')}</table>
+    <h3>Ракетная станция</h3><p>${cfg.siloCost} монет, одна на игрока. Раз в ${cfg.siloCooldown} хода даёт залп из ${cfg.salvo} ракет в квадрат 3×3 на расстоянии до ${cfg.siloRange} клеток (клавиша C, или нажми на станцию). Зона подсвечивается красным для всех, король в ней получает шах. Ракеты падают в случайные клетки зоны в начале твоего следующего хода и уничтожают всё, что там стоит, даже своих. Стене снимают один удар. На клетках остаётся гарь на ${cfg.scorchRounds} круга.</p>
+    <h3>Пушка ПВО</h3><p>${cfg.aaCost} монет, до ${cfg.maxAA} штук (клавиша V). Сбивает до ${cfg.aaCap} вражеских ракет, чья дорога от станции до цели проходит над квадратом 5×5 вокруг пушки. Две пушки с общей зоной сбивают весь залп. Обломки падают на клетку под траекторией и ничего не ломают. Наведи мышь на пушку — увидишь её зону. Станцию и пушку можно взять, как пешку.</p>
+    <h3>Спальный мешок</h3><p>${cfg.bagCost} монет (клавиша B). На доске может стоять один мешок, за партию — не больше ${cfg.bagsPerGame}. Если твоего короля возьмут (или он упадёт с доски, или его накроет ракетой), он появится на мешке и игра продолжится, но все твои монеты достанутся тому, кто взял короля. Мешок при этом исчезает. Враг может взять мешок, как любую постройку.</p>
+    <h3>Командный режим</h3><p>Две команды, союзники появляются рядом и ходят по очереди с соперниками. Монеты у каждого свои. Бить фигуры союзника нельзя. Если твой король стоит вплотную к королю союзника, нажми на его короля и передай сколько угодно монет — ход на это не тратится. Побеждает команда, у которой остался хотя бы один король.</p>
+    <h3>RTS</h3><p>Только вместе с командным режимом. Туман войны: видны клетки, куда твои и союзные фигуры могут сходить или ударить, и соседние с ними. Если фигура ушла, то, что она видела, остаётся видно ещё ход. С ${cfg.fogLiftRound}-го круга туман пропадает. Доска не сужается, пешек можно до ${cfg.rtsMaxPawns}, но приносят они вдвое меньше.</p>
+    <h3>Сжатие</h3><p>С ${cfg.shrinkStartRound}-го круга края доски краснеют и через ${cfg.warnRounds} круга обваливаются вместе со всем, что на них стоит. Доска обваливается до самого центра. Если последние короли падают одновременно, побеждает тот, у кого сильнее армия.</p>
+    <h3>Часы</h3><p>У каждого свои часы на партию. Пуля 30 с +1, Блиц 1 мин +2, Рапид 1,5 мин +3 за ход. Часы краснеют, когда остаётся 10 с (Пуля), 15 с (Блиц) или 20 с (Рапид). Время вышло — ты выбыл.</p>
+    <h3>Управление</h3><p>Перетащи фигуру или нажми на неё и выбери точку. Правая кнопка — отметить клетку оранжевым для всех (у каждого до 2 меток, повторный клик убирает; выбывшие и зрители метки не ставят). 1–4 — купить коня, слона, ладью, ферзя (кнопки магазина можно перетаскивать прямо на доску). Z — пешка, X — стена, C — ракетная станция или залп, V — пушка ПВО, B — спальный мешок. Esc — отмена. Пока ходят другие, можно поставить премув: выбери фигуру и клетку — ход сделается сам в начале твоего хода, а если он станет невозможен, появится сообщение.</p></div>`;
+}
+
+// ======================= СТАРТ =======================
+initTop();
+fillIcons(document.body);
+Promise.all([loadPieces(), initSound()]).then(() => { initHome(); renderRules(); route(); });
+requestAnimationFrame(fxLoop);
+window.__ca = { animateEvents: ev => animateEvents(ev) };   // для отладки анимаций из консоли

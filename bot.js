@@ -1,0 +1,95 @@
+// Бот: ищет взятия (особенно короля), не подставляет фигуры, покупает армию, строит пешки, бежит от обвала.
+import * as E from './public/engine.js';
+
+export function botAction(S, id, rnd = Math.random) {
+  const p = E.player(S, id), cfg = S.cfg;
+  const mine = E.piecesOf(S, id);
+  const warned = S.warn.map(w => w.ring);
+  const foe = o => !E.ally(S, o, id);
+  const danger = (x, y) => warned.some(r => E.ringOf(S, x, y) <= r) || E.inStrike(S, x, y);
+  const urgent = (x, y) => S.warn.some(w => E.ringOf(S, x, y) <= w.ring && w.dropRound - S.round <= 2);
+  // клетки, которые бьют враги
+  const attacked = new Set();
+  for (const o of S.pieces) if (foe(o.owner)) for (const [x, y] of E.legalMoves(S, o)) attacked.add(x + ',' + y);
+  const enemyKings = S.pieces.filter(o => o.kind === 0 && foe(o.owner));
+  const dist = (a, b) => Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y));
+  const king = E.kingOf(S, id);
+
+  let best = { type: 'pass' }, bs = -5;
+  const consider = (a, s) => { s += rnd() * 3; if (s > bs) { bs = s; best = a; } };
+
+  for (const pc of mine) {
+    const val = E.VALUE[pc.kind];
+    const hereAtt = attacked.has(pc.x + ',' + pc.y);
+    for (const [x, y, cap] of E.legalMoves(S, pc)) {
+      let s = 0;
+      if (cap) {
+        const t = E.pieceAt(S, x, y), w = t ? null : E.pawnAt(S, x, y), st = E.structAt(S, x, y);
+        if (st) s += st.type === 'silo' ? 30 : 16;
+        if (t) s += t.kind === 0 ? (E.player(S, t.owner).king ? 1000 : 20) : E.VALUE[t.kind] * 12;
+        if (w) s += 8 + w.level * 3;
+      }
+      if (attacked.has(x + ',' + y)) s -= val * 10;
+      if (hereAtt && !attacked.has(x + ',' + y)) s += val * 9;
+      if (danger(x, y)) s -= 400;
+      if (danger(pc.x, pc.y) && !danger(x, y)) s += 120 + (urgent(pc.x, pc.y) ? val * 15 : 0);
+      s += E.ringOf(S, x, y) * (S.warn.length ? 2 : 0.2);
+      if (pc.kind !== 0 && enemyKings.length) {
+        const k = enemyKings.reduce((a, b) => (dist(a, pc) < dist(b, pc) ? a : b));
+        s += (dist(pc, k) - dist({ x, y }, k)) * 1.2;
+      } else if (pc.kind !== 0) s += (E.ringOf(S, x, y) - E.ringOf(S, pc.x, pc.y)) * 0.8;   // никого не видно — идём к центру
+      if (pc.kind === 0 && !cap) s -= 3;   // король без нужды не гуляет
+      consider({ type: 'move', piece: pc.id, x, y }, s);
+    }
+  }
+  for (const w of E.pawnsOf(S, id)) for (const [x, y, cap] of E.pawnMoves(S, w)) {
+    if (!cap) continue;
+    const t = E.pieceAt(S, x, y), tw = t ? null : E.pawnAt(S, x, y);
+    let s2 = t ? (t.kind === 0 ? (E.player(S, t.owner).king ? 1000 : 20) : E.VALUE[t.kind] * 12) : tw ? 6 + tw.level * 3 : 0;
+    if (attacked.has(x + ',' + y)) s2 -= 15;
+    consider({ type: 'pawn_move', pawn: w.id, x, y }, s2);
+  }
+  if (p.king) {
+    const safe = ([x, y]) => !attacked.has(x + ',' + y) && !danger(x, y);
+    const have = k => mine.filter(o => o.kind === k).length;
+    const kingNow = E.kingOf(S, id);
+    const threat = kingNow && S.pieces.some(o => foe(o.owner) && o.kind !== 0 && dist(o, kingNow) <= 4);
+    // цель накоплений: сначала ферзь, потом ладьи, потом слоны
+    const goal = have(4) < 1 ? 4 : have(3) < 2 ? 3 : have(2) < 2 ? 2 : 1;
+    const bt = E.buyTargets(S, id).filter(safe);
+    if (bt.length && mine.length < cfg.maxPieces) {
+      const spot = bt[Math.floor(rnd() * bt.length)];
+      if (p.blocks >= cfg.buy[goal]) consider({ type: 'buy', kind: goal, x: spot[0], y: spot[1] }, 45 + goal * 5);
+      else if (threat && have(1) + have(2) < 2) {
+        const k = p.blocks >= cfg.buy[2] ? 2 : p.blocks >= cfg.buy[1] ? 1 : 0;
+        if (k) consider({ type: 'buy', kind: k, x: spot[0], y: spot[1] }, 38);
+      }
+    }
+    // экономика: пешки, пока их меньше трёх, и только если это не съедает накопления надолго
+    if (E.pawnsOf(S, id).length < 3 && p.blocks >= cfg.pawnCost && p.blocks < cfg.buy[goal]) {
+      const pt = E.buildTargets(S, id).filter(safe).filter(([x, y]) => E.ringOf(S, x, y) > S.nextRing + 1);
+      if (pt.length) { const [x, y] = pt[Math.floor(rnd() * pt.length)]; consider({ type: 'build', x, y }, 24); }
+    }
+    const up = E.pawnsOf(S, id).filter(w => w.level < 4 && p.blocks >= E.pawnUpCost(S, w) && (w.level < 3 || p.blocks - E.pawnUpCost(S, w) >= cfg.buy[goal] / 2));
+    if (up.length && S.round < 14) consider({ type: 'upgrade_pawn', pawn: up[0].id }, 18);
+  }
+  // ракеты: залп по видимому вражескому королю
+  for (const silo of E.structsOf(S, id, 'silo')) {
+    if (!E.siloReady(S, silo)) continue;
+    for (const k of enemyKings) {
+      if (!E.inRange(S, silo, k.x, k.y)) continue;
+      const own = S.pieces.filter(o => E.ally(S, o.owner, id) && Math.abs(o.x - k.x) <= 1 && Math.abs(o.y - k.y) <= 1).length;
+      consider({ type: 'launch', silo: silo.id, x: k.x, y: k.y }, 70 - own * 40);
+    }
+  }
+  if (p.king && S.round >= 4) {
+    const spots = E.buildTargets(S, id).filter(([x, y]) => !attacked.has(x + ',' + y) && !danger(x, y));
+    const pick = () => spots[Math.floor(rnd() * spots.length)];
+    if (spots.length && E.canStruct(S, id, 'silo') && mine.length >= 3) { const [x, y] = pick(); consider({ type: 'silo', x, y }, 34); }
+    if (spots.length && E.canStruct(S, id, 'bag') && p.blocks >= S.cfg.bagCost + 25 && S.round >= 6) { const [x, y] = pick(); consider({ type: 'bag', x, y }, 30); }
+    const enemySilo = (S.structs || []).some(o => o.type === 'silo' && foe(o.owner));
+    if (spots.length && E.canStruct(S, id, 'aa') && (enemySilo || (S.strikes || []).length) && E.structsOf(S, id, 'aa').length < 1) { const [x, y] = pick(); consider({ type: 'aa', x, y }, 72); }
+  }
+  void king;
+  return best;
+}

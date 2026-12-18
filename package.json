@@ -1,0 +1,17 @@
+{
+  "name": "chess-arena",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Шахматная королевская битва в браузере",
+  "scripts": {
+    "start": "node server.js",
+    "sim": "node test/sim.mjs"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

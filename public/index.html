@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Шахматная арена</title>
+<meta name="viewport" content="width=1280">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='18' fill='%2381b64c'/%3E%3Cpath d='M33 80c-3-10 2-19 12-26-6 0-11 4-17 6-6 2-12-2-11-8l9-16c4-10 12-17 20-19l2-8 6 7c12 4 20 18 21 36 0 11-2 19-3 28z' fill='%23fff'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<div id="top">
+  <a class="logo" href="/"><span class="logo-ic"></span>Шахматная<b>арена</b></a>
+  <div class="top-right">
+    <button class="ibtn" id="btnSound" title="Звук"></button>
+    <input id="vol" type="range" min="0" max="1" step="0.05" title="Громкость">
+    <label class="chk" title="Музыка в меню"><input type="checkbox" id="chkMusic"> Музыка</label>
+    <label class="chk" title="Отключает озвучку the knight / bishop / rook / queen"><input type="checkbox" id="chkVoices"> Убрать звук фигур</label>
+  </div>
+</div>
+
+<!-- ГЛАВНАЯ -->
+<main id="home" class="screen">
+  <div class="home-board" id="homeBoard"></div>
+  <div class="home-side">
+    <h1>Шахматная<br>королевская битва</h1>
+    <p class="sub">До 12 игроков на доске 20×20. Начни королём, копи блоки, расти до ферзя и останься последним.</p>
+    <div class="field"><label>Твой ник</label><input id="nickHome" maxlength="16" placeholder="Например, Магнус"></div>
+    <button class="btn big green" id="btnCreate"><span class="bi" data-icon="board"></span>Создать комнату</button>
+    <div class="join-row"><input id="codeInput" maxlength="6" placeholder="Код комнаты"><button class="btn gray" id="btnJoin">Войти</button></div>
+    <div class="modes-mini"><span><img src="/bullet.png" alt="">Пуля 30 с | +1</span><span><img src="/blitz.png" alt="">Блиц 1 мин | +2</span><span><img src="/rapid.png" alt="">Рапид 1,5 мин | +3</span></div>
+  </div>
+</main>
+
+<!-- КОМНАТА -->
+<main id="room" class="screen hidden">
+  <section id="left">
+    <div class="pcard" id="cardTop"></div>
+    <div id="boardWrap">
+      <div id="board">
+        <div id="world">
+          <div id="squares"></div>
+          <div id="layerScorch"></div>
+          <div id="layerMark"></div>
+          <div id="layerHl"></div>
+          <div id="layerHint"></div>
+          <div id="layerObj"></div>
+          <canvas id="fx"></canvas>
+          <div id="layerFloat"></div>
+        </div>
+        <div id="boardBanner" class="hidden"></div>
+        <div id="markTip" class="hidden"></div>
+      </div>
+    </div>
+    <div class="pcard" id="cardBottom"></div>
+  </section>
+  <aside id="panel">
+    <div class="phead"><span class="ph-ic" data-icon="board"></span><span id="phTitle">Игра</span><span id="phRound"></span></div>
+    <nav id="tabs">
+      <button data-tab="game" class="on"><span data-icon="board"></span>Игра</button>
+      <button data-tab="players"><span data-icon="users"></span>Игроки</button>
+      <button data-tab="chat"><span data-icon="chat"></span>Чат<i id="chatBadge" class="hidden"></i></button>
+      <button data-tab="rules"><span data-icon="book"></span>Правила</button>
+    </nav>
+    <div class="tab on" id="tab-game"></div>
+    <div class="tab" id="tab-players"></div>
+    <div class="tab" id="tab-chat">
+      <div id="chatList"></div>
+      <form id="chatForm"><input id="chatInput" maxlength="200" placeholder="Сообщение..." autocomplete="off"><button class="btn green sm">Отправить</button></form>
+    </div>
+    <div class="tab" id="tab-rules"></div>
+  </aside>
+</main>
+
+<div id="modal" class="hidden"><div class="mbox" id="mbox"></div></div>
+<div id="toasts"></div>
+<script type="module" src="/app.js"></script>
+</body>
+</html>

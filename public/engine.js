@@ -1435,20 +1435,29 @@ function tripMine(S, x, y, ev) {
   checkWin(S, ev);
   return true;
 }
-/** Сторожевые башни игрока p: враг в зоне получает метку, а если стоит там и в следующий ход — погибает от стрел. */
+/** Сторожевые башни игрока p: враг в зоне получает метку; помеченная фигура, оставшаяся в зоне, в следующий ход гибнет от стрел.
+ *  Каждая башня за ход стреляет только по одной помеченной фигуре (самой ценной), остальные метки ждут. */
 function towerTurn(S, p, ev) {
   const towers = structsOf(S, p.id, 'tower');
+  const ready = [];
   for (const q of [...S.pieces]) {
     if (!hostile(S, q.owner, p.id)) continue;
-    const t = towers.find(o => inTower(S, o, q.x, q.y));
+    const inAny = towers.some(o => inTower(S, o, q.x, q.y));
     const marked = (q.tm || []).includes(p.id);
-    if (!t) { if (marked) q.tm = q.tm.filter(i => i !== p.id); continue; }
-    if (marked) {
-      ev.push({ type: 'arrows', id: p.id, tower: t.id, from: [t.x, t.y], x: q.x, y: q.y, piece: q.id, kind: q.kind });
-      capture(S, q.x, q.y, p, ev, false);
-      S.log.push({ round: S.round, id: p.id, san: `🏹 ${PIECE_SAN[q.kind]} ${sq(q.x, q.y, S.size)}`, kind: 'arrows', sqs: [[t.x, t.y], [q.x, q.y]] });
-      checkWin(S, ev); if (S.over) return;
-    } else { q.tm = [...(q.tm || []), p.id]; ev.push({ type: 'tower_mark', id: p.id, tower: t.id, piece: q.id, x: q.x, y: q.y }); }
+    if (!inAny) { if (marked) q.tm = q.tm.filter(i => i !== p.id); continue; }
+    if (marked) ready.push(q);
+    else { const t = towers.find(o => inTower(S, o, q.x, q.y)); q.tm = [...(q.tm || []), p.id]; ev.push({ type: 'tower_mark', id: p.id, tower: t.id, piece: q.id, x: q.x, y: q.y }); }
+  }
+  const shot = new Set();
+  for (const t of towers) {
+    const q = ready.filter(o => !shot.has(o.id) && S.pieces.includes(o) && inTower(S, t, o.x, o.y))
+      .sort((a, b) => VALUE[b.kind] - VALUE[a.kind] || cheb([a.x, a.y], [t.x, t.y]) - cheb([b.x, b.y], [t.x, t.y]))[0];
+    if (!q) continue;
+    shot.add(q.id);
+    ev.push({ type: 'arrows', id: p.id, tower: t.id, from: [t.x, t.y], x: q.x, y: q.y, piece: q.id, kind: q.kind });
+    capture(S, q.x, q.y, p, ev, false);
+    S.log.push({ round: S.round, id: p.id, san: `🏹 ${PIECE_SAN[q.kind]} ${sq(q.x, q.y, S.size)}`, kind: 'arrows', sqs: [[t.x, t.y], [q.x, q.y]] });
+    checkWin(S, ev); if (S.over) return;
   }
 }
 /** Казарма раз в несколько ходов бесплатно выпускает пешку рядом с собой. */

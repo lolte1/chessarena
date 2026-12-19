@@ -980,3 +980,10 @@ body.lobbyvid #world{visibility:hidden}
 body.lobbyvid #boardBanner{align-items:flex-end;padding-bottom:18px}
 body.lobbyvid #boardBanner .bb{padding:12px 22px}
 body.lobbyvid #boardBanner .bb h2{font-size:20px}
+/* v33: кнопка «i» и справка */
+.infobtn{position:absolute;z-index:70;width:18px;height:18px;margin:-2px 0 0 -16px;border-radius:50%;border:1.5px solid #fff;background:#3b82c4;color:#fff;font:italic 700 12px/1 Georgia,serif;display:flex;align-items:center;justify-content:center;cursor:pointer;padding:0;box-shadow:0 1px 4px rgba(0,0,0,.5);opacity:.85;transition:opacity .15s,transform .15s}
+.infobtn:hover{opacity:1;transform:scale(1.15)}
+.infopop{position:absolute;z-index:75;width:224px;background:rgba(30,29,27,.97);border:1px solid #4a4744;border-radius:8px;padding:8px 10px;color:#ddd;font-size:12px;line-height:1.35;box-shadow:0 8px 24px rgba(0,0,0,.5);animation:popin .2s ease-out}
+.infopop b{display:block;color:#fff;font-size:13px}
+.infopop small{display:block;color:#9a9894;margin-bottom:3px}
+.infopop p{margin:3px 0 0}

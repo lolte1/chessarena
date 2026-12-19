@@ -654,6 +654,70 @@ function renderMarks(m) {
     L.appendChild(d);
   }
 }
+// ---------- кнопка «i»: краткая справка по объекту под мышью ----------
+function infoFor(x, y) {
+  const c = S.cfg, own = id => id == null ? '' : id === me ? 'твоя' : (E.player(S, id)?.name || '');
+  const pc = S.pieces.find(o => o.x === x && o.y === y);
+  if (pc) return { t: E.PIECE_NAMES[pc.kind], o: own(pc.owner), l: [
+    ['1 клетка в любую сторону. Взяли — ты выбыл. Рядом можно строить', 'Буквой «Г», перепрыгивает. Строить рядом нельзя', 'По диагонали сколько угодно. Строить рядом нельзя', 'По прямой сколько угодно. Рядом можно строить и ставить мины', 'В любую сторону сколько угодно. Рядом можно строить', 'Вперёд на 1–2; первым ходом выбирает сторону. Бьёт по диагонали вперёд'][pc.kind],
+    pc.kind ? `Цена ${c.buy[pc.kind]}, за взятие — половина` : 'За взятие — половина монет хозяина'] };
+  const m = (S.monsters || []).find(o => o.x === x && o.y === y);
+  if (m) return { t: { zombie: 'Зомби', boar: 'Дикий кабан', bear: 'Медведь', snail: 'Улитка-убийца', scp: 'SCP-096' }[m.kind] || 'Чудовище', l: [
+    { zombie: `Идёт к ближайшей фигуре и кусает; укушенная встаёт зомби. Взять фигурой — +${c.zombieReward}`, boar: `Бродит, от фигур убегает. Взять — +${c.boarReward}`, bear: `Идёт к слабейшей фигуре: 50% задерёт, иначе убежит. Короля не трогает. Взять — +${c.bearReward}`, snail: 'Ползёт к жертве и съедает её. Неуязвима', scp: 'Кто на него «посмотрит» — за тем бежит и разрывает. Неуязвим' }[m.kind] || ''] };
+  const st = (S.structs || []).find(o => o.x === x && o.y === y);
+  if (st) return { t: E.STRUCT[st.type]?.name || st.type, o: own(st.owner), l: [{
+    silo: `Залп ${c.salvo} ракет в квадрат 3×3 до ${c.siloRange} клеток; перезарядка ${c.siloCooldown} хода`,
+    mortar: `1 снаряд в любую клетку, крест из 5; перезарядка ${c.mortarCooldown} ход`,
+    aa: 'Зона 5×5: сбивает ракеты (кубик), снаряды миномёта и вертолёт',
+    bag: 'Король погиб — воскреснет тут, но монеты уйдут убийце',
+    house: `+${c.housePawns} к лимиту ферм`,
+    tower: 'Зона 5×5: метка врагу, через ход — 3 стрелы. Одна цель за ход',
+    lab: 'Исследования: амфибии, артиллерия, удобрения, академия',
+    barracks: `Раз в ${c.barracksEvery} хода бесплатно даёт коня или слона`,
+    mine: 'Невидима врагам. Встал на неё — взрыв',
+    boat: 'Ходит по воде на 1; везёт фигуру. На рыбной точке +' + c.fishIncome,
+  }[st.type] || '', `Взять — +${Math.floor(c[E.STRUCT[st.type]?.cost] / 2) || 0}`] };
+  const bt = (S.boats || []).find(o => o.x === x && o.y === y);
+  if (bt) return { t: 'Рыбацкое судно', o: own(bt.owner), l: [`Ходит по воде на 1, везёт фигуру. На рыбной точке 🐟 +${c.fishIncome} за ход`] };
+  const fm = (S.pawns || []).find(o => o.x === x && o.y === y);
+  if (fm) return { t: `Ферма, ур. ${fm.level}`, o: own(fm.owner), l: [`+${E.pawnIncomeOf(S, fm)} монет за ход. Нажми — улучшить`, `Взять — +${c.pawnReward}`] };
+  const ct = (S.cities || []).find(o => o.x === x && o.y === y);
+  if (ct) return ct.kind === 'quarry' ? { t: 'Шахта', o: own(ct.owner), l: [`Зона 3×3: у кого больше фигур — +${c.quarryIncome} за ход`] } : { t: 'Город', o: own(ct.owner), l: [`Зона ${2 * c.cityRadius + 1}×${2 * c.cityRadius + 1}: у кого больше фигур — +${c.cityIncome} за ход. Сюда падают аирдропы`] };
+  const cr = (S.drops || []).find(o => o.x === x && o.y === y);
+  if (cr) return { t: cr.half ? 'Ящик (половина)' : 'Аирдроп', l: ['Встань фигурой — монеты и случайная фигура'] };
+  const wl = (S.walls || []).find(o => o.x === x && o.y === y);
+  if (wl) return { t: 'Стена', o: own(wl.owner), l: ['Препятствие. Ломается ударом'] };
+  if ((S.bush || []).includes(y * N + x)) return { t: 'Заросли', l: ['Раз в 2 круга захватывают соседние клетки. Выжигаются взрывами'] };
+  if ((S.fish || []).some(([a, b]) => a === x && b === y)) return { t: 'Рыбная точка', l: [`Судно здесь — +${c.fishIncome} за ход`] };
+  return null;
+}
+let infoCell = null;
+function infoBtn() { let b = $('infoBtn'); if (!b) { b = document.createElement('button'); b.id = 'infoBtn'; b.className = 'infobtn hidden'; b.textContent = 'i'; b.title = 'Что это?'; $('board').appendChild(b);
+  b.addEventListener('pointerdown', e => { e.stopPropagation(); e.preventDefault(); });
+  b.addEventListener('click', e => { e.stopPropagation(); if (infoCell) showInfo(...infoCell); }); } return b; }
+function placeAtCell(el, x, y, dx, dy) { const br = $('board').getBoundingClientRect(), r = sqEl(x, y).getBoundingClientRect(); el.style.left = (r.left - br.left + r.width * dx) + 'px'; el.style.top = (r.top - br.top + r.height * dy) + 'px'; return r; }
+function showInfo(x, y) {
+  const inf = infoFor(x, y); if (!inf) return;
+  let p = $('infoPop'); if (!p) { p = document.createElement('div'); p.id = 'infoPop'; p.className = 'infopop'; $('board').appendChild(p); p.addEventListener('pointerdown', e => e.stopPropagation()); }
+  p.innerHTML = `<b>${esc(inf.t)}</b>${inf.o ? `<small>${esc(inf.o)}</small>` : ''}${inf.l.filter(Boolean).map(t => `<p>${esc(t)}</p>`).join('')}`;
+  p.classList.remove('hidden');
+  const br = $('board').getBoundingClientRect(), r = sqEl(x, y).getBoundingClientRect();
+  let left = r.right - br.left + 6, top = r.top - br.top;
+  if (left + 230 > br.width) left = r.left - br.left - 236;
+  p.style.left = Math.max(4, left) + 'px'; p.style.top = Math.max(4, Math.min(top, br.height - p.offsetHeight - 4)) + 'px';
+}
+const hideInfo = () => { $('infoPop')?.classList.add('hidden'); };
+$('board').addEventListener('pointermove', e => {
+  if (e.pointerType === 'touch') return;
+  const b = infoBtn();
+  if (!S || drag || document.body.classList.contains('aiming')) { b.classList.add('hidden'); return; }
+  const { gx, gy } = toGrid(e, $('board').getBoundingClientRect());
+  if (gx < 0 || gy < 0 || gx >= N || gy >= N || !infoFor(gx, gy)) { b.classList.add('hidden'); infoCell = null; return; }
+  if (!infoCell || infoCell[0] !== gx || infoCell[1] !== gy) { infoCell = [gx, gy]; placeAtCell(b, gx, gy, 0.98, 0.02); }
+  b.classList.remove('hidden');
+});
+$('board').addEventListener('pointerleave', () => { $('infoBtn')?.classList.add('hidden'); infoCell = null; });
+document.addEventListener('pointerdown', e => { if (!e.target.closest || !e.target.closest('#infoPop,#infoBtn')) hideInfo(); });
 $('board').addEventListener('contextmenu', e => {
   e.preventDefault();
   if (!S || !myP()?.alive) return;
@@ -1095,6 +1159,13 @@ const FX = {
     }
     const col = e.what === 'wall' ? '#a8a39a' : colorOf(e.owner);
     const MAP = { piece: pcs, wall: wls, pawn: pws, struct: sts, boat: bts }[e.what];
+    if (e.what === 'piece' && arrowKilled.has(e.id)) {   // фигуру сбили стрелы — своя анимация падения
+      if (e.reward) floatText(e.x, e.y - 0.45, `+${e.reward}${ic('brick')}`, '#ffd34d', 0.95);
+      if (e.by && e.blocks != null) bumpBlocks(e.by, e.blocks);
+      if (e.owner === me) flashScreen('rgba(255,40,40,.16)');
+      if (e.kind === 0) play('check');
+      return;
+    }
     const o = MAP.get(e.id);
     if (o) {
       const tr = T(e.x, e.y);
@@ -2054,29 +2125,39 @@ function splash(x, y, k = 1) {
   r.animate([{ opacity: 0.9, transform: 'translate(-50%,-50%) scale(.2)' }, { opacity: 0, transform: 'translate(-50%,-50%) scale(1.3)' }], { duration: 700, easing: 'ease-out' }).finished.then(() => r.remove());
 }
 // ---------- стрелы сторожевой башни ----------
+/** Три точные стрелы из башни; фигура падает в сторону от башни. */
+const arrowKilled = new Set();
 function arrowVolley(from, to, pieceId) {
-  const [ax, ay] = center(...from), [bx, by] = center(...to), L = $('layerFloat'), n = calm ? 20 : 100;
+  const [ax, ay0] = center(...from), [bx, by] = center(...to), ay = ay0 - s * 0.55, L = $('layerFloat');
   const o = pcs.get(pieceId);
-  for (let i = 0; i < n; i++) {
-    const a = document.createElement('div'); a.className = 'arrow';
-    const sx = ax + (Math.random() - 0.5) * s * 0.6, sy = ay - s * 0.6 + (Math.random() - 0.5) * s * 0.3;
-    const tx = bx + (Math.random() - 0.5) * s * 0.9, ty = by + (Math.random() - 0.5) * s * 0.9;
-    const ang = Math.atan2(ty - sy, tx - sx), len = Math.hypot(tx - sx, ty - sy), arc = Math.min(s * 2.2, len * 0.35);
-    L.appendChild(a);
-    const dur = 420 + Math.random() * 160, delay = Math.random() * 420;
+  if (o) { pcs.delete(pieceId); arrowKilled.add(pieceId); o.el.style.zIndex = 900; }
+  const dx = bx - ax, dy = by - ay, len = Math.hypot(dx, dy) || 1, ux = dx / len, uy = dy / len;
+  const arc = Math.min(s * 0.9, len * 0.18), stuck = [];
+  [0, 150, 300].forEach((delay, i) => {
+    const a = document.createElement('div'); a.className = 'arrow'; L.appendChild(a);
+    // точка попадания: тело фигуры, чуть разные места
+    const tx = bx - ux * s * 0.12 + (i - 1) * -uy * s * 0.12, ty = by - s * 0.15 - uy * s * 0.12 + (i - 1) * ux * s * 0.12;
     const kf = [0, 0.25, 0.5, 0.75, 1].map(t => {
-      const x = sx + (tx - sx) * t, y = sy + (ty - sy) * t - Math.sin(Math.PI * t) * arc;
-      const dy = (ty - sy) - Math.cos(Math.PI * t) * Math.PI * arc, dx = tx - sx;
-      return { transform: `translate(${x}px,${y}px) rotate(${Math.atan2(dy, dx)}rad)`, opacity: t === 1 ? 0.9 : 1 };
+      const x = ax + (tx - ax) * t, y = ay + (ty - ay) * t - Math.sin(Math.PI * t) * arc;
+      const vy = (ty - ay) - Math.cos(Math.PI * t) * Math.PI * arc, vx = tx - ax;
+      return { transform: `translate(${x}px,${y}px) rotate(${Math.atan2(vy, vx)}rad)` };
     });
-    a.animate(kf, { duration: dur, delay, easing: 'linear', fill: 'backwards' }).finished.then(() => { a.style.transform = kf[4].transform; a.animate([{ opacity: 0.9 }, { opacity: 0 }], { duration: 500, delay: 200, fill: 'forwards' }).finished.then(() => a.remove()); });
-    void ang;
-  }
-  play('move-opponent', 0.7);
+    a.style.transform = kf[0].transform;
+    setTimeout(() => play('move-opponent', 0.35), delay);
+    a.animate(kf, { duration: 340, delay, easing: 'cubic-bezier(.3,0,.7,1)', fill: 'backwards' }).finished.then(() => {
+      a.style.transform = kf[4].transform; stuck.push(a);
+      burst(tx, ty, '#e9e1cc', 5, 1.4);
+      if (o && i < 2) o.el.animate([{ transform: T(...to) }, { transform: T(...to) + ` translate(${ux * 7}%,${uy * 7}%)` }, { transform: T(...to) }], { duration: 160, easing: 'ease-out' });
+    });
+  });
+  // после третьей стрелы фигура падает по направлению полёта стрел
   setTimeout(() => {
-    if (o) o.el.animate([{ transform: T(...to) }, { transform: T(...to) + ' rotate(-80deg) translateY(10%)', offset: 0.5 }, { transform: T(...to) + ' rotate(-90deg) translateY(15%) scale(.9)', opacity: 0, filter: 'brightness(.5) blur(2px)' }], { duration: 650, easing: 'ease-in', fill: 'forwards' });
-    setTimeout(() => { dust(to[0], to[1], o ? colorOf(o.owner) : '#999'); burst(...center(...to), '#6b5a42', 16, 2.4); }, 450);
-  }, 650);
+    const side = ux >= 0 ? 1 : -1, fx = ux * 22, fy = uy * 22 + 12;
+    const fall = [{ transform: T(...to), opacity: 1 }, { transform: T(...to) + ` translate(${fx * 0.4}%,${fy * 0.2}%) rotate(${side * 25}deg)`, opacity: 1, offset: 0.35 }, { transform: T(...to) + ` translate(${fx}%,${fy}%) rotate(${side * 90}deg) scale(.95)`, opacity: 1, offset: 0.75 }, { transform: T(...to) + ` translate(${fx}%,${fy}%) rotate(${side * 90}deg) scale(.95)`, opacity: 0, filter: 'brightness(.6)' }];
+    if (o) o.el.animate(fall, { duration: 1100, easing: 'ease-in', fill: 'forwards' }).finished.then(() => { o.el.remove(); arrowKilled.delete(pieceId); });
+    for (const a of stuck) a.animate([{ opacity: 1 }, { opacity: 1, offset: 0.6 }, { opacity: 0 }], { duration: 1100, fill: 'forwards' }).finished.then(() => a.remove());
+    setTimeout(() => { const [cx, cy] = [bx + ux * s * 0.3, by + uy * s * 0.3 + s * 0.15]; burst(cx, cy, '#6b5a42', 12, 2); dust(...to, o ? colorOf(o.owner) : '#999'); play('hurt', 0.5); }, 420);
+  }, 300 + 340 + 60);
 }
 // ---------- кубик ПВО ----------
 const PIPS = { 1: [4], 2: [0, 8], 3: [0, 4, 8], 4: [0, 2, 6, 8], 5: [0, 2, 4, 6, 8], 6: [0, 2, 3, 5, 6, 8] };
@@ -2791,7 +2872,7 @@ function renderRules() {
     <h3>Ракетная станция</h3><p>${cfg.siloCost} монет, одна на игрока (клавиша C, или нажми на станцию). Раз в ${cfg.siloCooldown} хода: выбираешь квадрат 3×3 на расстоянии до ${cfg.siloRange} клеток — он краснеет для всех, король в нём получает шах. В начале твоего следующего хода ${cfg.salvo} ракеты взлетают и падают в случайные клетки зоны, уничтожая всё, даже своих. Остаётся гарь на ${cfg.scorchRounds} круга.</p>
     <h3>Пушка ПВО</h3><p>${cfg.aaCost} монет, до ${cfg.maxAA} штук (клавиша V). Если над её зоной 5×5 летят вражеские ракеты, пушка бросает кубик: «1» — сбивает одну ракету, «6» — весь залп, иначе две. Обломки падают под траекторией и ничего не ломают.</p>
     <h3>Спальный мешок</h3><p>${cfg.bagCost} монет (клавиша B). На доске один мешок, за партию — не больше ${cfg.bagsPerGame}. Если короля возьмут, он появится на мешке, но все твои монеты достанутся тому, кто его взял.</p>
-    <h3>Сторожевая башня</h3><p>${cfg.towerCost} монет, до ${cfg.maxTowers} штук (клавиша N). Зона 5×5. Вражеская фигура в зоне в начале твоего хода получает метку-мишень; если в начале следующего твоего хода она всё ещё там — её расстреливают стрелами. Пройти зону можно, стоять в ней — нет. Башни не ставят ближе ${cfg.towerRadius} клеток друг к другу.</p>
+    <h3>Сторожевая башня</h3><p>${cfg.towerCost} монет, до ${cfg.maxTowers} штук (клавиша N). Зона 5×5. Вражеская фигура в зоне в начале твоего хода получает метку-мишень; если в начале следующего твоего хода она всё ещё там — её расстреливают стрелами. Каждая башня за ход стреляет только по одной помеченной фигуре — самой ценной. Пройти зону можно, стоять в ней — нет. Башни не ставят ближе ${cfg.towerRadius} клеток друг к другу.</p>
     <h3>Лаборатория</h3><p>${cfg.labCost} монет, одна (клавиша M). Кликни по ней и выбери исследование: платишь сразу, ход не тратится, через несколько своих ходов улучшение действует навсегда. Одновременно — одно исследование. Если лабораторию сломают, текущее исследование пропадёт (готовые улучшения остаются).<br>${Object.entries(cfg.research).map(([k, [c, t]]) => `${TECH_ICON[k]} <b>${E.TECH_NAMES[k]}</b> — ${c} монет, ${t} ${ru(t, 'ход', 'хода', 'ходов')}: ${E.TECH_TEXT[k]}.`).join('<br>')}</p>
     <h3>Казарма</h3><p>${cfg.barracksCost} монет, одна (клавиша K). Раз в ${cfg.barracksEvery} хода бесплатно выпускает лёгкую фигуру — коня или слона — рядом с собой (если есть место и не превышен лимит фигур).</p>
     <h3>Мина</h3><p>${cfg.mineCost} монет, до ${cfg.maxMines} штук (клавиша L). Ставится только рядом с королём или ладьёй. Её видят только ты и союзники. Вражеская фигура, вставшая на мину, взрывается; если проехать мимо, не останавливаясь, — ничего не будет.</p>
@@ -2806,7 +2887,7 @@ function renderRules() {
 
 // ======================= ВЕРСИЯ =======================
 // Меняй при каждом обновлении: номер и три слова о главном.
-const VERSION = { n: 32, note: 'Subway Surfers в лобби' };
+const VERSION = { n: 33, note: 'стрелы башни, кнопка «i»' };
 $('ver').textContent = `version ${VERSION.n}: ${VERSION.note}`;
 
 // ======================= СТАРТ =======================

@@ -70,6 +70,8 @@ export const current = S => player(S, currentId(S));
 const inGrid = (S, x, y) => x >= 0 && y >= 0 && x < S.size && y < S.size;
 export const lavaOn = S => !!(S.lava && S.lava.from <= S.round && S.round < S.lava.until);
 export const monsterAt = (S, x, y) => (S.monsters || []).find(m => m.x === x && m.y === y);
+/** Клетка разбомблена: декор на ней пропадает навсегда. */
+export const crater = (S, x, y) => { const i = y * S.size + x; if (!(S.craters ||= []).includes(i)) S.craters.push(i); };
 export const crateAt = (S, x, y) => (S.drops || []).find(d => d.x === x && d.y === y);
 const noCrate = S => ([x, y]) => !crateAt(S, x, y);
 export const burningAt = (S, x, y) => !!(S.fire && S.fire.burn && S.fire.burn.x === x && S.fire.burn.y === y) || (S.flames || []).some(f => f.x === x && f.y === y);
@@ -155,7 +157,7 @@ export function newGame(infos, opts = {}, seed = Date.now()) {
     cfg, size: n, round: 1, cur: 0, order, turnNo: 0, teams, rts,
     cells: new Array(n * n).fill(1), players: [], pieces: [], pawns: [], walls: [], structs: [], strikes: [], scorch: [], warn: [], boats: [], sinking: [], drops: [], monsters: [], flames: [], meteors: [],
     nextRing: 0, ringsTotal: Math.floor((n - cfg.minSize) / 2), chaos: chaos ? { bag: [...(opts.chaosOrder || [])], used: [] } : null,
-    over: false, winner: null, winTeam: null, log: [], nid: 1, rng: (seed * 7919) | 0, mem: {},
+    over: false, winner: null, winTeam: null, log: [], nid: 1, rng: (seed * 7919) | 0, mem: {}, decorSeed: (seed * 2654435761) >>> 0, craters: [],
   };
   const c = (n - 1) / 2, r = n * 0.36, off = rnd() * Math.PI * 2, taken = new Set();
   // места на окружности: в командном режиме союзники стоят рядом (шаг ~3,5 клетки), команды — друг напротив друга
@@ -979,6 +981,7 @@ function chaosRound(S, ev) {
     const killed = pieceAt(S, m.x, m.y) ? pieceAt(S, m.x, m.y).id : null;
     ev.push({ type: 'meteor_hit', x: m.x, y: m.y, killed });
     destroyAt(S, m.x, m.y, ev);
+    crater(S, m.x, m.y);
     if (S.cells[m.y * S.size + m.x] === 1) S.flames.push({ x: m.x, y: m.y, until: S.round + cfg.meteorBurn + 1 });
     afterKills(S, ev); if (S.over) return;
   }
@@ -1099,7 +1102,7 @@ function heliRound(S, ev) {
     ev.push({ type: 'heli_salvo', heli: h.id, from: [h.x, h.y], cells });
     const until = S.round + cfg.scorchRounds;
     for (const c of cells) {
-      if (S.cells[c.y * S.size + c.x] === 1) { S.scorch = (S.scorch || []).filter(o => o.x !== c.x || o.y !== c.y); S.scorch.push({ x: c.x, y: c.y, until }); }
+      if (S.cells[c.y * S.size + c.x] === 1) { S.scorch = (S.scorch || []).filter(o => o.x !== c.x || o.y !== c.y); S.scorch.push({ x: c.x, y: c.y, until }); crater(S, c.x, c.y); }
       if (c.hit) destroyAt(S, c.x, c.y, ev);
     }
     h.mark = null; h.markPiece = null;
@@ -1274,7 +1277,7 @@ function resolveMortar(S, st, ev, area) {
   } else m = { to, hit: true };
   ev.push({ type: 'strike', id: st.owner, strike: st.id, from: st.from, x: st.x, y: st.y, missiles: [m], rolls: [], mortar: true, miss: to[0] !== st.x || to[1] !== st.y });
   const until = S.round + cfg.scorchRounds;
-  const burn = (x, y) => { if (!S.cells[y * S.size + x]) return; S.scorch = (S.scorch || []).filter(o => o.x !== x || o.y !== y); S.scorch.push({ x, y, until }); };
+  const burn = (x, y) => { if (!S.cells[y * S.size + x]) return; S.scorch = (S.scorch || []).filter(o => o.x !== x || o.y !== y); S.scorch.push({ x, y, until }); crater(S, x, y); };
   if (!m.hit) burn(...m.crash);
   else {
     const [x, y] = to; burn(x, y);
@@ -1328,7 +1331,7 @@ function resolveStrike(S, st, ev) {
   });
   ev.push({ type: 'strike', id: st.owner, strike: st.id, from: st.from, x: st.x, y: st.y, missiles, rolls });
   const until = S.round + cfg.scorchRounds;
-  const burn = (x, y) => { if (!S.cells[y * S.size + x]) return; S.scorch = (S.scorch || []).filter(o => o.x !== x || o.y !== y); S.scorch.push({ x, y, until }); };
+  const burn = (x, y) => { if (!S.cells[y * S.size + x]) return; S.scorch = (S.scorch || []).filter(o => o.x !== x || o.y !== y); S.scorch.push({ x, y, until }); crater(S, x, y); };
   for (const m of missiles) if (!m.hit) burn(...m.crash);
   const done = new Set();
   for (const m of missiles) {

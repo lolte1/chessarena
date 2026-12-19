@@ -465,6 +465,7 @@ function applyState() {
   renderWrecks();
   renderCrates();
   renderChaos();
+  renderDecor();
   renderScorch();
   if (sel && !selObj()) sel = null;
   if (mode !== 'move') for (const o of [...pcs.values(), ...pws.values()]) o.el.classList.remove('lift');
@@ -1779,6 +1780,43 @@ function hogRun(e) {
   }
 }
 
+// ---------- декор: цветы, камни, черепа (одинаковый у всех игроков) ----------
+const DECOR = {"flower1":"<ellipse cx=\"10\" cy=\"5.4\" rx=\"2.6\" ry=\"4.2\" fill=\"#fbfbf6\" stroke=\"#c9c6b8\" stroke-width=\".5\" transform=\"rotate(0 10 10)\"/><ellipse cx=\"10\" cy=\"5.4\" rx=\"2.6\" ry=\"4.2\" fill=\"#fbfbf6\" stroke=\"#c9c6b8\" stroke-width=\".5\" transform=\"rotate(60 10 10)\"/><ellipse cx=\"10\" cy=\"5.4\" rx=\"2.6\" ry=\"4.2\" fill=\"#fbfbf6\" stroke=\"#c9c6b8\" stroke-width=\".5\" transform=\"rotate(120 10 10)\"/><ellipse cx=\"10\" cy=\"5.4\" rx=\"2.6\" ry=\"4.2\" fill=\"#fbfbf6\" stroke=\"#c9c6b8\" stroke-width=\".5\" transform=\"rotate(180 10 10)\"/><ellipse cx=\"10\" cy=\"5.4\" rx=\"2.6\" ry=\"4.2\" fill=\"#fbfbf6\" stroke=\"#c9c6b8\" stroke-width=\".5\" transform=\"rotate(240 10 10)\"/><ellipse cx=\"10\" cy=\"5.4\" rx=\"2.6\" ry=\"4.2\" fill=\"#fbfbf6\" stroke=\"#c9c6b8\" stroke-width=\".5\" transform=\"rotate(300 10 10)\"/><circle cx=\"10\" cy=\"10\" r=\"2.6\" fill=\"#f4c430\" stroke=\"#c49412\" stroke-width=\".5\"/>","flower2":"<ellipse cx=\"10\" cy=\"5.6\" rx=\"3.4\" ry=\"4.4\" fill=\"#e98bbd\" stroke=\"#b45b8a\" stroke-width=\".5\" transform=\"rotate(45 10 10)\"/><ellipse cx=\"10\" cy=\"5.6\" rx=\"3.4\" ry=\"4.4\" fill=\"#e98bbd\" stroke=\"#b45b8a\" stroke-width=\".5\" transform=\"rotate(135 10 10)\"/><ellipse cx=\"10\" cy=\"5.6\" rx=\"3.4\" ry=\"4.4\" fill=\"#e98bbd\" stroke=\"#b45b8a\" stroke-width=\".5\" transform=\"rotate(225 10 10)\"/><ellipse cx=\"10\" cy=\"5.6\" rx=\"3.4\" ry=\"4.4\" fill=\"#e98bbd\" stroke=\"#b45b8a\" stroke-width=\".5\" transform=\"rotate(315 10 10)\"/><circle cx=\"10\" cy=\"10\" r=\"2.1\" fill=\"#fff2a8\" stroke=\"#d9b84a\" stroke-width=\".4\"/>","flower3":"<ellipse cx=\"10\" cy=\"5.8\" rx=\"3.6\" ry=\"3.8\" fill=\"#ffd23f\" stroke=\"#c99a10\" stroke-width=\".5\" transform=\"rotate(0 10 10)\"/><ellipse cx=\"10\" cy=\"5.8\" rx=\"3.6\" ry=\"3.8\" fill=\"#ffd23f\" stroke=\"#c99a10\" stroke-width=\".5\" transform=\"rotate(72 10 10)\"/><ellipse cx=\"10\" cy=\"5.8\" rx=\"3.6\" ry=\"3.8\" fill=\"#ffd23f\" stroke=\"#c99a10\" stroke-width=\".5\" transform=\"rotate(144 10 10)\"/><ellipse cx=\"10\" cy=\"5.8\" rx=\"3.6\" ry=\"3.8\" fill=\"#ffd23f\" stroke=\"#c99a10\" stroke-width=\".5\" transform=\"rotate(216 10 10)\"/><ellipse cx=\"10\" cy=\"5.8\" rx=\"3.6\" ry=\"3.8\" fill=\"#ffd23f\" stroke=\"#c99a10\" stroke-width=\".5\" transform=\"rotate(288 10 10)\"/><circle cx=\"10\" cy=\"10\" r=\"2\" fill=\"#e08a00\"/>","flower4":"<g transform=\"translate(-3 -3) scale(.62)\"><ellipse cx=\"10\" cy=\"6.4\" rx=\"2.8\" ry=\"3\" fill=\"#7fb8ff\" stroke=\"#4a7fc0\" stroke-width=\".5\" transform=\"rotate(0 10 10)\"/><ellipse cx=\"10\" cy=\"6.4\" rx=\"2.8\" ry=\"3\" fill=\"#7fb8ff\" stroke=\"#4a7fc0\" stroke-width=\".5\" transform=\"rotate(72 10 10)\"/><ellipse cx=\"10\" cy=\"6.4\" rx=\"2.8\" ry=\"3\" fill=\"#7fb8ff\" stroke=\"#4a7fc0\" stroke-width=\".5\" transform=\"rotate(144 10 10)\"/><ellipse cx=\"10\" cy=\"6.4\" rx=\"2.8\" ry=\"3\" fill=\"#7fb8ff\" stroke=\"#4a7fc0\" stroke-width=\".5\" transform=\"rotate(216 10 10)\"/><ellipse cx=\"10\" cy=\"6.4\" rx=\"2.8\" ry=\"3\" fill=\"#7fb8ff\" stroke=\"#4a7fc0\" stroke-width=\".5\" transform=\"rotate(288 10 10)\"/><circle cx=\"10\" cy=\"10\" r=\"1.6\" fill=\"#fff07a\"/></g><g transform=\"translate(8 4) scale(.5)\"><ellipse cx=\"10\" cy=\"6.4\" rx=\"2.8\" ry=\"3\" fill=\"#7fb8ff\" stroke=\"#4a7fc0\" stroke-width=\".5\" transform=\"rotate(0 10 10)\"/><ellipse cx=\"10\" cy=\"6.4\" rx=\"2.8\" ry=\"3\" fill=\"#7fb8ff\" stroke=\"#4a7fc0\" stroke-width=\".5\" transform=\"rotate(72 10 10)\"/><ellipse cx=\"10\" cy=\"6.4\" rx=\"2.8\" ry=\"3\" fill=\"#7fb8ff\" stroke=\"#4a7fc0\" stroke-width=\".5\" transform=\"rotate(144 10 10)\"/><ellipse cx=\"10\" cy=\"6.4\" rx=\"2.8\" ry=\"3\" fill=\"#7fb8ff\" stroke=\"#4a7fc0\" stroke-width=\".5\" transform=\"rotate(216 10 10)\"/><ellipse cx=\"10\" cy=\"6.4\" rx=\"2.8\" ry=\"3\" fill=\"#7fb8ff\" stroke=\"#4a7fc0\" stroke-width=\".5\" transform=\"rotate(288 10 10)\"/><circle cx=\"10\" cy=\"10\" r=\"1.6\" fill=\"#fff07a\"/></g><g transform=\"translate(5 9) scale(.55)\"><ellipse cx=\"10\" cy=\"6.4\" rx=\"2.8\" ry=\"3\" fill=\"#7fb8ff\" stroke=\"#4a7fc0\" stroke-width=\".5\" transform=\"rotate(0 10 10)\"/><ellipse cx=\"10\" cy=\"6.4\" rx=\"2.8\" ry=\"3\" fill=\"#7fb8ff\" stroke=\"#4a7fc0\" stroke-width=\".5\" transform=\"rotate(72 10 10)\"/><ellipse cx=\"10\" cy=\"6.4\" rx=\"2.8\" ry=\"3\" fill=\"#7fb8ff\" stroke=\"#4a7fc0\" stroke-width=\".5\" transform=\"rotate(144 10 10)\"/><ellipse cx=\"10\" cy=\"6.4\" rx=\"2.8\" ry=\"3\" fill=\"#7fb8ff\" stroke=\"#4a7fc0\" stroke-width=\".5\" transform=\"rotate(216 10 10)\"/><ellipse cx=\"10\" cy=\"6.4\" rx=\"2.8\" ry=\"3\" fill=\"#7fb8ff\" stroke=\"#4a7fc0\" stroke-width=\".5\" transform=\"rotate(288 10 10)\"/><circle cx=\"10\" cy=\"10\" r=\"1.6\" fill=\"#fff07a\"/></g>","stone1":"<path d=\"M4 12 C3 8 6 5 10 5 C15 5 17 8 16 12 C15 15 12 16 9 15.5 C6 15 4.5 14 4 12 Z\" fill=\"#9a9a94\" stroke=\"#6b6b66\" stroke-width=\".7\"/><path d=\"M7 8 C8.5 6.8 11 6.6 12.5 7.4\" fill=\"none\" stroke=\"#c9c9c3\" stroke-width=\"1.1\" stroke-linecap=\"round\"/>","stone2":"<ellipse cx=\"7.2\" cy=\"11.5\" rx=\"3.8\" ry=\"3\" fill=\"#9a9a94\" stroke=\"#6b6b66\" stroke-width=\".7\"/><ellipse cx=\"13.2\" cy=\"8.6\" rx=\"3\" ry=\"2.4\" fill=\"#a3a39d\" stroke=\"#6b6b66\" stroke-width=\".7\"/><ellipse cx=\"12.8\" cy=\"14\" rx=\"2.1\" ry=\"1.7\" fill=\"#8f8f89\" stroke=\"#6b6b66\" stroke-width=\".6\"/><path d=\"M5.3 10.4 C6.3 9.6 7.8 9.5 8.8 10\" fill=\"none\" stroke=\"#c9c9c3\" stroke-width=\".9\" stroke-linecap=\"round\"/><path d=\"M11.8 7.7 C12.6 7.2 13.6 7.2 14.3 7.6\" fill=\"none\" stroke=\"#c9c9c3\" stroke-width=\".8\" stroke-linecap=\"round\"/>","stone3":"<path d=\"M3 11 L6 6 L13 5 L17 9 L15 14 L8 15.5 Z\" fill=\"#8f8f89\" stroke=\"#6b6b66\" stroke-width=\".7\" stroke-linejoin=\"round\"/><path d=\"M6 6 L9 10 L17 9 M9 10 L8 15.5\" fill=\"none\" stroke=\"#7a7a74\" stroke-width=\".5\"/><path d=\"M7 7 L12 6\" stroke=\"#c9c9c3\" stroke-width=\".9\" stroke-linecap=\"round\"/>","stone4":"<path d=\"M4.5 10.5 C4.5 7.5 7.5 6 10.5 6.2 C14 6.4 15.8 8.6 15.5 11 C15.2 13.6 12.6 14.8 9.8 14.6 C6.8 14.4 4.5 13 4.5 10.5 Z\" fill=\"#a3a39d\" stroke=\"#6b6b66\" stroke-width=\".7\"/><path d=\"M7 8.4 C8.6 7.4 11 7.3 12.6 7.9\" fill=\"none\" stroke=\"#c9c9c3\" stroke-width=\"1\" stroke-linecap=\"round\"/><path d=\"M9 12.2 C10.4 12.6 12 12.4 13 11.8\" fill=\"none\" stroke=\"#8a8a84\" stroke-width=\".6\" stroke-linecap=\"round\"/>","skull1":"<path d=\"M10 3.5 C14.4 3.5 16.5 6.4 16.3 9.6 C16.1 11.6 15 12.6 14.2 13 L14 15.6 C14 16.3 13.4 16.7 12.7 16.7 L7.3 16.7 C6.6 16.7 6 16.3 6 15.6 L5.8 13 C5 12.6 3.9 11.6 3.7 9.6 C3.5 6.4 5.6 3.5 10 3.5 Z\" fill=\"#ece6d6\" stroke=\"#5e564a\" stroke-width=\".7\"/><ellipse cx=\"7.6\" cy=\"10\" rx=\"1.7\" ry=\"1.9\" fill=\"#2a2420\"/><ellipse cx=\"12.4\" cy=\"10\" rx=\"1.7\" ry=\"1.9\" fill=\"#2a2420\"/><path d=\"M10 11.6 L9.1 13.2 L10.9 13.2 Z\" fill=\"#2a2420\"/><path d=\"M8 14.5 L8 16.5 M10 14.5 L10 16.5 M12 14.5 L12 16.5\" stroke=\"#5e564a\" stroke-width=\".6\"/><path d=\"M6.5 5.6 C7.6 4.8 9 4.5 10.2 4.6\" fill=\"none\" stroke=\"#fff\" stroke-width=\".8\" stroke-linecap=\"round\" opacity=\".8\"/>","skull2":"<g transform=\"rotate(-28 10 10)\"><path d=\"M10 4 C14 4 16 6.6 15.8 9.5 C15.6 11.3 14.6 12.2 13.9 12.6 L13.8 14.6 C13.8 15.2 13.3 15.6 12.7 15.6 L7.3 15.6 C6.7 15.6 6.2 15.2 6.2 14.6 L6.1 12.6 C5.4 12.2 4.4 11.3 4.2 9.5 C4 6.6 6 4 10 4 Z\" fill=\"#e3dcc8\" stroke=\"#5e564a\" stroke-width=\".7\"/><ellipse cx=\"7.8\" cy=\"9.8\" rx=\"1.6\" ry=\"1.8\" fill=\"#2a2420\"/><ellipse cx=\"12.2\" cy=\"9.8\" rx=\"1.6\" ry=\"1.8\" fill=\"#2a2420\"/><path d=\"M10 11.3 L9.2 12.8 L10.8 12.8 Z\" fill=\"#2a2420\"/><path d=\"M8.3 13.8 L8.3 15.4 M10 13.8 L10 15.4 M11.7 13.8 L11.7 15.4\" stroke=\"#5e564a\" stroke-width=\".55\"/><path d=\"M11.5 4.4 L12.3 6.2 L11.4 7.4\" fill=\"none\" stroke=\"#5e564a\" stroke-width=\".55\" stroke-linecap=\"round\"/></g>","skull3":"<path d=\"M10 5 C13.8 5 15.6 7.4 15.4 10.1 C15.3 11.7 14.4 12.6 13.6 13 L13.5 13.8 L6.5 13.8 L6.4 13 C5.6 12.6 4.7 11.7 4.6 10.1 C4.4 7.4 6.2 5 10 5 Z\" fill=\"#d9d1bb\" stroke=\"#5e564a\" stroke-width=\".7\"/><ellipse cx=\"7.9\" cy=\"10.1\" rx=\"1.5\" ry=\"1.7\" fill=\"#2a2420\"/><ellipse cx=\"12.1\" cy=\"10.1\" rx=\"1.5\" ry=\"1.7\" fill=\"#2a2420\"/><path d=\"M10 11.5 L9.3 12.8 L10.7 12.8 Z\" fill=\"#2a2420\"/><path d=\"M8.8 5.4 L9.4 7.2 L8.6 8.4 L9.2 9.2\" fill=\"none\" stroke=\"#5e564a\" stroke-width=\".6\" stroke-linecap=\"round\"/><path d=\"M6.8 15.6 L13.2 15.6 L12.6 16.8 L7.4 16.8 Z\" fill=\"#d9d1bb\" stroke=\"#5e564a\" stroke-width=\".6\" transform=\"rotate(14 10 16)\"/>"};
+const DECOR_KINDS = [['flower1', 3], ['flower2', 3], ['flower3', 3], ['flower4', 3], ['stone1', 3], ['stone2', 3], ['stone3', 3], ['stone4', 3], ['skull1', 1.4], ['skull2', 1.4], ['skull3', 1.4]];
+let decorKey = null, decorEls = [];
+function mulberry(a) { return () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+function buildDecor() {
+  const L = $('layerDecor'); if (!L) return;
+  const key = S.decorSeed + ':' + N; if (key === decorKey) return; decorKey = key;
+  L.innerHTML = ''; decorEls = new Array(N * N).fill(null);
+  if (S.decorSeed == null) return;
+  const r = mulberry(S.decorSeed), tot = DECOR_KINDS.reduce((a, k) => a + k[1], 0);
+  for (let i = 0; i < N * N; i++) {
+    const roll = r(), pickR = r() * tot, sz = r(), px = r(), py = r(), rot = r();
+    if (S.cells[i] !== 1 || roll > 0.5) continue;
+    let acc = 0, kind = DECOR_KINDS[0][0]; for (const [k, w] of DECOR_KINDS) { acc += w; if (pickR <= acc) { kind = k; break; } }
+    const sk = kind.startsWith('skull'), w = sk ? 0.2 + sz * 0.05 : 0.24 + sz * 0.08;
+    const d = document.createElement('div'); d.className = 'decor';
+    const x = i % N, y = (i / N) | 0;
+    d.style.cssText = `width:calc(var(--s)*${w.toFixed(3)});height:calc(var(--s)*${w.toFixed(3)});left:calc(var(--s)*${(x + 0.1 + px * (0.8 - w)).toFixed(3)});top:calc(var(--s)*${(y + 0.1 + py * (0.8 - w)).toFixed(3)});transform:rotate(${Math.round(sk ? (rot - 0.5) * 60 : rot * 360)}deg)`;
+    d.innerHTML = `<svg viewBox="0 0 20 20">${DECOR[kind]}</svg>`;
+    L.appendChild(d); decorEls[i] = d;
+  }
+}
+function renderDecor() {
+  buildDecor();
+  if (!decorEls.length) return;
+  const busy = new Set(), add = o => busy.add(o.y * N + o.x);
+  for (const arr of [S.pieces, S.pawns, S.structs, S.walls, S.boats, S.cities, S.drops, S.monsters]) for (const o of arr || []) add(o);
+  const gone = new Set(S.craters || []);
+  for (let i = 0; i < decorEls.length; i++) {
+    const d = decorEls[i]; if (!d) continue;
+    if (gone.has(i)) { d.remove(); decorEls[i] = null; continue; }
+    const x = i % N, y = (i / N) | 0;
+    d.classList.toggle('hid', busy.has(i) || S.cells[i] !== 1 || E.burningAt(S, x, y));
+  }
+}
+
 // ---------- вода: всплеск и круги ----------
 function splash(x, y, k = 1) {
   const [cx, cy] = center(x, y);
@@ -2507,7 +2545,7 @@ function renderRules() {
 
 // ======================= ВЕРСИЯ =======================
 // Меняй при каждом обновлении: номер и три слова о главном.
-const VERSION = { n: 22, note: 'иконки лаборатории' };
+const VERSION = { n: 23, note: 'декор на поле' };
 $('ver').textContent = `version ${VERSION.n}: ${VERSION.note}`;
 
 // ======================= СТАРТ =======================

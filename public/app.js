@@ -738,16 +738,17 @@ function showBankPop(bank) {
   pop.querySelectorAll('[data-k]').forEach(b => b.onclick = () => sendAct({ type: 'deposit', bank: bank.id, kind: b.dataset.k }));
 }
 const TECH_ICON = Object.fromEntries(['amph', 'art', 'fert', 'acad'].map(k => [k, `<img class="techi" src="/pieces/tech-${k}.png" alt="">`]));
+const TECH_SHORT = { amph: 'Сквозь воду', art: 'Ракеты +6 клеток и 5 шт., миномёт точнее', fert: '+1 монета с каждой фермы', acad: 'Казарма раз в 2 хода, шанс ладьи' };
 function showLabPop(lab) {
   const p = myP(); closePop();
   const pop = document.createElement('div'); pop.className = 'pop labpop';
   const R = S.cfg.research, r = p.research, tech = p.tech || {};
   const left = r ? Math.max(0, r.at - p.turns) : 0;
   pop.innerHTML = `<h5><i>${pieceSVG('lab', p.color)}</i>Лаборатория</h5>` +
-    (r ? `<p>Идёт исследование «${E.TECH_NAMES[r.key]}»: готово через <b>${left}</b> ${ru(left, 'ход', 'хода', 'ходов')}.</p>` : `<p class="mutedtxt">Платишь сразу, ход не тратится. Улучшение действует навсегда. Сломают лабораторию — текущее исследование пропадёт.</p>`) +
+
     `<div class="techs">${Object.entries(R).map(([k, [c, t]]) => {
       const done = tech[k], cur = r && r.key === k, dis = done || r || p.blocks < c || !canAct();
-      return `<button class="tech-btn ${done ? 'done' : ''} ${cur ? 'cur' : ''}" data-k="${k}" ${dis ? 'disabled' : ''}><span class="ti">${TECH_ICON[k]}</span><span class="tt"><b>${E.TECH_NAMES[k]}</b><small>${E.TECH_TEXT[k]}</small></span><span class="tc">${done ? '✓' : cur ? '🔬 ' + left : `${c}${ic('brick')}<br><small>${t} ${ru(t, 'ход', 'хода', 'ходов')}</small>`}</span></button>`;
+      return `<button class="tech-btn ${done ? 'done' : ''} ${cur ? 'cur' : ''}" data-k="${k}" ${dis ? 'disabled' : ''}><span class="ti">${TECH_ICON[k]}</span><span class="tt"><b>${E.TECH_NAMES[k]}</b><small>${TECH_SHORT[k]}</small></span><span class="tc">${done ? '✓' : cur ? '⏳' + left : `${c}${ic('brick')}<br><small>${t} х.</small>`}</span></button>`;
     }).join('')}</div>`;
   pop.style.left = Math.max(0, Math.min((lab.x + 1 - view.ox) * s * view.k, N * s - 330)) + 'px'; pop.style.top = Math.max(0, Math.min((lab.y - view.oy) * s * view.k - 40, N * s - 330)) + 'px';
   $('boardWrap').appendChild(pop); popEl = pop;

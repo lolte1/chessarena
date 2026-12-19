@@ -860,7 +860,7 @@ body.calm.lowtime #turnGlow::after{animation:none}
 /* прицел ракет/миномёта: клики и наведение проходят сквозь фигуры и постройки к клеткам */
 body.aiming #layerObj *,body.aiming #layerObj{pointer-events:none!important}
 /* лаборатория */
-.pop.labpop{width:330px}
+.pop.labpop{width:290px}
 .techs{display:flex;flex-direction:column;gap:6px;margin-top:6px}
 .tech-btn{display:flex;align-items:center;gap:8px;background:#2b2a27;border:0;border-radius:8px;padding:7px 8px;color:#fff;cursor:pointer;text-align:left}
 .tech-btn:hover:not([disabled]){background:#3d3b38}

@@ -149,6 +149,8 @@ export function newGame(infos, opts = {}, seed = Date.now()) {
   const cfg = { ...CFG, ...(opts.cfg || {}) };
   if (opts.zombie) cfg.zombie = true;
   if (opts.turbo) { cfg.turbo = true; cfg.size = Math.round(cfg.size * 0.8 / 2) * 2; cfg.startBlocks += 30; cfg.farmMul = 3; }   // турбо: меньше карта, больше денег
+  if (opts.mini) Object.assign(cfg, { mini: true, size: 8, minSize: 6, cityRadius: 1, quarries: 2, quarryExtra: 0, quarryKingDist: 2, quarryCityGap: 2, meteorCount: 4, heliVision: 2,
+    lakeCount: [1, 2], lakeR: [0.9, 1.6], lakeKing: 0, lakeFrac: [0.06, 0.18] });   // мини: карта 8×8, сужение до 6×6
   const n = cfg.size, rnd = mulberry32(seed);
   if (rts) { cfg.shrink = false; cfg.maxPawns = cfg.rtsMaxPawns; }
   const shuffle = a => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
@@ -181,8 +183,8 @@ export function newGame(infos, opts = {}, seed = Date.now()) {
     S.pieces.push({ id: S.nid++, owner: id, kind: 0, x, y });
   });
   if (cfg.lakes) makeLakes(S, rnd);
-  makeFish(S, rnd);
   makeCities(S, rnd);
+  makeFish(S, rnd);
   return S;
 }
 
@@ -191,7 +193,8 @@ function makeCities(S, rnd) {
   const n = S.size, cfg = S.cfg, kings = S.pieces.filter(o => o.kind === 0);
   S.cities = [];
   const landAround = (x, y, r) => { for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) if (S.cells[(y + dy) * n + x + dx] !== 1) return false; return true; };
-  const put = (x, y, kind) => { S.cells[y * n + x] = 3; S.cities.push({ id: S.nid++, x, y, owner: null, kind }); };
+  const put = (x, y, kind) => { if (kind === 'quarry') for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) if (S.cells[(y + dy) * n + x + dx] === 2) S.cells[(y + dy) * n + x + dx] = 1;
+    S.cells[y * n + x] = 3; S.cities.push({ id: S.nid++, x, y, owner: null, kind }); };
   // один город — всегда в центре; вокруг него в зоне 5×5 только суша
   { const x = Math.floor(n / 2) - (n % 2 ? 0 : (rnd() < 0.5 ? 1 : 0)), y = Math.floor(n / 2) - (n % 2 ? 0 : (rnd() < 0.5 ? 1 : 0)), r = cfg.cityRadius;
     for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) if (inGrid(S, x + dx, y + dy) && S.cells[(y + dy) * n + x + dx] === 2) S.cells[(y + dy) * n + x + dx] = 1;
@@ -200,12 +203,13 @@ function makeCities(S, rnd) {
   // шахты: не ближе 3 клеток к королям и минимум на клетку дальше зоны города
   // ближе к центру; в командном режиме — парами, симметрично относительно центра (команды стоят на противоположных сторонах)
   const teams = S.players.some(p => p.team != null);
-  const want = teams ? 4 : cfg.quarries + (rnd() < 0.4 ? 1 : 0);
+  const want = teams ? (cfg.mini ? 2 : 4) : cfg.quarries + (rnd() < (cfg.quarryExtra ?? 0.4) ? 1 : 0);
   const cx = (n - 1) / 2, cy = (n - 1) / 2, nq = () => S.cities.filter(c => c.kind === 'quarry').length;
+  let kd = cfg.quarryKingDist;
   const ok = (x, y, minD, maxR) => x >= 1 && y >= 1 && x < n - 1 && y < n - 1 && Math.max(Math.abs(x - cx), Math.abs(y - cy)) <= maxR
-    && !kings.some(k => cheb([k.x, k.y], [x, y]) < cfg.quarryKingDist) && !(city && cheb([city.x, city.y], [x, y]) < cfg.cityRadius + 2)
-    && !S.cities.some(c => c.kind === 'quarry' && cheb([c.x, c.y], [x, y]) < minD) && landAround(x, y, 1);
-  for (let maxR = Math.ceil(n * 0.26); maxR <= n && nq() < want; maxR += 2) for (let minD = 4; minD >= 2 && nq() < want; minD--) for (let tries = 0; tries < 500 && nq() < want; tries++) {
+    && !kings.some(k => cheb([k.x, k.y], [x, y]) < kd) && !(city && cheb([city.x, city.y], [x, y]) < (cfg.quarryCityGap ?? cfg.cityRadius + 2))
+    && !S.cities.some(c => c.kind === 'quarry' && cheb([c.x, c.y], [x, y]) < minD) && (landAround(x, y, 1) || (cfg.mini && kd < cfg.quarryKingDist && S.cells[y * n + x] !== 3));
+  for (; kd >= (cfg.mini ? 1 : kd) && nq() < want; kd--) for (let maxR = Math.ceil(n * 0.26); maxR <= n && nq() < want; maxR += 2) for (let minD = cfg.mini ? 3 : 4; minD >= 2 && nq() < want; minD--) for (let tries = 0; tries < 500 && nq() < want; tries++) {
     const x = Math.round(cx + (rnd() * 2 - 1) * maxR), y = Math.round(cy + (rnd() * 2 - 1) * maxR);
     if (!ok(x, y, minD, maxR)) continue;
     if (teams) { const mx = n - 1 - x, my = n - 1 - y; if (cheb([x, y], [mx, my]) < minD) continue; put(x, y, 'quarry'); if (!ok(mx, my, minD, maxR)) { S.cities.pop(); S.cells[y * n + x] = 1; continue; } put(mx, my, 'quarry'); }
@@ -235,13 +239,14 @@ function updateCities(S, ev) {
 
 /** Озёра: несколько «клякс» воды. Не в центре, не у королей, доска остаётся связной. */
 function makeLakes(S, rnd) {
-  const n = S.size, kings = S.pieces.filter(o => o.kind === 0);
-  const forbidden = (x, y) => ringOf(S, x, y) >= 6 || kings.some(k => Math.max(Math.abs(k.x - x), Math.abs(k.y - y)) <= 2);
-  for (let attempt = 0; attempt < 30; attempt++) {
+  const n = S.size, kings = S.pieces.filter(o => o.kind === 0), cfg = S.cfg;
+  const [c0, c1] = cfg.lakeCount || [5, 7], [r0, r1] = cfg.lakeR || [1.5, 3.7], kd = cfg.lakeKing ?? 2, [f0, f1] = cfg.lakeFrac || [0.13, 0.24];
+  const forbidden = (x, y) => ringOf(S, x, y) >= 6 || (cfg.mini && ringOf(S, x, y) === 0) || kings.some(k => Math.max(Math.abs(k.x - x), Math.abs(k.y - y)) <= kd);
+  for (let attempt = 0; attempt < (cfg.mini ? 300 : 30); attempt++) {
     const water = new Uint8Array(n * n);
-    const count = 5 + Math.floor(rnd() * 3);
+    const count = c0 + Math.floor(rnd() * (c1 - c0 + 1));
     for (let i = 0; i < count; i++) {
-      const cx = 1 + rnd() * (n - 2), cy = 1 + rnd() * (n - 2), rx = 1.5 + rnd() * 2.2, ry = 1.5 + rnd() * 2.2, rot = rnd() * Math.PI;
+      const cx = 1 + rnd() * (n - 2), cy = 1 + rnd() * (n - 2), rx = r0 + rnd() * (r1 - r0), ry = r0 + rnd() * (r1 - r0), rot = rnd() * Math.PI;
       for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
         const dx = x - cx, dy = y - cy, u = (dx * Math.cos(rot) + dy * Math.sin(rot)) / rx, v = (-dx * Math.sin(rot) + dy * Math.cos(rot)) / ry;
         if (u * u + v * v <= 1 + (rnd() - 0.5) * 0.5) water[y * n + x] = 1;
@@ -254,7 +259,7 @@ function makeLakes(S, rnd) {
     }
     for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) if (forbidden(x, y)) water[y * n + x] = 0;
     const total = water.reduce((a, b) => a + b, 0);
-    if (total < n * n * 0.13 || total > n * n * 0.24) continue;
+    if (total < n * n * f0 || total > n * n * f1) continue;
     // связность: от центра по суше должны доходить все короли
     const seen = new Uint8Array(n * n), q = [Math.floor(n / 2) * n + Math.floor(n / 2)]; seen[q[0]] = 1;
     while (q.length) { const i = q.pop(), x = i % n, y = (i / n) | 0; for (const [dx, dy] of DIR8) { const X = x + dx, Y = y + dy, j = Y * n + X; if (X >= 0 && Y >= 0 && X < n && Y < n && !seen[j] && !water[j]) { seen[j] = 1; q.push(j); } } }

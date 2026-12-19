@@ -1929,7 +1929,7 @@ function buildDecor() {
   L.innerHTML = ''; decorEls = new Array(N * N).fill(null);
   if (S.decorSeed == null) return;
   const r = mulberry(S.decorSeed), tot = DECOR_KINDS.reduce((a, k) => a + k[1], 0);
-  const land = S.cells.filter(v => v === 1).length, want = 10 + (S.decorSeed % 3), chance = Math.min(1, want / Math.max(1, land));   // 10–12 клеток на всю карту
+  const land = S.cells.filter(v => v === 1).length, want = Math.max(3, Math.round((10 + (S.decorSeed % 3)) * N * N / 400)), chance = Math.min(1, want / Math.max(1, land));   // 10–12 клеток на всю карту
   for (let i = 0; i < N * N; i++) {
     const roll = r(), pickR = r() * tot, sz = r(), px = r(), py = r(), rot = r();
     if (S.cells[i] !== 1 || roll > chance) continue;
@@ -2648,6 +2648,7 @@ function renderLobby(el) {
       <div class="optrow"><span>ХАОС <small>(событие каждые 5 кругов)</small></span><input type="checkbox" id="optChaos" ${room.settings.chaos ? 'checked' : ''} ${host ? '' : 'disabled'} style="accent-color:#e5484d;width:18px;height:18px"></div>
       <div class="optrow"><span>ТУРБО <small>(+30 монет, фермы ×3, карта меньше)</small></span><input type="checkbox" id="optTurbo" ${room.settings.turbo ? 'checked' : ''} ${host ? '' : 'disabled'} style="accent-color:#f5a623;width:18px;height:18px"></div>
       <div class="optrow"><span>ЗОМБИ <small>(волны зомби с краёв карты)</small></span><input type="checkbox" id="optZombie" ${room.settings.zombie ? 'checked' : ''} ${host ? '' : 'disabled'} style="accent-color:#7fbf4d;width:18px;height:18px"></div>
+      <div class="optrow"><span>МИНИ <small>(карта 8×8, сужение до 6×6, до 6 игроков)</small></span><input type="checkbox" id="optMini" ${room.settings.mini ? 'checked' : ''} ${host ? '' : 'disabled'} style="accent-color:#5aa9e6;width:18px;height:18px"></div>
       <div class="optrow"><span>Командный режим <small>две команды, союзников бить нельзя</small></span><input type="checkbox" id="optTeams" ${room.settings.teams ? 'checked' : ''} ${host ? '' : 'disabled'} style="accent-color:var(--green);width:18px;height:18px"></div>
       <div class="optrow"><span>RTS <small>туман войны до ${E.CFG.fogLiftRound} круга, только с командами</small></span><input type="checkbox" id="optRts" ${room.settings.rts ? 'checked' : ''} ${host ? '' : 'disabled'} style="accent-color:var(--green);width:18px;height:18px"></div>
       <div class="optrow"><span>Максимум игроков</span><select id="optMax" ${host ? '' : 'disabled'}>${Array.from({ length: 11 }, (_, i) => i + 2).map(n => `<option ${room.settings.maxPlayers === n ? 'selected' : ''}>${n}</option>`).join('')}</select></div></div>
@@ -2664,6 +2665,7 @@ function renderLobby(el) {
   if ($('optShrink')) $('optShrink').onchange = e => send({ t: 'settings', shrink: e.target.checked });
   if ($('optChaos')) $('optChaos').onchange = e => send({ t: 'settings', chaos: e.target.checked });
   if ($('optTurbo')) $('optTurbo').onchange = e => send({ t: 'settings', turbo: e.target.checked });
+  if ($('optMini')) $('optMini').onchange = e => send({ t: 'settings', mini: e.target.checked });
   if ($('optZombie')) $('optZombie').onchange = e => send({ t: 'settings', zombie: e.target.checked });
   if ($('optTeams')) $('optTeams').onchange = e => send({ t: 'settings', teams: e.target.checked });
   if ($('optRts')) $('optRts').onchange = e => send({ t: 'settings', rts: e.target.checked });
@@ -2758,6 +2760,7 @@ function renderRules() {
     <h3>Дом</h3><p>${cfg.houseCost} монет, до ${cfg.maxHouses} штук (клавиша X). Каждый дом +${cfg.housePawns} к лимиту ферм.</p>
     <h3>ХАОС</h3><p>Если хозяин включил ХАОС, каждые ${cfg.chaosEvery} кругов случается событие:</p><p><b>Метеоритный дождь</b> — ${cfg.meteorCount} клеток помечаются цифрами; каждый круг на одну из них падает метеорит и уничтожает всё, потом клетка ${cfg.meteorBurn} круга горит.<br><b>Улитка-убийца</b> — появляется в центре (через 2 круга после метки), неуязвима, раз в ${cfg.snailEvery} круга ползёт к жертве как король и съедает её, потом выбирает фигуру другого игрока.<br><b>SCP-096</b> — сидит и плачет, пока какая-нибудь фигура не сможет его взять («посмотрит»). Тогда кричит и бежит к ней по 2 клетки за круг, разрывает, потом ${cfg.scpRest} круга сидит. Убить нельзя.<br><b>Лава</b> — через круг вся вода на ${cfg.lavaRounds} круга становится лавой: суда и всё на воде сгорает. Ещё через круг лава один раз выходит из берегов на соседние клетки суши и сжигает всё на них; когда лава остывает, там остаётся гарь.<br><b>Патрульный вертолёт</b> — ${cfg.heliRounds} кругов летает над ареной; заметив ладью или ферзя в ${cfg.heliVision} клетках, наводится и в следующем круге даёт залп из 6 фугасов в 2 ряда, каждый с шансом 50% разрывает то, во что попал. Как только он влетает в зону ПВО, она стреляет: одна пушка сбивает с шансом 50%, две — наверняка. Сбитый вертолёт роняет 4 ящика (по половине аирдропа).<br><b>Хог райдер</b> — отмечает линию и в следующем круге проносится по ней, снося все постройки.<br><b>Заросли</b> — в середине карты вырастает таинственный куст; раз в 2 круга он захватывает 2 соседние клетки (в первую очередь с фигурами и постройками) и уничтожает всё на них. Сквозь куст ходить нельзя; ракеты, миномёт и метеориты его выжигают.<br><b>Дикий кабан</b> — выходит с края арены и бродит по клетке за круг; подошла фигура вплотную — всегда убегает от неё на 2 круга; взявший его получает ${cfg.boarReward} монет.<br><b>Медведь</b> — выходит с края и идёт к самой слабой ближайшей фигуре. Оказавшись вплотную к фигуре, с шансом 50% задирает её, иначе убегает от неё на 2 круга; короля не трогает — убегает. Взявший медведя получает ${cfg.bearReward} монет.<br><b>Торнадо</b> — ${cfg.tornadoRounds} круга бродит по полю и раскидывает фигуры из своей зоны 3×3. Улитка и SCP-096 бывают не больше одного раза за партию.</p>
     <h3>Режим ТУРБО</h3><p>Хозяин комнаты может включить ТУРБО: на старте на 30 монет больше, фермы приносят в 3 раза больше, карта на 20% меньше.</p>
+    <h3>Режим МИНИ</h3><p>Карта 8×8 сразу и сужается только до 6×6, дальше пожар. Город в центре с зоной 3×3, две шахты, одно-два маленьких озера. До 6 игроков.</p>
     <h3>Режим ЗОМБИ</h3><p>С ${cfg.zombieFirst || 6}-го круга раз в ${cfg.zombieEvery || 4} круга с краёв арены вылезает волна зомби-пешек — минимум ${cfg.zombieMin || 4}, и каждая следующая больше (места появления помечены за круг). Зомби идут к ближайшей фигуре и кусают её; укушенная фигура через круг встаёт зомби той же фигуры и ходит по 2 клетки. Король от укуса погибает. Зомби, взятый любой фигурой, умирает насовсем (+${cfg.zombieReward || 1} монета); ракеты, миномёт и мины тоже их убивают.</p>
     <h3>Бриллиантовый ход !!</h3><p>Если ладья или ферзь берёт фигуру слабее себя и при этом встаёт под удар фигуры слабее себя — это жертва: ход помечается !! и играет особый звук. Просто для красоты.</p>
     <h3>Птицы с монетами</h3><p>Дважды за игру над экраном пролетает птица с мешочком монет. Кто первым по ней кликнет — получает 5 монет.</p>
@@ -2786,7 +2789,7 @@ function renderRules() {
 
 // ======================= ВЕРСИЯ =======================
 // Меняй при каждом обновлении: номер и три слова о главном.
-const VERSION = { n: 30, note: 'ровный звук лопастей вертолёта' };
+const VERSION = { n: 31, note: 'мини-режим 8×8' };
 $('ver').textContent = `version ${VERSION.n}: ${VERSION.note}`;
 
 // ======================= СТАРТ =======================

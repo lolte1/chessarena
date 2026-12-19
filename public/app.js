@@ -1334,7 +1334,7 @@ const FX = {
     if (e.kind === 'meteor') S.meteors = e.meteors;
     if (e.kind === 'snail' || e.kind === 'scp') (S.spawns ||= []).push({ kind: e.kind, x: e.x, y: e.y, at: e.at });
     if (e.kind === 'lava') { S.lava = { from: e.from, until: e.until }; for (let i = 0; i < N * N; i++) if (S.cells[i] === 2) $('squares').children[i].classList.add('lavawarn'); }
-    if (e.kind === 'heli') { S.heli = e.heli; makeHeli(); const n = N, h = e.heli, out = [h.x <= 0 ? -4 : h.x >= n - 1 ? n + 3 : h.x, h.y <= 0 ? -4 : h.y >= n - 1 ? n + 3 : h.y]; heliEl.dataset.ang = Math.atan2(h.y - out[1], h.x - out[0]) * 180 / Math.PI + 90; flyHeli(out, [h.x, h.y], 1600); loopSound('heli-loop', true, 0.55); }
+    if (e.kind === 'heli') { S.heli = e.heli; makeHeli(); const n = N, h = e.heli, out = [h.x <= 0 ? -4 : h.x >= n - 1 ? n + 3 : h.x, h.y <= 0 ? -4 : h.y >= n - 1 ? n + 3 : h.y]; heliEl.dataset.ang = Math.atan2(h.y - out[1], h.x - out[0]) * 180 / Math.PI + 90; flyHeli(out, [h.x, h.y], 1600); loopSound('heli-rotor', true, 0.55); }
     if (e.kind === 'hog') S.hog = { axis: e.axis, line: e.line, dir: e.dir, at: e.at };
     if (e.kind === 'tornado') { S.tornado = { x: e.x, y: e.y, until: e.until }; }
     renderChaos();
@@ -1477,7 +1477,7 @@ const FX = {
     setTimeout(() => { if (e.hit) { burst(bx, by, '#ffb347', 24, 4); puff(bx, by, 10, 1); play('aa-boom', 0.9); } else floatText(Math.round(bx / s - 0.5), Math.round(by / s - 0.5) - 0.5, 'мимо', '#ddd', 0.6); }, 360);
   },
   heli_down(e) {
-    loopSound('heli-loop', false);
+    loopSound('heli-rotor', false);
     if (!heliEl) makeHeli();
     heliEl.dataset.dying = 1; const el = heliEl, sh = heliShadow; heliEl = heliShadow = null;
     const a = +el.dataset.ang || 0, [cx, cy] = center(e.x, e.y);
@@ -1495,7 +1495,7 @@ const FX = {
     S.heli = null;
   },
   heli_leave(e) {
-    loopSound('heli-loop', false);
+    loopSound('heli-rotor', false);
     if (!heliEl) return; const n = N, to = [e.x < n / 2 ? -5 : n + 4, e.y < n / 2 ? -5 : n + 4];
     flyHeli([e.x, e.y], to, 1400); const el = heliEl, sh = heliShadow; heliEl = heliShadow = null; el.dataset.dying = 1;
     setTimeout(() => { el.remove(); sh.remove(); }, 1500); S.heli = null; renderChaos();
@@ -1837,7 +1837,7 @@ function renderChaos() {
   for (const o of pcs.values()) o.el.classList.remove('hunted', 'byscp', 'bybear', 'bysnail');
   for (const m of S.monsters || []) { const t = m.target != null && pcs.get(m.target); if (t) t.el.classList.add('hunted', m.kind === 'scp' ? 'byscp' : m.kind === 'bear' ? 'bybear' : 'bysnail'); }
   // вертолёт
-  loopSound('heli-loop', !!S.heli && !S.over, 0.55);
+  loopSound('heli-rotor', !!S.heli && !S.over, 0.55);
   if (S.heli) { if (!heliEl) makeHeli(); placeHeli(S.heli.x, S.heli.y); }
   else if (heliEl && !heliEl.dataset.dying) { heliEl.remove(); heliShadow.remove(); heliEl = heliShadow = null; }
   // торнадо
@@ -2786,7 +2786,7 @@ function renderRules() {
 
 // ======================= ВЕРСИЯ =======================
 // Меняй при каждом обновлении: номер и три слова о главном.
-const VERSION = { n: 29, note: 'звуки зомби' };
+const VERSION = { n: 30, note: 'ровный звук лопастей вертолёта' };
 $('ver').textContent = `version ${VERSION.n}: ${VERSION.note}`;
 
 // ======================= СТАРТ =======================

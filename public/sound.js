@@ -86,7 +86,8 @@ export function loopSound(name, on, gain = 1) {
   if (on) {
     if (loops[name] || !buf[name] || muted) return;
     const s = ctx.createBufferSource(), g = ctx.createGain();
-    s.buffer = buf[name]; s.loop = true; s.loopStart = 0.06; s.loopEnd = Math.max(0.1, buf[name].duration - 0.06);
+    s.buffer = buf[name]; s.loop = true;
+    if (!/\.wav$/i.test(files[name] || '')) { s.loopStart = 0.06; s.loopEnd = Math.max(0.1, buf[name].duration - 0.06); }   // wav-петли бесшовные — крутим целиком
     g.gain.value = 0; g.gain.linearRampToValueAtTime(gain, ctx.currentTime + 0.8);
     s.connect(g); g.connect(master); s.start();
     loops[name] = { s, g };

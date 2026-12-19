@@ -1,6 +1,6 @@
 import * as E from './engine.js';
 import { pieceSVG, pieceURL, loadPieces, badgeSVG, ICON, PIECE_KEYS, BADGES } from './pieces.js';
-import { initSound, play, playAny, menuMusic, ambient, gullCry, soundState, setVolume, setMuted, setMusic, setNoVoices, setAmbient } from './sound.js';
+import { initSound, play, playAny, loopSound, menuMusic, ambient, gullCry, soundState, setVolume, setMuted, setMusic, setNoVoices, setAmbient } from './sound.js';
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -94,7 +94,7 @@ function enterRoom(c) {
 }
 function askName() {
   modal(`<div class="mhead"><h2>Вход в комнату ${esc(code)}</h2><p>Как тебя называть?</p></div>
-    <div class="mbody"><div class="field"><label>Ник</label><input id="mNick" maxlength="16" autofocus></div></div>
+    <div class="mfig"><div class="field"><label>Ник</label><input id="mNick" maxlength="16" autofocus></div></div>
     <div class="mfoot"><button class="btn big green" id="mOk">Войти</button></div>`);
   const ok = () => { const n = $('mNick').value.trim(); if (!n) return; localStorage.setItem('ca.name', n); closeModal(); connect(); };
   $('mOk').onclick = ok; $('mNick').onkeydown = e => { if (e.key === 'Enter') ok(); };
@@ -421,6 +421,7 @@ function applyState() {
     el.classList.toggle('fog', !!vis && !vis.has(y * N + x));
     el.classList.toggle('firemark', !!(S.fire && S.fire.mark && S.fire.mark[0] === x && S.fire.mark[1] === y));
     el.classList.toggle('burning', E.burningAt(S, x, y));
+    el.classList.toggle('lava', v === 2 && E.lavaOn(S)); el.classList.toggle('lavawarn', v === 2 && !!S.lava && S.round < S.lava.from);
     if (v === 2) {
       el.style.setProperty('--gx', x); el.style.setProperty('--gy', y);
       const land = (dx, dy) => { const X = x + dx, Y = y + dy; return X >= 0 && Y >= 0 && X < N && Y < N && S.cells[Y * N + X] === 1; };
@@ -459,6 +460,7 @@ function applyState() {
   for (const [id, o] of bts) if (!bids.has(id)) { o.el.remove(); bts.delete(id); }
   renderWrecks();
   renderCrates();
+  renderChaos();
   renderScorch();
   if (sel && !selObj()) sel = null;
   if (mode !== 'move') for (const o of [...pcs.values(), ...pws.values()]) o.el.classList.remove('lift');
@@ -1187,6 +1189,164 @@ const FX = {
   },
   round(e) { $('phRound').textContent = `Круг ${e.round}`; if (e.fogOff) { toast('Туман войны рассеялся — теперь видно всю доску', 'warn'); play('start'); } },
   hidden_move() { play('move-opponent'); },
+  chaos(e) {
+    const sub = {
+      meteor: `${S.cfg.meteorCount} метеоритов упадут по одному за круг — цифры на клетках`,
+      snail: 'Через 2 круга в центре появится неуязвимая улитка. Она охотится на ближайшую фигуру',
+      scp: 'Через 2 круга появится SCP-096. НЕ СМОТРИТЕ НА НЕГО',
+      lava: `Через круг вся вода станет лавой на ${S.cfg.lavaRounds} круга`,
+      heli: 'Вертолёт ищет ладьи и ферзей и бьёт по ним залпом фугасов',
+      hog: 'Хог райдер снесёт все постройки на отмеченной линии',
+      tornado: `Торнадо ${S.cfg.tornadoRounds} круга раскидывает фигуры`,
+    }[e.kind];
+    bannerChaos(e.title, sub); if (e.kind === 'hog') play('hog-rider', 1); else play('check', 0.8); shake(1);
+    if (e.kind === 'meteor') S.meteors = e.meteors;
+    if (e.kind === 'snail' || e.kind === 'scp') (S.spawns ||= []).push({ kind: e.kind, x: e.x, y: e.y, at: e.at });
+    if (e.kind === 'lava') { S.lava = { from: e.from, until: e.until }; for (let i = 0; i < N * N; i++) if (S.cells[i] === 2) $('squares').children[i].classList.add('lavawarn'); }
+    if (e.kind === 'heli') { S.heli = e.heli; makeHeli(); const n = N, h = e.heli, out = [h.x <= 0 ? -4 : h.x >= n - 1 ? n + 3 : h.x, h.y <= 0 ? -4 : h.y >= n - 1 ? n + 3 : h.y]; heliEl.dataset.ang = Math.atan2(h.y - out[1], h.x - out[0]) * 180 / Math.PI + 90; flyHeli(out, [h.x, h.y], 1600); loopSound('heli-loop', true, 0.55); }
+    if (e.kind === 'hog') S.hog = { axis: e.axis, line: e.line, dir: e.dir, at: e.at };
+    if (e.kind === 'tornado') { S.tornado = { x: e.x, y: e.y, until: e.until }; }
+    renderChaos();
+  },
+  meteor_hit(e) {
+    const [cx, cy] = center(e.x, e.y), L = $('layerFloat');
+    const m = document.createElement('div'); m.className = 'meteor'; L.appendChild(m);
+    const sx = cx + s * 4, sy = cy - s * 7;
+    play('meteor', 0.9);
+    m.animate([{ transform: `translate(${sx}px,${sy}px) rotate(-30deg) scale(.5)` }, { transform: `translate(${cx}px,${cy}px) rotate(-30deg) scale(1.1)` }], { duration: 420, easing: 'ease-in' }).finished.then(() => {
+      m.remove(); explode(e.x, e.y); shake(2.2); addScorch(e.x, e.y); burst(cx, cy, '#6b4a2c', 26, 4.5);
+      S.meteors = (S.meteors || []).filter(o => o.x !== e.x || o.y !== e.y);
+      (S.flames ||= []).push({ x: e.x, y: e.y, until: S.round + 3 }); sqEl(e.x, e.y).classList.add('burning');
+      renderChaos();
+    });
+    for (let i = 0; i < 6; i++) setTimeout(() => { const t = i / 6; puff(sx + (cx - sx) * t, sy + (cy - sy) * t, 2, 0.4, 1.2); }, i * 60);
+  },
+  flames_out(e) { for (const [x, y] of e.cells) { sqEl(x, y).classList.remove('burning'); puff(...center(x, y), 6, 0.7); } S.flames = (S.flames || []).filter(f => !e.cells.some(([x, y]) => x === f.x && y === f.y)); },
+  monster_spawn(e) {
+    const m = e.monster; S.spawns = (S.spawns || []).filter(o => o.x !== m.x || o.y !== m.y);
+    if (!S.monsters) S.monsters = []; if (!S.monsters.find(q => q.id === m.id)) S.monsters.push({ ...m });
+    const o = mns.get(m.id) || makeMonster(m); updMonster(o, m);
+    const [cx, cy] = center(m.x, m.y);
+    if (m.kind === 'scp') {
+      o.el.querySelector('.mfig').animate([{ transform: 'translateY(60%) scaleY(.2)', opacity: 0, filter: 'brightness(0)' }, { transform: 'none', opacity: 1, filter: 'brightness(1)' }], { duration: 1100, easing: 'ease-out' });
+      puff(cx, cy, 18, 1.2, 1.3); burst(cx, cy, '#222', 20, 2.5); flashScreen('rgba(0,0,0,.35)');
+      floatText(m.x, m.y - 1.3, 'SCP-096', '#ddd', 0.8);
+    } else {
+      o.el.querySelector('.mfig').animate([{ transform: 'scale(0) rotate(-200deg)' }, { transform: 'scale(1.3)', offset: 0.7 }, { transform: 'none' }], { duration: 700, easing: 'ease-out' });
+      burst(cx, cy, '#a6d44f', 24, 3); floatText(m.x, m.y - 0.9, 'Улитка-убийца!', '#a6d44f', 0.8);
+    }
+    play('hurt', 0.6); renderChaos();
+  },
+  monster_move(e) {
+    const o = mns.get(e.monster); if (!o) return;
+    if (e.from[0] !== e.to[0]) o.flip = e.to[0] < e.from[0];
+    o.el.classList.toggle('flip', !!o.flip);
+    const dur = e.kind === 'scp' ? 300 : 480;
+    o.el.animate(e.kind === 'scp' ? [{ transform: T(...e.from) }, { transform: T(...e.to) }] : [{ transform: T(...e.from) }, { transform: T((e.from[0] + e.to[0]) / 2, (e.from[1] + e.to[1]) / 2) + ' scaleX(1.25) scaleY(.85)' }, { transform: T(...e.to) }], { duration: e.jump ? 600 : dur, easing: 'ease-in-out' });
+    o.el.style.transform = T(...e.to); o.el.style.zIndex = 9 + e.to[1] * 2;
+    const m = (S.monsters || []).find(q => q.id === e.monster); if (m) { m.x = e.to[0]; m.y = e.to[1]; }
+    if (e.kind === 'snail') { const sl = document.createElement('div'); sl.className = 'slimetrail'; sl.style.transform = T(...e.from); $('layerScorch').appendChild(sl); sl.animate([{ opacity: 0.8 }, { opacity: 0 }], { duration: 9000, fill: 'forwards' }).finished.then(() => sl.remove()); }
+    else { puff(...center(...e.from), 3, 0.6); if (!calm) shake(0.5); }
+    if (e.eat) { if (e.kind === 'snail') { floatText(e.to[0], e.to[1] - 0.7, 'ХРУМ', '#a6d44f', 0.9); burst(...center(...e.to), '#a6d44f', 20, 3); } }
+  },
+  monster_target(e) { const m = (S.monsters || []).find(q => q.id === e.monster); if (m) m.target = e.piece; const p = pcs.get(e.piece); if (p && p.owner === me) toast('Улитка-убийца выбрала твою фигуру жертвой!', 'warn'); renderChaos(); },
+  scp_scream(e) {
+    const o = mns.get(e.monster); const m = (S.monsters || []).find(q => q.id === e.monster); if (m) { m.state = 'rage'; m.target = e.piece; }
+    if (o) { o.flip = e.px < e.x; o.el.classList.toggle('flip', o.flip); scpState(o, 'rage'); o.el.classList.add('screaming'); setTimeout(() => o.el.classList.remove('screaming'), 1600); }
+    play('scream', 1); flashScreen('rgba(120,0,0,.35)'); shake(3); setTimeout(() => shake(2), 300); setTimeout(() => shake(1.5), 650);
+    // взгляд: линия от него к фигуре
+    const [ax, ay] = center(e.x, e.y), [bx, by] = center(e.px, e.py), ln = document.createElement('div'); ln.className = 'stare';
+    ln.style.left = ax + 'px'; ln.style.top = ay - s * 0.9 + 'px'; ln.style.width = Math.hypot(bx - ax, by - ay + s * 0.9) + 'px'; ln.style.transform = `rotate(${Math.atan2(by - ay + s * 0.9, bx - ax)}rad)`;
+    $('layerFloat').appendChild(ln); ln.animate([{ opacity: 0 }, { opacity: 1, offset: 0.2 }, { opacity: 0 }], { duration: 1600 }).finished.then(() => ln.remove());
+    floatText(e.x, e.y - 1.4, 'А-А-А-А-А!!!', '#ff3b3b', 1.1);
+    if (e.owner === me) toast('SCP-096 увидел твою фигуру. Он придёт за ней.', 'err');
+    renderChaos();
+  },
+  scp_rip(e) {
+    const o = mns.get(e.monster), v = pcs.get(e.victim.id), col = colorOf(e.victim.owner);
+    if (o) { o.el.animate([{ transform: T(...e.from) }, { transform: T(e.x, e.y) }], { duration: 220, easing: 'ease-in' }); o.el.style.transform = T(e.x, e.y); o.el.classList.add('ripping'); setTimeout(() => { o.el.classList.remove('ripping'); scpState(o, 'rest'); }, 1300); }
+    if (v) { pcs.delete(e.victim.id); const tr = T(e.x, e.y);
+      v.el.animate([{ transform: tr, filter: 'none' }, { transform: tr + ' scale(1.15,.85)', filter: 'brightness(1.4) sepia(1) hue-rotate(-40deg) saturate(5)', offset: 0.35 }, { transform: tr + ' scale(1.5,.2)', opacity: 0, filter: 'brightness(.4) sepia(1) hue-rotate(-40deg) saturate(6)' }], { duration: 420, easing: 'ease-in', fill: 'forwards' }).finished.then(() => v.el.remove()); }
+    setTimeout(() => { gore(e.x, e.y, e.chunks, col); shake(3.5); flashScreen('rgba(160,0,0,.4)'); play('hurt', 1); }, 200);
+    if (e.victim.owner === me) toast('SCP-096 разорвал твою фигуру', 'err');
+    const m = (S.monsters || []).find(q => q.id === e.monster); if (m) { m.x = e.x; m.y = e.y; m.state = 'rest'; m.target = null; }
+  },
+  scp_idle(e) { const o = mns.get(e.monster); if (o) scpState(o, 'idle'); const m = (S.monsters || []).find(q => q.id === e.monster); if (m) { m.state = 'idle'; m.target = null; } },
+  lava_on(e) {
+    for (let i = 0; i < N * N; i++) if (S.cells[i] === 2) { const el = $('squares').children[i]; el.classList.remove('lavawarn'); el.classList.add('lava'); el.animate([{ filter: 'brightness(3)' }, { filter: 'none' }], { duration: 700, delay: Math.random() * 300 }); }
+    flashScreen('rgba(255,90,0,.25)'); shake(1.5); play('hurt', 0.6);
+    if (!calm) for (let i = 0; i < N * N; i++) if (S.cells[i] === 2 && Math.random() < 0.3) burst(...center(i % N, Math.floor(i / N)), '#ff8a1a', 6, 2.4);
+  },
+  lava_off() { [...$('squares').children].forEach((el, i) => { if (el.classList.contains('lava')) puff(...center(i % N, Math.floor(i / N)), 3, 0.5); el.classList.remove('lava', 'lavawarn'); }); S.lava = null; },
+  heli_move(e) { flyHeli(e.from, e.to, 950); if (S.heli) { S.heli.x = e.to[0]; S.heli.y = e.to[1]; S.heli.mark = null; } renderChaos(); },
+  heli_mark(e) { if (S.heli) S.heli.mark = [e.x, e.y]; renderChaos(); play(Math.random() < 0.5 ? 'heli-target-1' : 'heli-target-2', 1); if (e.owner === me) toast('Вертолёт навёлся на твою фигуру — уводи её!', 'warn'); },
+  heli_salvo(e) {
+    const [hx, hy] = center(...e.from);
+    play(Math.random() < 0.5 ? 'heli-dive-1' : 'heli-dive-2', 1);
+    // пикирует на цель: рывок к метке и вниз, потом обратно
+    if (heliEl) { const a = +heliEl.dataset.ang || 0, mx = e.cells.reduce((q, c) => q + c.x, 0) / e.cells.length, my = e.cells.reduce((q, c) => q + c.y, 0) / e.cells.length, px = e.from[0] + (mx - e.from[0]) * 0.45, py = e.from[1] + (my - e.from[1]) * 0.45, ang = Math.atan2(my - e.from[1], mx - e.from[0]) * 180 / Math.PI + 90;
+      let a1 = ang; while (a1 - a < -180) a1 += 360; while (a1 - a > 180) a1 -= 360;
+      heliEl.animate([{ transform: heliT(...e.from, a) }, { transform: heliT(px, py, a1) + ' scale(.82) rotateX(25deg)', offset: 0.35 }, { transform: heliT(px, py, a1) + ' scale(.82)', offset: 0.7 }, { transform: heliT(...e.from, a1) }], { duration: 2200, easing: 'ease-in-out' });
+      heliShadow.animate([{ transform: heliT(...e.from, a, 1) }, { transform: heliT(px - 0.6, py - 0.9, a1, 1) + ' scale(.95)', offset: 0.35 }, { transform: heliT(px - 0.6, py - 0.9, a1, 1) + ' scale(.95)', offset: 0.7 }, { transform: heliT(...e.from, a1, 1) }], { duration: 2200, easing: 'ease-in-out' });
+      heliEl.dataset.ang = a1; placeHeli(...e.from); }
+    const from2 = heliEl ? [e.from[0] + (e.cells[0].x - e.from[0]) * 0.45, e.from[1] + (e.cells[0].y - e.from[1]) * 0.45] : e.from;
+    e.cells.forEach((c, i) => setTimeout(() => {
+      const path = rocketPath(from2, [c.x, c.y], 0.3 + Math.random() * 0.4);
+      flyRocket(path, 0.35, 1, 420).then(() => { explode(c.x, c.y); if (c.hit) { burst(...center(c.x, c.y), '#ffb347', 20, 4); } else floatText(c.x, c.y - 0.5, 'мимо', '#ddd', 0.5); addScorch(c.x, c.y); });
+      puff(...center(...from2), 3, 0.8);
+    }, 800 + i * 110));
+    play('move-opponent', 0.7);
+    if (S.heli) S.heli.mark = null; setTimeout(renderChaos, 200);
+  },
+  heli_aa(e) {
+    if (!heliEl) return;
+    const [ax, ay] = center(...e.aaPos), r = heliEl.getBoundingClientRect(), w = $('layerFloat').getBoundingClientRect(), sc = w.width / ($('layerFloat').offsetWidth || 1);
+    const bx = (r.left + r.width / 2 - w.left) / sc, by = (r.top + r.height / 2 - w.top) / sc;
+    for (let k = 0; k < 5; k++) setTimeout(() => { const tr = document.createElement('div'); tr.className = 'tracer'; tr.style.left = ax + 'px'; tr.style.top = ay + 'px'; tr.style.width = Math.hypot(bx - ax, by - ay) + 'px'; tr.style.transform = `rotate(${Math.atan2(by - ay, bx - ax)}rad)`; $('layerFloat').appendChild(tr); tr.animate([{ opacity: 1, clipPath: 'inset(0 100% 0 0)' }, { opacity: 1, clipPath: 'inset(0 0 0 0)' }, { opacity: 0 }], { duration: 260 }).finished.then(() => tr.remove()); }, k * 70);
+    setTimeout(() => { if (e.hit) { burst(bx, by, '#ffb347', 24, 4); puff(bx, by, 10, 1); } else floatText(Math.round(bx / s - 0.5), Math.round(by / s - 0.5) - 0.5, 'мимо', '#ddd', 0.6); }, 360);
+    play('move-opponent', 0.6);
+  },
+  heli_down(e) {
+    loopSound('heli-loop', false);
+    if (!heliEl) makeHeli();
+    heliEl.dataset.dying = 1; const el = heliEl, sh = heliShadow; heliEl = heliShadow = null;
+    const a = +el.dataset.ang || 0, [cx, cy] = center(e.x, e.y);
+    el.classList.add('falling');
+    const smk = setInterval(() => { const r = el.getBoundingClientRect(), w = $('layerFloat').getBoundingClientRect(), sc = w.width / ($('layerFloat').offsetWidth || 1); puff((r.left + r.width / 2 - w.left) / sc, (r.top + r.height / 2 - w.top) / sc, 3, 0.6, 1.3); burst((r.left + r.width / 2 - w.left) / sc, (r.top + r.height / 2 - w.top) / sc, '#ff8a1a', 3, 1.5); }, 60);
+    el.animate([{ transform: heliT(e.x, e.y, a) }, { transform: heliT(e.x + 0.6, e.y - 0.4, a + 400) + ' scale(.95)', offset: 0.5 }, { transform: heliT(e.x, e.y, a + 900) + ' scale(.7)' }], { duration: 1300, easing: 'ease-in', fill: 'forwards' }).finished.then(() => {
+      clearInterval(smk); el.remove(); explode(e.x, e.y); setTimeout(() => explode(e.x, e.y), 180); shake(4); addScorch(e.x, e.y); burst(cx, cy, '#555', 30, 5);
+      const wreck = document.createElement('div'); wreck.className = 'heli wreck'; wreck.innerHTML = HELI_SVG; wreck.style.transform = heliT(e.x, e.y, a + 900) + ' scale(.7)'; $('layerObj').appendChild(wreck);
+      wreck.animate([{ opacity: 1 }, { opacity: 1, offset: 0.7 }, { opacity: 0 }], { duration: 6000, fill: 'forwards' }).finished.then(() => wreck.remove());
+      for (const d of e.crates) { if (!S.drops.find(q => q.id === d.id)) S.drops.push({ ...d }); const o = crs.get(d.id) || makeCrate(d); updCrate(o, d); const tr = T(e.x, e.y); o.el.animate([{ transform: tr + ' scale(.3)' }, { transform: T((e.x + d.x) / 2, (e.y + d.y) / 2 - 1) }, { transform: T(d.x, d.y) }], { duration: 600, easing: 'ease-out' }); }
+    });
+    sh.animate([{ opacity: 0.25 }, { opacity: 0 }], { duration: 1300, fill: 'forwards' }).finished.then(() => sh.remove());
+    floatText(e.x, e.y - 1, 'Вертолёт сбит!', '#ffcf3d', 0.9);
+    if (e.by === me) toast('Твоя ПВО сбила вертолёт! Забирай ящики');
+    S.heli = null;
+  },
+  heli_leave(e) {
+    loopSound('heli-loop', false);
+    if (!heliEl) return; const n = N, to = [e.x < n / 2 ? -5 : n + 4, e.y < n / 2 ? -5 : n + 4];
+    flyHeli([e.x, e.y], to, 1400); const el = heliEl, sh = heliShadow; heliEl = heliShadow = null; el.dataset.dying = 1;
+    setTimeout(() => { el.remove(); sh.remove(); }, 1500); S.heli = null; renderChaos();
+  },
+  hog_ride(e) { S.hog = null; renderChaos(); hogRun(e); },
+  tornado(e) {
+    if (!tornEl) makeTornado();
+    tornEl.animate([{ transform: T(...e.from) }, { transform: T(...e.to) }], { duration: 600, easing: 'ease-in-out' }); tornEl.style.transform = T(...e.to);
+    if (S.tornado) { S.tornado.x = e.to[0]; S.tornado.y = e.to[1]; }
+    playAny(['wind']) || 0;
+    e.throws.forEach((t, i) => setTimeout(() => {
+      const o = pcs.get(t.piece); if (!o) return;
+      const [fx, fy] = t.from, [tx, ty] = t.to, mx = (fx + tx) / 2, my = (fy + ty) / 2 - 2.2;
+      o.el.style.zIndex = 900;
+      o.el.animate([{ transform: T(fx, fy) }, { transform: T(e.to[0], e.to[1] - 1) + ' rotate(360deg) scale(.8)', offset: 0.3 }, { transform: T(mx, my) + ' rotate(720deg) scale(1.3)', offset: 0.65 }, { transform: T(tx, ty) + ' rotate(1080deg)' }], { duration: 900, easing: 'ease-in-out' }).finished.then(() => { o.el.style.zIndex = 10 + ty * 2; puff(...center(tx, ty), 5, 0.7); });
+      o.el.style.transform = T(tx, ty); o.x = tx; o.y = ty;
+      const pc = S.pieces.find(q => q.id === t.piece); if (pc) { pc.x = tx; pc.y = ty; }
+    }, 450 + i * 90));
+  },
+  tornado_end(e) { if (tornEl) { const el = tornEl; tornEl = null; el.animate([{ opacity: 1, transform: T(e.x, e.y) }, { opacity: 0, transform: T(e.x, e.y) + ' scale(.3)' }], { duration: 400, fill: 'forwards' }).finished.then(() => el.remove()); } S.tornado = null; },
+
   site_ruined(e) {
     const c = (S.cities || []).find(q => q.id === e.city); if (c) { c.ruined = true; c.owner = null; }
     const o = cts.get(e.city); if (o && c) updCity(o, c);
@@ -1401,6 +1561,162 @@ const FX = {
     if (e.to === me) toast(`${E.player(S, e.id)?.name} передал тебе ${e.amount} монет`);
   },
 };
+// ================= ХАОС: отрисовка =================
+const mns = new Map(), bloods = [];
+let heliEl = null, heliShadow = null, tornEl = null;
+const SCP_SVG = `<svg viewBox="0 0 100 150" class="scpsvg"><defs><linearGradient id="scpSkin" x1="0" x2="1"><stop offset="0" stop-color="#f3efe6"/><stop offset="1" stop-color="#c9c2b4"/></linearGradient></defs>
+<g class="pose crouch" stroke="#231f1c" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round" fill="url(#scpSkin)">
+  <ellipse cx="56" cy="146" rx="32" ry="3.5" fill="rgba(0,0,0,.35)" stroke="none"/>
+  <path d="M44 142 L69 101 L80 144" fill="none" stroke-width="5.5"/><path d="M44 142 L69 101 L80 144" fill="none" stroke="#ebe6dc" stroke-width="2.9"/>
+  <path d="M30 144 C26 122 32 100 48 88 C56 83 63 87 61 96 C55 108 47 124 45 144 Z"/>
+  <g fill="#231f1c" stroke="none" opacity=".55"><circle cx="33" cy="124" r="1.5"/><circle cx="35" cy="114" r="1.5"/><circle cx="38" cy="105" r="1.5"/><circle cx="42" cy="97" r="1.5"/><circle cx="47" cy="91" r="1.5"/></g>
+  <path d="M36 112 C40 110 44 110 47 112 M35 120 C39 118 43 118 46 120" fill="none" stroke-width="1" opacity=".5"/>
+  <path d="M48 143 L74 104 L86 145" fill="none" stroke-width="5.5"/><path d="M48 143 L74 104 L86 145" fill="none" stroke="#ebe6dc" stroke-width="2.9"/>
+  <path d="M77 144 L83 145 M83 145 L88 146" fill="none" stroke-width="1.6"/>
+  <g transform="rotate(32 66 92)"><ellipse cx="66" cy="92" rx="9" ry="13"/></g>
+  <path d="M53 94 C62 108 74 108 79 96" fill="none" stroke-width="5"/><path d="M53 94 C62 108 74 108 79 96" fill="none" stroke="#ebe6dc" stroke-width="2.4"/>
+  <path d="M79 96 L71 84 M80 96 L76 82 M81 96 L81 82 M81 97 L86 85" fill="none" stroke-width="1.7"/>
+  <path d="M50 97 C56 113 70 116 75 104" fill="none" stroke-width="5"/><path d="M50 97 C56 113 70 116 75 104" fill="none" stroke="#ebe6dc" stroke-width="2.4"/>
+  <path d="M75 104 L66 94 M76 104 L71 92 M77 104 L77 91" fill="none" stroke-width="1.6"/>
+  <g class="tears" stroke="none" fill="#7fc4ff"><circle class="t1" cx="71" cy="106" r="1.6"/><circle class="t2" cx="77" cy="108" r="1.4"/></g>
+</g>
+</svg>`;
+const SCP_STAND = `<img class="pose stand" src="/pieces/scp096.png" alt="" draggable="false">`;
+const HELI_SVG = `<svg viewBox="0 0 120 170" class="helisvg"><defs><linearGradient id="hgB" x1="0" x2="1"><stop offset="0" stop-color="#353a3f"/><stop offset=".5" stop-color="#5d646b"/><stop offset="1" stop-color="#33383d"/></linearGradient></defs>
+<g class="hbody" stroke="#16191c" stroke-linejoin="round">
+  <path d="M45 30 L43 94 M77 30 L79 94" stroke="#202428" stroke-width="2.4" stroke-linecap="round"/>
+  <path d="M41 36 L47 36 M41 86 L47 86 M73 36 L79 36 M73 86 L79 86" stroke="#202428" stroke-width="2"/>
+  <path d="M57 92 L56 150 L64 150 L63 92 Z" fill="url(#hgB)" stroke-width="1.4"/>
+  <path d="M46 130 L57 128 L57 134 L46 136 Z M74 130 L63 128 L63 134 L74 136 Z" fill="#4a5056" stroke-width="1.2"/>
+  <path d="M57 146 L63 146 L64 156 L56 156 Z" fill="#41474d" stroke-width="1.2"/>
+  <g class="trotor"><rect x="47" y="150" width="9" height="2.2" rx="1" fill="#1b1b1b" stroke="none"/><rect x="50.5" y="146.5" width="2.2" height="9" rx="1" fill="#1b1b1b" stroke="none"/></g>
+  <path d="M28 58 L92 58 L92 66 L28 66 Z" fill="#41474d" stroke-width="1.4"/>
+  <g fill="#3a4045" stroke-width="1.2"><rect x="24" y="52" width="9" height="22" rx="4"/><rect x="87" y="52" width="9" height="22" rx="4"/></g>
+  <g fill="#111" stroke="none"><circle cx="26.5" cy="54.5" r="1"/><circle cx="30.5" cy="54.5" r="1"/><circle cx="28.5" cy="57" r="1"/><circle cx="89.5" cy="54.5" r="1"/><circle cx="93.5" cy="54.5" r="1"/><circle cx="91.5" cy="57" r="1"/></g>
+  <path d="M60 12 C70 12 74 22 74 34 L74 86 C74 94 68 98 60 98 C52 98 46 94 46 86 L46 34 C46 22 50 12 60 12 Z" fill="url(#hgB)" stroke-width="1.8"/>
+  <path d="M60 14 C67 14 71 20 72 30 L48 30 C49 20 53 14 60 14 Z" fill="#26333d" stroke-width="1.2"/>
+  <path d="M60 14 L60 30 M50 24 L70 24" stroke="#46525c" stroke-width="1"/>
+  <path d="M53 17 C56 15.5 59 15.5 61 16" stroke="#8fb4cc" stroke-width="1.4" fill="none" opacity=".8"/>
+  <rect x="49" y="46" width="9" height="34" rx="4" fill="#4b5157" stroke-width="1.2"/><rect x="62" y="46" width="9" height="34" rx="4" fill="#4b5157" stroke-width="1.2"/>
+  <rect x="50.5" y="80" width="6" height="5" rx="1.5" fill="#1d2124" stroke="none"/><rect x="63.5" y="80" width="6" height="5" rx="1.5" fill="#1d2124" stroke="none"/>
+  <path d="M49 40 L71 40" stroke="#2a2f34" stroke-width="1"/>
+  <circle cx="60" cy="62" r="4.5" fill="#2b3035" stroke-width="1.4"/>
+</g>
+<circle class="rdisc" cx="60" cy="62" r="56" fill="rgba(25,28,30,.13)"/>
+<g class="rotor" style="transform-origin:60px 62px"><g fill="#191b1d"><rect x="58" y="6" width="4" height="112" rx="2"/><rect x="4" y="60" width="112" height="4" rx="2"/></g><g fill="#191b1d" opacity=".35" transform="rotate(20 60 62)"><rect x="58.5" y="6" width="3" height="112" rx="1.5"/><rect x="4" y="60.5" width="112" height="3" rx="1.5"/></g></g></svg>`;
+// хог райдер — кадры из GIF игрока (public/hog-sheet.png, 9 кадров бега)
+function scpState(o, st) { o.el.classList.toggle('rage', st === 'rage'); o.el.classList.toggle('idle', st === 'idle' || st === 'rest'); o.el.classList.toggle('rest', st === 'rest'); }
+function makeMonster(m) {
+  const el = document.createElement('div'); el.className = 'obj monster ' + m.kind;
+  el.innerHTML = m.kind === 'scp' ? `<div class="mshadow"></div><div class="mfig">${SCP_SVG}${SCP_STAND}</div>` : `<div class="slime"></div><div class="mfig">${pieceSVG('snail', '#a6d44f')}<i class="eye e1"></i><i class="eye e2"></i></div>`;
+  $('layerObj').appendChild(el);
+  const o = { el, kind: m.kind }; mns.set(m.id, o); return o;
+}
+function updMonster(o, m) {
+  o.el.style.transform = T(m.x, m.y); o.el.style.zIndex = 9 + m.y * 2; o.x = m.x; o.y = m.y;
+  if (m.kind === 'scp') scpState(o, m.state);
+  o.el.classList.toggle('flip', !!o.flip);
+}
+function renderChaos() {
+  const L = $('layerChaos'); if (!L) return; L.innerHTML = '';
+  const mark = (x, y, cls, txt) => { const d = document.createElement('div'); d.className = 'cmark ' + cls; d.style.transform = T(x, y); if (txt != null) d.innerHTML = `<b>${txt}</b>`; L.appendChild(d); return d; };
+  for (const m of S.meteors || []) mark(m.x, m.y, 'meteor' + (m.at - S.round <= 1 ? ' soon' : ''), m.at - S.round);
+  for (const sp of S.spawns || []) mark(sp.x, sp.y, 'spawn ' + sp.kind, sp.at - S.round);
+  if (S.hog) { for (let j = 0; j < N; j++) { const [x, y] = S.hog.axis === 'x' ? [j, S.hog.line] : [S.hog.line, j]; if (S.cells[y * N + x]) mark(x, y, 'hogline'); }
+    const st = S.hog.dir > 0 ? 0 : N - 1, [ax, ay] = S.hog.axis === 'x' ? [st, S.hog.line] : [S.hog.line, st];
+    const a = mark(ax, ay, 'hogarrow'); a.style.setProperty('--rot', (S.hog.axis === 'x' ? (S.hog.dir > 0 ? 0 : 180) : (S.hog.dir > 0 ? 90 : 270)) + 'deg'); }
+  if (S.heli) {
+    const v = S.cfg.heliVision, d = mark(S.heli.x - v, S.heli.y - v, 'helivision'); d.style.width = d.style.height = `calc(var(--s) * ${2 * v + 1})`;
+    if (S.heli.mark) for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) mark(S.heli.mark[0] + dx, S.heli.mark[1] + dy, 'helimark' + (dx || dy ? '' : ' c'));
+  }
+  // чудовища
+  const ids = new Set((S.monsters || []).map(m => m.id));
+  for (const m of S.monsters || []) updMonster(mns.get(m.id) || makeMonster(m), m);
+  for (const [id, o] of mns) if (!ids.has(id)) { o.el.remove(); mns.delete(id); }
+  for (const o of pcs.values()) o.el.classList.remove('hunted');
+  for (const m of S.monsters || []) { const t = m.target != null && pcs.get(m.target); if (t) t.el.classList.add('hunted', m.kind === 'scp' ? 'byscp' : 'bysnail'); }
+  // вертолёт
+  loopSound('heli-loop', !!S.heli && !S.over, 0.55);
+  if (S.heli) { if (!heliEl) makeHeli(); placeHeli(S.heli.x, S.heli.y); }
+  else if (heliEl && !heliEl.dataset.dying) { heliEl.remove(); heliShadow.remove(); heliEl = heliShadow = null; }
+  // торнадо
+  if (S.tornado) { if (!tornEl) makeTornado(); tornEl.style.transform = T(S.tornado.x, S.tornado.y); }
+  else if (tornEl) { tornEl.remove(); tornEl = null; }
+  // кровь держится 5 кругов
+  for (let i = bloods.length - 1; i >= 0; i--) if (S.round - bloods[i].r > 5) { bloods[i].el.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 800 }).finished.then(() => bloods[i]?.el.remove()); bloods.splice(i, 1); }
+}
+function makeHeli() {
+  heliShadow = document.createElement('div'); heliShadow.className = 'heli shadow'; heliShadow.innerHTML = HELI_SVG; $('layerObj').appendChild(heliShadow);
+  heliEl = document.createElement('div'); heliEl.className = 'heli'; heliEl.innerHTML = HELI_SVG; $('layerFloat').appendChild(heliEl);
+  heliEl.dataset.ang = 0;
+}
+const heliT = (x, y, ang, sh) => `translate(${(x + 0.5) * s + (sh ? s * 1.2 : 0)}px,${(y + 0.5) * s + (sh ? s * 1.8 : 0)}px) translate(-50%,-50%) rotate(${ang}deg)`;
+function placeHeli(x, y) { const a = +heliEl.dataset.ang || 0; heliEl.style.transform = heliT(x, y, a); heliShadow.style.transform = heliT(x, y, a, 1); }
+function flyHeli(from, to, dur) {
+  if (!heliEl) makeHeli();
+  const ang = from[0] === to[0] && from[1] === to[1] ? +heliEl.dataset.ang : Math.atan2(to[1] - from[1], to[0] - from[0]) * 180 / Math.PI + 90;
+  const a0 = +heliEl.dataset.ang || 0; let a1 = ang; while (a1 - a0 > 180) a1 -= 360; while (a1 - a0 < -180) a1 += 360;
+  heliEl.dataset.ang = a1;
+  for (const [el, sh] of [[heliEl, 0], [heliShadow, 1]]) el.animate([{ transform: heliT(...from, a0, sh) }, { transform: heliT(...from, a1, sh), offset: 0.2 }, { transform: heliT(...to, a1, sh) }], { duration: dur, easing: 'ease-in-out', fill: 'forwards' }).finished.then(() => { el.style.transform = heliT(...to, a1, sh); el.getAnimations().forEach(a => a.cancel()); });
+}
+function makeTornado() {
+  tornEl = document.createElement('div'); tornEl.className = 'obj tornado';
+  tornEl.innerHTML = '<div class="tzone"></div><div class="tw">' + [0, 1, 2, 3, 4, 5].map(i => `<i style="--i:${i}"></i>`).join('') + '</div><div class="deb">' + [0, 1, 2, 3, 4, 5, 6].map(i => `<b style="--i:${i}"></b>`).join('') + '</div>';
+  $('layerObj').appendChild(tornEl);
+}
+function bannerChaos(title, sub, icon) {
+  const d = document.createElement('div'); d.className = 'chaosban';
+  d.innerHTML = `<small>ХАОС</small><b>${title}</b>${sub ? `<span>${sub}</span>` : ''}`;
+  document.body.appendChild(d);
+  d.animate([{ opacity: 0, transform: 'translate(-50%,-50%) scale(1.6) rotate(-4deg)' }, { opacity: 1, transform: 'translate(-50%,-50%) scale(1) rotate(-2deg)', offset: 0.15 }, { opacity: 1, transform: 'translate(-50%,-50%) scale(1.03) rotate(-2deg)', offset: 0.8 }, { opacity: 0, transform: 'translate(-50%,-50%) scale(.9) rotate(-2deg)' }], { duration: 2400, easing: 'ease-out' }).finished.then(() => d.remove());
+}
+function bloodAt(x, y, big) {
+  const d = document.createElement('div'); d.className = 'blood' + (big ? ' big' : '');
+  d.style.transform = T(x, y) + ` rotate(${Math.random() * 360}deg) scale(${0.7 + Math.random() * 0.5})`;
+  d.style.setProperty('--r1', 30 + Math.random() * 30 + '%'); d.style.setProperty('--r2', 30 + Math.random() * 30 + '%');
+  $('layerScorch').appendChild(d); bloods.push({ el: d, r: S.round });
+  d.animate([{ opacity: 0, transform: d.style.transform.replace(/scale\([^)]*\)/, 'scale(.2)') }, { opacity: 1 }], { duration: 260, easing: 'ease-out' });
+}
+function gore(x, y, chunks, col) {
+  const [cx, cy] = center(x, y), L = $('layerFloat');
+  bloodAt(x, y, true);
+  burst(cx, cy, '#8a0f0f', calm ? 20 : 60, 5.5, { size: 5 }); burst(cx, cy, '#c21b1b', calm ? 10 : 30, 4, { size: 3.5 });
+  for (const [X, Y] of chunks) {
+    for (let k = 0; k < (calm ? 1 : 2); k++) {
+      const c = document.createElement('div'); c.className = 'chunk' + (k ? ' bone' : ''); c.style.setProperty('--pc', col);
+      const [tx, ty] = center(X, Y), jx = (Math.random() - 0.5) * s * 0.5, jy = (Math.random() - 0.5) * s * 0.5, h = s * (0.8 + Math.random());
+      L.appendChild(c);
+      const rot = (Math.random() - 0.5) * 900;
+      c.animate([{ transform: `translate(${cx}px,${cy}px) rotate(0deg) scale(.6)` }, { transform: `translate(${(cx + tx + jx) / 2}px,${(cy + ty + jy) / 2 - h}px) rotate(${rot / 2}deg) scale(1)` }, { transform: `translate(${tx + jx}px,${ty + jy}px) rotate(${rot}deg) scale(.9)` }], { duration: 520 + Math.random() * 200, easing: 'cubic-bezier(.3,.6,.5,1)', fill: 'forwards' })
+        .finished.then(() => { bloodAt(X, Y); c.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 2500, delay: 1500, fill: 'forwards' }).finished.then(() => c.remove()); });
+    }
+  }
+}
+function hogRun(e) {
+  const cells = []; for (let j = 0; j < N; j++) cells.push(e.axis === 'x' ? [j, e.line] : [e.line, j]);
+  if (e.dir < 0) cells.reverse();
+  const first = cells[0], last = cells[cells.length - 1], dx = Math.sign(last[0] - first[0]), dy = Math.sign(last[1] - first[1]);
+  const from = [first[0] - dx * 2, first[1] - dy * 2], to = [last[0] + dx * 2, last[1] + dy * 2];
+  const el = document.createElement('div'); el.className = 'hog'; el.innerHTML = '<div class="hogspr"></div>'; $('layerFloat').appendChild(el);
+  const rot = dx > 0 ? 90 : dx < 0 ? -90 : dy > 0 ? 180 : 0;   // спрайт бежит «вверх»
+  const P = (x, y) => `translate(${(x + 0.5) * s}px,${(y + 0.5) * s}px) translate(-50%,-50%) rotate(${rot}deg)`;
+  const dur = 3900, total = N + 4;
+  el.animate([{ transform: P(...from) }, { transform: P(...to) }], { duration: dur, easing: 'linear', fill: 'forwards' }).finished.then(() => el.remove());
+  play('hog-music', 0.9);
+  floatText(first[0], first[1] - 0.8, 'ХОГ РАЙДЕЕЕР!', '#ffcf3d', 1.1);
+  const dustT = setInterval(() => { const r = el.getBoundingClientRect(), w = $('layerFloat').getBoundingClientRect(); if (!el.isConnected) return clearInterval(dustT); const sc = w.width / ($('layerFloat').offsetWidth || 1); puff((r.left + r.width / 2 - w.left) / sc, (r.bottom - w.top) / sc - s * 0.2, 2, 0.6, 0.8); }, 70);
+  setTimeout(() => clearInterval(dustT), dur + 50);
+  for (const h of e.hits) {
+    const k = cells.findIndex(([x, y]) => x === h.x && y === h.y);
+    setTimeout(() => {
+      const M = { struct: sts, pawn: pws, wall: wls }[h.what], o = M && M.get(h.id);
+      if (o) { const tr = T(h.x, h.y); o.el.animate([{ transform: tr, opacity: 1 }, { transform: tr + ` translate(${dx * 30}%,${dy * 30 - 40}%) rotate(${dx * 60 + 20}deg) scale(.8)`, opacity: 1, offset: 0.4 }, { transform: tr + ` translate(${dx * 90}%,${dy * 90 + 30}%) rotate(${dx * 160 + 40}deg) scale(.3)`, opacity: 0 }], { duration: 520, easing: 'ease-out', fill: 'forwards' }).finished.then(() => o.el.remove()); M.delete(h.id); }
+      burst(...center(h.x, h.y), '#8a7a62', 18, 3.4); puff(...center(h.x, h.y), 6, 1); shake(0.8); play('hurt', 0.5);
+      if (h.what === 'struct') S.structs = S.structs.filter(q => q.id !== h.id); else if (h.what === 'pawn') S.pawns = S.pawns.filter(q => q.id !== h.id); else S.walls = (S.walls || []).filter(q => q.id !== h.id);
+    }, ((k + 2) / total) * dur);
+  }
+}
+
 // ---------- вода: всплеск и круги ----------
 function splash(x, y, k = 1) {
   const [cx, cy] = center(x, y);
@@ -1969,7 +2285,7 @@ function shopDrag(e, btn, kind, k, click) {
 }
 function moveRows() {
   return S.log.slice(-150).map(l => {
-    const p = E.player(S, l.id);
+    const p = E.player(S, l.id) || { color: '#8a8a8a', name: l.kind === 'chaos' ? 'ХАОС' : l.kind === 'airdrop' ? 'Аирдроп' : 'Арена' };
     let badge = '';
     if (l.kind === 'upgrade_pawn') badge = `<span class="mb">${badgeSVG(+l.san.slice(-1))}</span>`;
     else if (l.kind === 'buy') badge = `<span class="mb">${pieceSVG(PIECE_KEYS[E.PIECE_SAN.indexOf(l.san.slice(1).split(' ')[0])], p.color)}</span>`;
@@ -1994,6 +2310,7 @@ function renderLobby(el) {
     <div class="sect"><h4>Комната</h4><div class="roomcode"><b>${esc(room.code)}</b><button class="btn gray sm" id="btnCopy"><span style="width:16px;height:16px;display:inline-block">${ICON.copy}</span>Ссылка</button></div></div>
     <div class="sect"><h4>Контроль времени</h4><div class="modes">${Object.entries(E.MODES).map(([k, v]) => `<button class="mode ${room.settings.mode === k ? 'on' : ''}" data-mode="${k}" ${host ? '' : 'disabled'}><div class="mi">${modeIcon[k]}</div><b>${v.name}</b><span>${v.label}</span></button>`).join('')}</div>
       <div class="optrow"><span>Сжатие доски${room.settings.rts ? ' <small>(в RTS выключено)</small>' : ''}</span><input type="checkbox" id="optShrink" ${room.settings.shrink && !room.settings.rts ? 'checked' : ''} ${host && !room.settings.rts ? '' : 'disabled'} style="accent-color:var(--green);width:18px;height:18px"></div>
+      <div class="optrow"><span>ХАОС <small>(событие каждые 5 кругов)</small></span><input type="checkbox" id="optChaos" ${room.settings.chaos ? 'checked' : ''} ${host ? '' : 'disabled'} style="accent-color:#e5484d;width:18px;height:18px"></div>
       <div class="optrow"><span>Командный режим <small>две команды, союзников бить нельзя</small></span><input type="checkbox" id="optTeams" ${room.settings.teams ? 'checked' : ''} ${host ? '' : 'disabled'} style="accent-color:var(--green);width:18px;height:18px"></div>
       <div class="optrow"><span>RTS <small>туман войны до ${E.CFG.fogLiftRound} круга, только с командами</small></span><input type="checkbox" id="optRts" ${room.settings.rts ? 'checked' : ''} ${host ? '' : 'disabled'} style="accent-color:var(--green);width:18px;height:18px"></div>
       <div class="optrow"><span>Максимум игроков</span><select id="optMax" ${host ? '' : 'disabled'}>${Array.from({ length: 11 }, (_, i) => i + 2).map(n => `<option ${room.settings.maxPlayers === n ? 'selected' : ''}>${n}</option>`).join('')}</select></div></div>
@@ -2008,6 +2325,7 @@ function renderLobby(el) {
   $('btnCopy').onclick = () => { navigator.clipboard?.writeText(link).then(() => toast('Ссылка скопирована')).catch(() => prompt('Ссылка на комнату:', link)); };
   el.querySelectorAll('[data-mode]').forEach(b => b.onclick = () => send({ t: 'settings', mode: b.dataset.mode }));
   if ($('optShrink')) $('optShrink').onchange = e => send({ t: 'settings', shrink: e.target.checked });
+  if ($('optChaos')) $('optChaos').onchange = e => send({ t: 'settings', chaos: e.target.checked });
   if ($('optTeams')) $('optTeams').onchange = e => send({ t: 'settings', teams: e.target.checked });
   if ($('optRts')) $('optRts').onchange = e => send({ t: 'settings', rts: e.target.checked });
   if ($('btnShuffle')) $('btnShuffle').onclick = () => send({ t: 'shuffle_teams' });
@@ -2099,6 +2417,7 @@ function renderRules() {
     <h3>Фермы</h3><p>${cfg.pawnCost} монет, ставится только рядом с королём (клавиша Z). Не ходит, приносит монеты каждый ход. Нажми на ферму — откроется улучшение. Без домов можно ${cfg.maxPawns} ферм${cfg.rtsMaxPawns !== cfg.maxPawns ? ` (в RTS — ${cfg.rtsMaxPawns})` : ''}, каждый дом добавляет ещё ${cfg.housePawns}.</p>
     <table>${BADGES.map((b, i) => `<tr><td><span class="bdg">${badgeSVG(i + 1)}</span></td><td>Уровень ${i + 1}</td><td>+${cfg.pawnIncome[i]} за ход</td><td>${i === 0 ? cfg.pawnCost + ' (постройка)' : cfg.pawnUp[i - 1]}</td></tr>`).join('')}</table>
     <h3>Дом</h3><p>${cfg.houseCost} монет, до ${cfg.maxHouses} штук (клавиша X). Каждый дом +${cfg.housePawns} к лимиту ферм.</p>
+    <h3>ХАОС</h3><p>Если хозяин включил ХАОС, каждые ${cfg.chaosEvery} кругов случается событие:</p><p><b>Метеоритный дождь</b> — ${cfg.meteorCount} клеток помечаются цифрами; каждый круг на одну из них падает метеорит и уничтожает всё, потом клетка ${cfg.meteorBurn} круга горит.<br><b>Улитка-убийца</b> — появляется в центре (через 2 круга после метки), неуязвима, раз в ${cfg.snailEvery} круга ползёт к жертве как король и съедает её, потом выбирает фигуру другого игрока.<br><b>SCP-096</b> — сидит и плачет, пока какая-нибудь фигура не сможет его взять («посмотрит»). Тогда кричит и бежит к ней по 2 клетки за круг, разрывает, потом ${cfg.scpRest} круга сидит. Убить нельзя.<br><b>Лава</b> — через круг вся вода на ${cfg.lavaRounds} круга становится лавой: суда и всё на воде сгорает.<br><b>Патрульный вертолёт</b> — ${cfg.heliRounds} кругов летает над ареной; заметив ладью или ферзя в ${cfg.heliVision} клетках, наводится и в следующем круге даёт залп из 6 фугасов в 2 ряда, каждый с шансом 50% разрывает то, во что попал. ПВО может его сбить — тогда падают 4 ящика (по половине аирдропа).<br><b>Хог райдер</b> — отмечает линию и в следующем круге проносится по ней, снося все постройки.<br><b>Торнадо</b> — ${cfg.tornadoRounds} круга бродит по полю и раскидывает фигуры из своей зоны 3×3. Улитка и SCP-096 бывают не больше одного раза за партию.</p>
     <h3>Аирдроп</h3><p>Город всегда стоит в центре арены. С ${cfg.dropFirst}-го круга примерно раз в ${cfg.dropEvery} кругов над ареной пролетает грузовой самолёт и сбрасывает ящик в зону города. Ящик спускается на парашюте ${cfg.dropFall} круга — цифра рядом показывает, сколько осталось. Встань на приземлившийся ящик любой фигурой (или стой под ним, когда он падает) — получишь ${cfg.dropCoins} монет и случайную фигуру: коня, слона или ладью. Если фигур уже максимум, вместо неё дадут её стоимость монетами.</p>
     <h3>Пожар</h3><p>Арена сужается до 6×6 и дальше не уменьшается. Вместо этого начинается пожар: каждый второй круг случайная клетка помечается огоньком, а в следующем круге вспыхивает — всё, что на ней стоит (фигуры, фермы, постройки), сгорает. Клетка горит два круга, на неё нельзя встать; когда она догорает, помечается следующая.</p>
     <h3>Город и шахты</h3><p>На карте один город — далеко от королей. Зона захвата 5×5, как у ПВО. У кого в зоне больше фигур, тот захватывает город и получает +${cfg.cityIncome} монет каждый ход. Ракетная станция может разбомбить город или шахту: если целиться прямо в него, одна ракета точно попадёт. Разбомблённый город или шахта горит и дымится, зоны и дохода у него больше нет; руины можно снести взятием (монет не дают). Шахт минимум ${cfg.quarries}: не ближе 3 клеток к королям и не вплотную к зоне города. Зона шахты 3×3, она даёт +${cfg.quarryIncome} монеты за ход. На клетку города или шахты встать нельзя. Владелец сохраняется, пока кто-то не соберёт в зоне больше фигур.</p>
@@ -2122,7 +2441,7 @@ function renderRules() {
 
 // ======================= ВЕРСИЯ =======================
 // Меняй при каждом обновлении: номер и три слова о главном.
-const VERSION = { n: 15, note: 'миномёт' };
+const VERSION = { n: 16, note: 'режим ХАОС' };
 $('ver').textContent = `version ${VERSION.n}: ${VERSION.note}`;
 
 // ======================= СТАРТ =======================
@@ -2130,4 +2449,4 @@ initTop();
 fillIcons(document.body);
 Promise.all([loadPieces(), initSound()]).then(() => { initHome(); renderRules(); route(); });
 requestAnimationFrame(fxLoop);
-window.__ca = { animateEvents: ev => animateEvents(ev), canAct: () => canAct(), S: () => S };   // для отладки из консоли
+window.__ca = { animateEvents: ev => animateEvents(ev), canAct: () => canAct(), S: () => S, E, act: a => sendAct(a), me: () => me };   // для отладки из консоли

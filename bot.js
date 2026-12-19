@@ -6,7 +6,8 @@ export function botAction(S, id, rnd = Math.random) {
   const mine = E.piecesOf(S, id);
   const warned = S.warn.map(w => w.ring);
   const foe = o => !E.ally(S, o, id);
-  const danger = (x, y) => warned.some(r => E.ringOf(S, x, y) <= r) || E.inStrike(S, x, y);
+  const hm = S.heli && S.heli.mark;
+  const danger = (x, y) => warned.some(r => E.ringOf(S, x, y) <= r) || E.inStrike(S, x, y) || (S.meteors || []).some(m => m.x === x && m.y === y && m.at <= S.round + 1) || (hm && Math.abs(hm[0] - x) <= 1 && Math.abs(hm[1] - y) <= 1) || (S.fire && S.fire.mark && S.fire.mark[0] === x && S.fire.mark[1] === y);
   const urgent = (x, y) => S.warn.some(w => E.ringOf(S, x, y) <= w.ring && w.dropRound - S.round <= 2);
   // клетки, которые бьют враги
   const attacked = new Set();

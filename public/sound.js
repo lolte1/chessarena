@@ -79,3 +79,20 @@ export function setMuted(m) {
   if (m) stopAmbient(); else startAmbient();
 }
 export function setMusic(on) { musicOn = on; localStorage.setItem('ca.music', on ? '1' : '0'); if (!on && music) music.pause(); else startMusic(); }
+/** Зацикленный звук из буфера (например, вертолёт): on — включить с плавным нарастанием, off — затухание. */
+const loops = {};
+export function loopSound(name, on, gain = 1) {
+  if (!ctx) return;
+  if (on) {
+    if (loops[name] || !buf[name] || muted) return;
+    const s = ctx.createBufferSource(), g = ctx.createGain();
+    s.buffer = buf[name]; s.loop = true; s.loopStart = 0.06; s.loopEnd = Math.max(0.1, buf[name].duration - 0.06);
+    g.gain.value = 0; g.gain.linearRampToValueAtTime(gain, ctx.currentTime + 0.8);
+    s.connect(g); g.connect(master); s.start();
+    loops[name] = { s, g };
+  } else if (loops[name]) {
+    const { s, g } = loops[name]; delete loops[name];
+    g.gain.cancelScheduledValues(ctx.currentTime); g.gain.setValueAtTime(g.gain.value, ctx.currentTime); g.gain.linearRampToValueAtTime(0, ctx.currentTime + 1.2);
+    setTimeout(() => { try { s.stop(); } catch { /* */ } }, 1300);
+  }
+}

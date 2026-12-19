@@ -3,8 +3,9 @@ import { botAction } from '../bot.js';
 let games = 0, rounds = 0, bad = 0, causes = {}, acts = {}, draws = 0, maxR = 0, maxPieces = 0;
 const N = +process.argv[2] || 300, MODE = process.argv[3] || 'ffa';
 for (let k = 0; k < N; k++) {
-  const n = MODE === 'ffa' ? 2 + (k % 11) : 2 + (k % 7);
-  const opts = MODE === 'ffa' ? {} : { teams: true, rts: MODE === 'rts' };
+  const FFA = MODE === 'ffa' || MODE === 'chaos';
+  const n = FFA ? 2 + (k % 11) : 2 + (k % 7);
+  const opts = MODE === 'chaos' ? { chaos: true } : MODE === 'ffa' ? {} : { teams: true, rts: MODE === 'rts', chaos: MODE === 'tchaos' };
   const S = E.newGame(Array.from({ length: n }, (_, i) => ({ id: 'p' + i, name: 'n' + i, color: '#fff', team: i % 2 })), opts, 1000 + k);
   E.beginTurn(S, []);
   let guard = 0;
@@ -23,6 +24,8 @@ for (let k = 0; k < N; k++) {
       seen.add(key);
     }
     for (const q of S.players) { if (q.blocks < 0) { bad++; console.log('NEG', q); } if (q.alive && !E.piecesOf(S, q.id).length) { bad++; console.log('ALIVE NO PIECES', k); } if (q.king !== !!E.kingOf(S, q.id)) { bad++; console.log('KING FLAG', k, q); } }
+    if (!S.over) for (const m of S.monsters || []) if (seen.has(m.x + ',' + m.y) || !S.cells[m.y * S.size + m.x]) { bad++; console.log('MON', k, a.type, JSON.stringify(m), 'cell', S.cells[m.y * S.size + m.x], 'obj', JSON.stringify([...S.pieces, ...S.pawns, ...S.walls, ...S.structs].filter(o => o.x === m.x && o.y === m.y)), JSON.stringify(r.events.map(e => e.type))); }
+    for (const e of r.events) if (/chaos|meteor|monster|scp|lava|heli|hog|tornado/.test(e.type)) acts['ev_' + (e.kind && e.type === 'chaos' ? e.kind : e.type)] = (acts['ev_' + (e.kind && e.type === 'chaos' ? e.kind : e.type)] || 0) + 1;
     maxPieces = Math.max(maxPieces, S.pieces.length);
   }
   if (!S.over) { bad++; console.log('NOT OVER', k, n, S.round); }

@@ -8,6 +8,7 @@ export const CFG = {
   pawnCost: 10, pawnUp: [10, 16, 24], pawnIncome: [2, 3, 4, 5], maxPawns: 4,   // «pawns» в состоянии — это фермы
   houseCost: 25, maxHouses: 3, housePawns: 2,                                    // дом: +2 к лимиту ферм
   cityIncome: 5, cityRadius: 2, cityKingDist: 6,                                 // город (один на карте), зона 5×5
+  chaosEvery: 5, meteorCount: 10, meteorBurn: 2, snailEvery: 2, scpRest: 2, lavaRounds: 3, heliRounds: 5, heliVision: 3, heliSpeed: 3, heliAAChance: 0.4, heliKill: 0.5, tornadoRounds: 3, hogWarn: 1,
   dropFirst: 5, dropEvery: 9, dropFall: 3, dropCoins: 15, dropKinds: [1, 2, 3],   // аирдроп: ящик в зону города
   quarryIncome: 3, quarryRadius: 1, quarryKingDist: 3, quarries: 3,              // шахты (минимум 3), зона 3×3
   pawnReward: 5, kingLootShare: 0.5,
@@ -62,9 +63,11 @@ export const withKing = S => S.players.filter(p => p.alive && p.king);
 export const currentId = S => S.order[S.cur];
 export const current = S => player(S, currentId(S));
 const inGrid = (S, x, y) => x >= 0 && y >= 0 && x < S.size && y < S.size;
+export const lavaOn = S => !!(S.lava && S.lava.from <= S.round && S.round < S.lava.until);
+export const monsterAt = (S, x, y) => (S.monsters || []).find(m => m.x === x && m.y === y);
 export const crateAt = (S, x, y) => (S.drops || []).find(d => d.x === x && d.y === y);
 const noCrate = S => ([x, y]) => !crateAt(S, x, y);
-export const burningAt = (S, x, y) => !!(S.fire && S.fire.burn && S.fire.burn.x === x && S.fire.burn.y === y);
+export const burningAt = (S, x, y) => !!(S.fire && S.fire.burn && S.fire.burn.x === x && S.fire.burn.y === y) || (S.flames || []).some(f => f.x === x && f.y === y);
 export const cellOn = (S, x, y) => inGrid(S, x, y) && S.cells[y * S.size + x] === 1 && !burningAt(S, x, y);
 export const pieceAt = (S, x, y) => S.pieces.find(o => o.x === x && o.y === y);
 export const pawnAt = (S, x, y) => S.pawns.find(w => w.x === x && w.y === y);
@@ -93,7 +96,7 @@ export const structAt = (S, x, y) => (S.structs || []).find(o => o.x === x && o.
 export const structsOf = (S, id, type) => (S.structs || []).filter(o => o.owner === id && (!type || o.type === type));
 /** Постройка на клетке, которую видит игрок me: чужие мины ему не видны. */
 const structSeen = (S, x, y, me) => { const o = structAt(S, x, y); return o && o.type === 'mine' && me != null && !ally(S, o.owner, me) ? null : o; };
-const empty = (S, x, y, me) => cellOn(S, x, y) && !pieceAt(S, x, y) && !pawnAt(S, x, y) && !wallAt(S, x, y) && !structSeen(S, x, y, me);
+const empty = (S, x, y, me) => cellOn(S, x, y) && !monsterAt(S, x, y) && !pieceAt(S, x, y) && !pawnAt(S, x, y) && !wallAt(S, x, y) && !structSeen(S, x, y, me);
 const ownerAt = (S, x, y, me) => (pieceAt(S, x, y) || pawnAt(S, x, y) || wallAt(S, x, y) || structSeen(S, x, y, me))?.owner;
 export const boatAt = (S, x, y) => (S.boats || []).find(b => b.x === x && b.y === y);
 export const boatsOf = (S, id) => (S.boats || []).filter(b => b.owner === id);
@@ -115,7 +118,7 @@ function rand(S) { let a = (S.rng = (S.rng + 0x6D2B79F5) | 0); let t = Math.imul
 
 // ---------- новая партия ----------
 export function newGame(infos, opts = {}, seed = Date.now()) {
-  const teams = !!opts.teams, rts = teams && !!opts.rts;
+  const teams = !!opts.teams, rts = teams && !!opts.rts, chaos = !!opts.chaos;
   const cfg = { ...CFG, ...(opts.cfg || {}) }, n = cfg.size, rnd = mulberry32(seed);
   if (rts) { cfg.shrink = false; cfg.maxPawns = cfg.rtsMaxPawns; }
   const shuffle = a => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
@@ -129,8 +132,8 @@ export function newGame(infos, opts = {}, seed = Date.now()) {
   }
   const S = {
     cfg, size: n, round: 1, cur: 0, order, turnNo: 0, teams, rts,
-    cells: new Array(n * n).fill(1), players: [], pieces: [], pawns: [], walls: [], structs: [], strikes: [], scorch: [], warn: [], boats: [], sinking: [], drops: [],
-    nextRing: 0, ringsTotal: Math.floor((n - cfg.minSize) / 2),
+    cells: new Array(n * n).fill(1), players: [], pieces: [], pawns: [], walls: [], structs: [], strikes: [], scorch: [], warn: [], boats: [], sinking: [], drops: [], monsters: [], flames: [], meteors: [],
+    nextRing: 0, ringsTotal: Math.floor((n - cfg.minSize) / 2), chaos: chaos ? { bag: [...(opts.chaosOrder || [])], used: [] } : null,
     over: false, winner: null, winTeam: null, log: [], nid: 1, rng: (seed * 7919) | 0, mem: {},
   };
   const c = (n - 1) / 2, r = n * 0.36, off = rnd() * Math.PI * 2, taken = new Set();
@@ -228,12 +231,13 @@ function makeLakes(S, rnd) {
 
 // ---------- варианты ----------
 /** Ходы фигуры: [[x, y, взятие?], ...]. */
-export function legalMoves(S, pc) {
+export function legalMoves(S, pc, see) {
   const out = [], me = pc.owner;
   const tryAt = (x, y) => {
+    if (monsterAt(S, x, y)) { if (see) out.push([x, y, true]); return 'stop'; }   // чудовищ взять нельзя (see — «смотрит ли» фигура на клетку)
     if (!cellOn(S, x, y)) {
       // в воде можно только взять судно (или фигуру на тонущем судне)
-      if (isWater(S, x, y)) { const t = pieceAt(S, x, y) || boatAt(S, x, y); if (t && hostile(S, t.owner, me)) out.push([x, y, true]); }
+      if (isWater(S, x, y)) { const t = pieceAt(S, x, y) || boatAt(S, x, y); if (t && hostile(S, t.owner, me) && !lavaOn(S)) out.push([x, y, true]); }
       else if (ruinAt(S, x, y)) out.push([x, y, true]);   // разбомбленный город/шахту можно снести взятием
       return 'stop';
     }
@@ -244,7 +248,7 @@ export function legalMoves(S, pc) {
   };
   if (pc.kind === 0) { for (const [dx, dy] of DIR8) tryAt(pc.x + dx, pc.y + dy); return out; }
   if (pc.kind === 1) { for (const [dx, dy] of KNIGHT) tryAt(pc.x + dx, pc.y + dy); return out; }
-  if (pc.kind === 5) return pawnPieceMoves(S, pc);
+  if (pc.kind === 5) return pawnPieceMoves(S, pc, see);
   const dirs = DIR8.filter((_, i) => pc.kind === 4 || (pc.kind === 2 ? i % 2 === 1 : i % 2 === 0));
   for (const [dx, dy] of dirs) { let x = pc.x + dx, y = pc.y + dy; while (tryAt(x, y) === 'go') { x += dx; y += dy; } }
   return out;
@@ -252,7 +256,7 @@ export function legalMoves(S, pc) {
 /** Направления пешки: до первого хода — все 4 стороны, потом только то, куда она пошла. */
 export const pawnDirs = pc => pc.dir == null ? DIR4 : [DIR4[pc.dir]];
 /** Пешка-фигура: вперёд на 1 (первый ход — до 2), бьёт по диагонали вперёд. */
-function pawnPieceMoves(S, pc) {
+function pawnPieceMoves(S, pc, see) {
   const out = [], seen = new Set();
   for (const [fx, fy] of pawnDirs(pc)) {
     if (empty(S, pc.x + fx, pc.y + fy, pc.owner)) {
@@ -262,6 +266,7 @@ function pawnPieceMoves(S, pc) {
     for (const [dx, dy] of fx === 0 ? [[-1, fy], [1, fy]] : [[fx, -1], [fx, 1]]) {
       const x = pc.x + dx, y = pc.y + dy, k = x + ',' + y;
       if (seen.has(k) || !cellOn(S, x, y)) continue; seen.add(k);
+      if (monsterAt(S, x, y)) { if (see) out.push([x, y, true]); continue; }
       const o = ownerAt(S, x, y, pc.owner); if (hostile(S, o, pc.owner) || ruinAt(S, x, y)) out.push([x, y, true]);
     }
   }
@@ -314,6 +319,7 @@ export function targetsFor(S, pid, type) {
     return [...set.values()].filter(noCrate(S));
   }
   if (type === 'boat') {
+    if (lavaOn(S)) return [];
     const set = new Map();
     for (const pc of piecesOf(S, pid)) if (pc.kind !== 5) for (const [dx, dy] of DIR8) { const x = pc.x + dx, y = pc.y + dy; if (isWater(S, x, y) && !boatAt(S, x, y) && !pieceAt(S, x, y)) set.set(x + ',' + y, [x, y]); }
     return [...set.values()];
@@ -464,6 +470,7 @@ export function act(S, id, a) {
       break;
     }
     case 'boat_move': {
+      if (lavaOn(S)) return { ok: false, err: 'Вода стала лавой' };
       const b = (S.boats || []).find(o => o.id === a.boat && o.owner === id);
       if (!b) return { ok: false, err: 'Это не твоё судно' };
       if (!boatMoves(S, b).some(([x, y]) => x === a.x && y === a.y)) return { ok: false, err: 'Судно плавает на 1 клетку по свободной воде' };
@@ -495,6 +502,7 @@ export function act(S, id, a) {
   }
   S.log.push({ round: S.round, id, san, kind: a.type, sqs });
   if (!S.over) updateCities(S, ev);
+  if (!S.over && (S.monsters || []).length) scpWatch(S, ev);
   if (!S.over) endTurn(S, ev, p);
   return { ok: true, events: ev };
 }
@@ -702,6 +710,7 @@ function processRound(S, ev) {
   S.warn = S.warn.filter(o => o.dropRound > S.round);
   if (cfg.shrink && S.nextRing >= S.ringsTotal && !S.warn.length) { fireRound(S, ev); if (S.over) return; }
   airdropRound(S, ev); if (S.over) return;
+  if (S.chaos) { chaosRound(S, ev); if (S.over) return; }
   if (S.round >= cfg.maxRounds) {
     // лимит кругов: побеждает сильнейшая армия (фигуры + монеты), в командах — сумма команды
     const score = q => piecesOf(S, q.id).reduce((a, o) => a + (o.kind ? VALUE[o.kind] : 0), 0) * 10 + q.blocks;
@@ -765,17 +774,292 @@ function openCrate(S, x, y, ev) {
   const p = player(S, pc.owner); if (!p || !p.alive) return false;
   S.drops = S.drops.filter(o => o !== d);
   const cfg = S.cfg, kind = cfg.dropKinds[Math.floor(rand(S) * cfg.dropKinds.length)];
-  p.blocks += cfg.dropCoins; p.stats.earned += cfg.dropCoins;
+  const coins = d.half ? Math.ceil(cfg.dropCoins / 2) : cfg.dropCoins, givePiece = !d.half || rand(S) < 0.5;
+  p.blocks += coins; p.stats.earned += coins;
   let np = null, extra = 0;
   const spots = DIR8.map(([dx, dy]) => [x + dx, y + dy]).filter(([cx, cy]) => empty(S, cx, cy, p.id) && !crateAt(S, cx, cy));
-  if (p.king && piecesOf(S, p.id).length < cfg.maxPieces && spots.length) {
+  if (!givePiece) { /* половинка аирдропа: фигура выпала с шансом 50% */ }
+  else if (p.king && piecesOf(S, p.id).length < cfg.maxPieces && spots.length) {
     const [cx, cy] = spots[Math.floor(rand(S) * spots.length)];
     np = { id: S.nid++, owner: p.id, kind, x: cx, y: cy }; S.pieces.push(np);
   } else { extra = cfg.buy[kind]; p.blocks += extra; }   // некуда поставить или лимит — деньгами
-  ev.push({ type: 'crate_open', id: p.id, crate: d.id, x, y, kind, piece: np ? { ...np } : null, coins: cfg.dropCoins + extra, blocks: p.blocks });
-  S.log.push({ round: S.round, id: p.id, san: `📦 ${np ? '+' + PIECE_SAN[kind] + ' ' : ''}+${cfg.dropCoins + extra}`, kind: 'crate', sqs: [[x, y]] });
+  ev.push({ type: 'crate_open', id: p.id, crate: d.id, x, y, kind, piece: np ? { ...np } : null, coins: coins + extra, blocks: p.blocks });
+  S.log.push({ round: S.round, id: p.id, san: `📦 ${np ? '+' + PIECE_SAN[kind] + ' ' : ''}+${coins + extra}`, kind: 'crate', sqs: [[x, y]] });
   if (np) tripMine(S, np.x, np.y, ev);
   return true;
+}
+
+
+// ================= ХАОС: события раз в chaosEvery кругов =================
+export const CHAOS_NAMES = { meteor: 'Метеоритный дождь', snail: 'Улитка-убийца', scp: 'SCP-096', lava: 'Лава из-под пола', heli: 'Патрульный вертолёт', hog: 'ХОГ РАЙДЕР!', tornado: 'Торнадо' };
+const CHAOS_ONCE = ['snail', 'scp'], CHAOS_REPEAT = ['meteor', 'lava', 'heli', 'hog', 'tornado'];
+const hasWater = S => S.cells.some(v => v === 2);
+const freeLand = (S, x, y) => cellOn(S, x, y) && !S.cities?.some(c => c.x === x && c.y === y) && !monsterAt(S, x, y) && !pieceAt(S, x, y) && !pawnAt(S, x, y) && !wallAt(S, x, y) && !structAt(S, x, y) && !crateAt(S, x, y);
+const pickR = (S, arr) => arr[Math.floor(rand(S) * arr.length)];
+/** Уничтожить всё на клетке (кроме чудовищ). */
+function destroyAt(S, x, y, ev) {
+  for (let g = 0; g < 6; g++) { if (!(pieceAt(S, x, y) || pawnAt(S, x, y) || wallAt(S, x, y) || structAt(S, x, y) || boatAt(S, x, y))) break; capture(S, x, y, null, ev, false); }
+  const cr = crateAt(S, x, y); if (cr) { S.drops = S.drops.filter(o => o !== cr); ev.push({ type: 'crate_lost', crate: cr.id, x, y }); }
+}
+function afterKills(S, ev) {
+  for (const p of living(S)) if (!piecesOf(S, p.id).length) eliminate(S, p.id, p.cause || 'chaos', ev);
+  checkWin(S, ev);
+}
+/** Место появления чудовища: зона города (или центр), свободная клетка. */
+function monsterSpot(S) {
+  let spots = dropSpots(S).filter(([x, y]) => !pieceAt(S, x, y) && !monsterAt(S, x, y));
+  if (!spots.length) for (let y = 0; y < S.size; y++) for (let x = 0; x < S.size; x++) if (freeLand(S, x, y)) spots.push([x, y]);
+  return spots.length ? pickR(S, spots) : null;
+}
+/** Шаг чудовища к цели (BFS по суше; фигуры, кроме цели, и постройки — препятствия). */
+function monsterStep(S, m, target) {
+  const n = S.size, key = (x, y) => y * n + x, prev = new Map([[key(m.x, m.y), null]]), q = [[m.x, m.y]];
+  const pass = (x, y) => cellOn(S, x, y) && !monsterAt(S, x, y) && !pawnAt(S, x, y) && !wallAt(S, x, y) && !structAt(S, x, y) && (!pieceAt(S, x, y) || (x === target.x && y === target.y));
+  let found = null;
+  while (q.length && !found) {
+    const [x, y] = q.shift();
+    for (const [dx, dy] of DIR8) {
+      const X = x + dx, Y = y + dy, k = key(X, Y);
+      if (prev.has(k) || !inGrid(S, X, Y) || !pass(X, Y)) continue;
+      prev.set(k, [x, y]);
+      if (X === target.x && Y === target.y) { found = [X, Y]; break; }
+      q.push([X, Y]);
+    }
+  }
+  if (!found) {   // пути нет: просто шаг в сторону цели, если свободно
+    const dx = Math.sign(target.x - m.x), dy = Math.sign(target.y - m.y);
+    return pass(m.x + dx, m.y + dy) ? [m.x + dx, m.y + dy] : null;
+  }
+  let cur = found; while (true) { const pr = prev.get(key(...cur)); if (!pr || (pr[0] === m.x && pr[1] === m.y)) return cur; cur = pr; }
+}
+const nearestPiece = (S, m, filter = () => true) => S.pieces.filter(filter).sort((a, b) => cheb([a.x, a.y], [m.x, m.y]) - cheb([b.x, b.y], [m.x, m.y]))[0];
+/** Двинуть чудовище на шаг; если дошло до цели — взятие. Возвращает true, если цель съедена. */
+function monsterMove(S, m, target, ev) {
+  const to = monsterStep(S, m, target); if (!to) return false;
+  const from = [m.x, m.y], eat = to[0] === target.x && to[1] === target.y;
+  const victim = eat ? { id: target.id, kind: target.kind, owner: target.owner } : null;
+  ev.push({ type: 'monster_move', monster: m.id, kind: m.kind, from, to, eat: !!eat, victim, state: m.state });
+  if (eat) capture(S, to[0], to[1], null, ev, false);
+  m.x = to[0]; m.y = to[1];
+  return eat;
+}
+/** SCP-096: кто «смотрит» на него — может его взять. */
+function scpWatch(S, ev) {
+  for (const m of S.monsters || []) {
+    if (m.kind !== 'scp' || m.state !== 'idle') continue;
+    const w = S.pieces.filter(pc => legalMoves(S, pc, true).some(([x, y]) => x === m.x && y === m.y)).sort((a, b) => cheb([a.x, a.y], [m.x, m.y]) - cheb([b.x, b.y], [m.x, m.y]))[0];
+    if (!w) continue;
+    m.state = 'rage'; m.target = w.id; m.wake = S.round;
+    ev.push({ type: 'scp_scream', monster: m.id, x: m.x, y: m.y, piece: w.id, px: w.x, py: w.y, owner: w.owner });
+    S.log.push({ round: S.round, id: w.owner, san: '😱 SCP-096 увидел фигуру', kind: 'chaos', sqs: [[w.x, w.y]] });
+  }
+}
+export { scpWatch };
+function startChaos(S, ev) {
+  const C = S.chaos, cfg = S.cfg;
+  const ok = k => ({
+    meteor: !(S.meteors || []).length, snail: !C.used.includes('snail'), scp: !C.used.includes('scp'),
+    lava: hasWater(S) && !S.lava, heli: !S.heli, hog: !S.hog, tornado: !S.tornado,
+  })[k];
+  if (!C.bag.length) { C.bag = [...CHAOS_REPEAT, ...CHAOS_ONCE.filter(k => !C.used.includes(k))]; for (let i = C.bag.length - 1; i > 0; i--) { const j = Math.floor(rand(S) * (i + 1)); [C.bag[i], C.bag[j]] = [C.bag[j], C.bag[i]]; } }
+  const i = C.bag.findIndex(ok); if (i < 0) return;
+  const kind = C.bag.splice(i, 1)[0];
+  if (CHAOS_ONCE.includes(kind)) C.used.push(kind);
+  const e = { type: 'chaos', kind, title: CHAOS_NAMES[kind] };
+  if (kind === 'meteor') {
+    const cand = []; for (let y = 0; y < S.size; y++) for (let x = 0; x < S.size; x++) if (S.cells[y * S.size + x] === 1) cand.push([x, y]);
+    const pick = []; while (pick.length < cfg.meteorCount && cand.length) pick.push(cand.splice(Math.floor(rand(S) * cand.length), 1)[0]);
+    S.meteors = pick.map(([x, y], j) => ({ x, y, at: S.round + 1 + j }));
+    e.meteors = S.meteors.map(o => ({ ...o }));
+  } else if (kind === 'snail' || kind === 'scp') {
+    const sp = monsterSpot(S); if (!sp) return;
+    (S.spawns ||= []).push({ kind, x: sp[0], y: sp[1], at: S.round + 2 });
+    e.x = sp[0]; e.y = sp[1]; e.at = S.round + 2;
+  } else if (kind === 'lava') {
+    S.lava = { from: S.round + 1, until: S.round + 1 + cfg.lavaRounds };
+    e.from = S.lava.from; e.until = S.lava.until;
+  } else if (kind === 'heli') {
+    const n = S.size, side = Math.floor(rand(S) * 4), t = Math.floor(rand(S) * n);
+    const [x, y] = [[t, 0], [n - 1, t], [t, n - 1], [0, t]][side];
+    S.heli = { id: S.nid++, x, y, until: S.round + cfg.heliRounds, mark: null, wp: [Math.floor(n / 2), Math.floor(n / 2)] };
+    e.heli = { ...S.heli };
+  } else if (kind === 'hog') {
+    const axis = rand(S) < 0.5 ? 'x' : 'y', live = [];
+    for (let i2 = 0; i2 < S.size; i2++) { let c = 0, b = 0; for (let j = 0; j < S.size; j++) { const [x, y] = axis === 'x' ? [j, i2] : [i2, j]; if (S.cells[y * S.size + x]) c++; if (structAt(S, x, y) || pawnAt(S, x, y) || wallAt(S, x, y)) b++; } if (c) live.push({ i: i2, w: 1 + b * 3 }); }
+    let r = rand(S) * live.reduce((a, o) => a + o.w, 0), line = live[0].i; for (const o of live) { r -= o.w; if (r <= 0) { line = o.i; break; } }
+    S.hog = { axis, line, dir: rand(S) < 0.5 ? 1 : -1, at: S.round + cfg.hogWarn };
+    Object.assign(e, S.hog);
+  } else if (kind === 'tornado') {
+    const sp = monsterSpot(S) || [Math.floor(S.size / 2), Math.floor(S.size / 2)];
+    S.tornado = { x: sp[0], y: sp[1], until: S.round + cfg.tornadoRounds };
+    e.x = sp[0]; e.y = sp[1]; e.until = S.tornado.until;
+  }
+  ev.push(e);
+  S.log.push({ round: S.round, id: null, san: `🌀 ХАОС: ${CHAOS_NAMES[kind]}`, kind: 'chaos', sqs: [] });
+}
+function chaosRound(S, ev) {
+  const cfg = S.cfg;
+  // огонь от метеоритов гаснет
+  const out = (S.flames || []).filter(f => f.until <= S.round); if (out.length) { S.flames = S.flames.filter(f => f.until > S.round); ev.push({ type: 'flames_out', cells: out.map(f => [f.x, f.y]) }); }
+  // метеориты
+  for (const m of (S.meteors || []).filter(o => o.at <= S.round)) {
+    S.meteors = S.meteors.filter(o => o !== m);
+    const killed = pieceAt(S, m.x, m.y) ? pieceAt(S, m.x, m.y).id : null;
+    ev.push({ type: 'meteor_hit', x: m.x, y: m.y, killed });
+    destroyAt(S, m.x, m.y, ev);
+    if (S.cells[m.y * S.size + m.x] === 1) S.flames.push({ x: m.x, y: m.y, until: S.round + cfg.meteorBurn + 1 });
+    afterKills(S, ev); if (S.over) return;
+  }
+  // появление чудовищ
+  for (const sp of (S.spawns || []).filter(o => o.at <= S.round)) {
+    S.spawns = S.spawns.filter(o => o !== sp);
+    let [x, y] = [sp.x, sp.y];
+    if (!cellOn(S, x, y) || monsterAt(S, x, y)) { const alt = monsterSpot(S); if (!alt) continue; [x, y] = alt; }
+    destroyAt(S, x, y, ev);
+    const m = { id: S.nid++, kind: sp.kind, x, y, state: sp.kind === 'scp' ? 'idle' : 'hunt', target: null, next: S.round + (sp.kind === 'snail' ? cfg.snailEvery : 1) };
+    S.monsters.push(m);
+    ev.push({ type: 'monster_spawn', monster: { ...m } });
+    afterKills(S, ev); if (S.over) return;
+  }
+  // чудовища
+  for (const m of S.monsters || []) {
+    if (!S.cells[m.y * S.size + m.x]) {   // клетка обвалилась — перебирается на ближайшую сушу
+      let best = null; for (let y = 0; y < S.size; y++) for (let x = 0; x < S.size; x++) if (freeLand(S, x, y) && (!best || cheb([x, y], [m.x, m.y]) < cheb(best, [m.x, m.y]))) best = [x, y];
+      if (best) { ev.push({ type: 'monster_move', monster: m.id, kind: m.kind, from: [m.x, m.y], to: best, jump: true, state: m.state }); [m.x, m.y] = best; }
+    }
+    if (m.kind === 'snail') {
+      let t = S.pieces.find(o => o.id === m.target);
+      if (!t) { t = nearestPiece(S, m, o => !m.lastOwner || !ally(S, o.owner, m.lastOwner)) || nearestPiece(S, m); m.target = t ? t.id : null; if (t) ev.push({ type: 'monster_target', monster: m.id, piece: t.id, x: t.x, y: t.y }); }
+      if (!t || S.round < m.next) continue;
+      m.next = S.round + cfg.snailEvery;
+      const owner = t.owner;
+      if (monsterMove(S, m, t, ev)) {
+        m.lastOwner = owner;
+        const others = S.pieces.filter(o => !ally(S, o.owner, owner));
+        const nt = others.length ? pickR(S, others) : null; m.target = nt ? nt.id : null;
+        if (nt) ev.push({ type: 'monster_target', monster: m.id, piece: nt.id, x: nt.x, y: nt.y });
+        afterKills(S, ev); if (S.over) return;
+      }
+    } else if (m.kind === 'scp') {
+      if (m.state === 'rest' && S.round >= m.restUntil) { m.state = 'idle'; ev.push({ type: 'scp_idle', monster: m.id }); }
+      if (m.state !== 'rage' || m.wake === S.round) continue;
+      const t = S.pieces.find(o => o.id === m.target);
+      if (!t) { m.state = 'idle'; m.target = null; ev.push({ type: 'scp_idle', monster: m.id }); continue; }
+      for (let k = 0; k < 2; k++) {
+        const tt = S.pieces.find(o => o.id === m.target); if (!tt) break;
+        const victim = { x: tt.x, y: tt.y, kind: tt.kind, owner: tt.owner, id: tt.id };
+        const to = monsterStep(S, m, tt); if (!to) break;
+        if (to[0] === tt.x && to[1] === tt.y) {
+          const chunks = DIR8.map(([dx, dy]) => [tt.x + dx, tt.y + dy]).filter(([x, y]) => inGrid(S, x, y) && S.cells[y * S.size + x]);
+          ev.push({ type: 'scp_rip', monster: m.id, from: [m.x, m.y], x: tt.x, y: tt.y, victim, chunks });
+          capture(S, tt.x, tt.y, null, ev, false);
+          m.x = tt.x; m.y = tt.y; m.state = 'rest'; m.restUntil = S.round + cfg.scpRest + 1; m.target = null;
+          S.log.push({ round: S.round, id: victim.owner, san: '🩸 SCP-096', kind: 'kill', sqs: [[m.x, m.y]] });
+          afterKills(S, ev); if (S.over) return;
+          break;
+        }
+        ev.push({ type: 'monster_move', monster: m.id, kind: 'scp', from: [m.x, m.y], to, state: 'rage', step: k });
+        [m.x, m.y] = to;
+      }
+    }
+  }
+  scpWatch(S, ev);
+  // лава
+  if (S.lava) {
+    if (S.round === S.lava.from) {
+      const boats = (S.boats || []).map(b => ({ id: b.id, x: b.x, y: b.y }));
+      for (const b of boats) destroyAt(S, b.x, b.y, ev);
+      for (const pc of S.pieces.filter(o => isWater(S, o.x, o.y))) destroyAt(S, pc.x, pc.y, ev);
+      S.sinking = [];
+      ev.push({ type: 'lava_on', until: S.lava.until });
+      afterKills(S, ev); if (S.over) return;
+    }
+    if (S.round >= S.lava.until) { S.lava = null; ev.push({ type: 'lava_off' }); }
+  }
+  // вертолёт
+  if (S.heli) { heliRound(S, ev); if (S.over) return; }
+  // хог райдер
+  if (S.hog && S.hog.at <= S.round) {
+    const h = S.hog; S.hog = null;
+    const cells = []; for (let j = 0; j < S.size; j++) cells.push(h.axis === 'x' ? [j, h.line] : [h.line, j]);
+    if (h.dir < 0) cells.reverse();
+    const hits = [];
+    cells.forEach(([x, y], k) => {
+      for (const o of S.structs.filter(q => q.x === x && q.y === y)) hits.push({ what: 'struct', id: o.id, owner: o.owner, x, y, k });
+      for (const o of S.pawns.filter(q => q.x === x && q.y === y)) hits.push({ what: 'pawn', id: o.id, owner: o.owner, x, y, k });
+      for (const o of S.walls.filter(q => q.x === x && q.y === y)) hits.push({ what: 'wall', id: o.id, owner: o.owner, x, y, k });
+    });
+    const ids = new Set(hits.map(o => o.id));
+    S.structs = S.structs.filter(o => !ids.has(o.id)); S.pawns = S.pawns.filter(o => !ids.has(o.id)); S.walls = S.walls.filter(o => !ids.has(o.id));
+    ev.push({ type: 'hog_ride', axis: h.axis, line: h.line, dir: h.dir, hits });
+    S.log.push({ round: S.round, id: null, san: `🐗 снёс ${hits.length}`, kind: 'chaos', sqs: [] });
+  }
+  // торнадо
+  if (S.tornado) {
+    const t = S.tornado, from = [t.x, t.y];
+    for (let k = 0, steps = 1 + Math.floor(rand(S) * 2); k < steps; k++) {
+      const opts = DIR8.map(([dx, dy]) => [t.x + dx, t.y + dy]).filter(([x, y]) => inGrid(S, x, y) && S.cells[y * S.size + x]);
+      if (opts.length) [t.x, t.y] = pickR(S, opts);
+    }
+    const throws = [];
+    for (const pc of S.pieces.filter(o => Math.abs(o.x - t.x) <= 1 && Math.abs(o.y - t.y) <= 1 && cellOn(S, o.x, o.y))) {
+      const land = [];
+      for (let dy = -3; dy <= 3; dy++) for (let dx = -3; dx <= 3; dx++) { const x = t.x + dx, y = t.y + dy, d = Math.max(Math.abs(dx), Math.abs(dy)); if (d >= 2 && freeLand(S, x, y)) land.push([x, y]); }
+      if (!land.length) continue;
+      const to = pickR(S, land), fr = [pc.x, pc.y];
+      pc.x = to[0]; pc.y = to[1];
+      throws.push({ piece: pc.id, from: fr, to });
+    }
+    ev.push({ type: 'tornado', from, to: [t.x, t.y], throws });
+    for (const th of throws) { const pc = S.pieces.find(o => o.id === th.piece); if (pc && !tripMine(S, pc.x, pc.y, ev)) openCrate(S, pc.x, pc.y, ev); }
+    afterKills(S, ev); if (S.over) return;
+    if (S.round >= t.until) { S.tornado = null; ev.push({ type: 'tornado_end', x: t.x, y: t.y }); }
+  }
+  // новое событие
+  if (S.round % cfg.chaosEvery === 0) startChaos(S, ev);
+}
+function heliRound(S, ev) {
+  const cfg = S.cfg, h = S.heli;
+  // залп по метке прошлого круга: 6 фугасов в 2 ряда, каждый разрывает цель с шансом 50%
+  if (h.mark) {
+    const [mx, my] = h.mark, horiz = rand(S) < 0.5, row2 = rand(S) < 0.5 ? 1 : -1, cells = [];
+    for (let a = -1; a <= 1; a++) for (const b of [0, row2]) { const [x, y] = horiz ? [mx + a, my + b] : [mx + b, my + a]; if (inGrid(S, x, y)) cells.push({ x, y, hit: rand(S) < cfg.heliKill }); }
+    ev.push({ type: 'heli_salvo', heli: h.id, from: [h.x, h.y], cells });
+    const until = S.round + cfg.scorchRounds;
+    for (const c of cells) {
+      if (S.cells[c.y * S.size + c.x] === 1) { S.scorch = (S.scorch || []).filter(o => o.x !== c.x || o.y !== c.y); S.scorch.push({ x: c.x, y: c.y, until }); }
+      if (c.hit) destroyAt(S, c.x, c.y, ev);
+    }
+    h.mark = null; h.markPiece = null;
+    afterKills(S, ev); if (S.over) return;
+  }
+  // ПВО: любая пушка, в зоне которой вертолёт, стреляет
+  for (const aa of (S.structs || []).filter(o => o.type === 'aa' && aaCovers(S, o, h.x, h.y))) {
+    const hit = rand(S) < cfg.heliAAChance;
+    ev.push({ type: 'heli_aa', heli: h.id, aa: aa.id, aaPos: [aa.x, aa.y], owner: aa.owner, hit });
+    if (!hit) continue;
+    S.heli = null;
+    const spots = []; for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) if ((dx || dy) && freeLand(S, h.x + dx, h.y + dy)) spots.push([h.x + dx, h.y + dy]);
+    const crates = [];
+    for (let k = 0; k < 4 && spots.length; k++) { const [x, y] = spots.splice(Math.floor(rand(S) * spots.length), 1)[0]; const d = { id: S.nid++, x, y, land: S.round, landed: true, half: true }; S.drops.push(d); crates.push({ ...d }); }
+    if (S.cells[h.y * S.size + h.x] === 1) destroyAt(S, h.x, h.y, ev);
+    ev.push({ type: 'heli_down', heli: h.id, x: h.x, y: h.y, by: aa.owner, crates });
+    const pl = player(S, aa.owner); if (pl) pl.stats.shot++;
+    S.log.push({ round: S.round, id: aa.owner, san: '🚁 вертолёт сбит', kind: 'chaos', sqs: [[h.x, h.y]] });
+    afterKills(S, ev);
+    return;
+  }
+  if (S.round >= h.until) { S.heli = null; ev.push({ type: 'heli_leave', heli: h.id, x: h.x, y: h.y }); return; }
+  // полёт к точке маршрута
+  const from = [h.x, h.y];
+  for (let k = 0; k < cfg.heliSpeed; k++) {
+    if (h.x === h.wp[0] && h.y === h.wp[1]) h.wp = [1 + Math.floor(rand(S) * (S.size - 2)), 1 + Math.floor(rand(S) * (S.size - 2))];
+    h.x += Math.sign(h.wp[0] - h.x); h.y += Math.sign(h.wp[1] - h.y);
+  }
+  ev.push({ type: 'heli_move', heli: h.id, from, to: [h.x, h.y] });
+  // цель: ладья или ферзь в поле зрения
+  const t = S.pieces.filter(o => (o.kind === 3 || o.kind === 4) && cheb([o.x, o.y], [h.x, h.y]) <= cfg.heliVision).sort((a, b) => cheb([a.x, a.y], [h.x, h.y]) - cheb([b.x, b.y], [h.x, h.y]))[0];
+  if (t) { h.mark = [t.x, t.y]; h.markPiece = t.id; ev.push({ type: 'heli_mark', heli: h.id, x: t.x, y: t.y, piece: t.id, owner: t.owner }); }
 }
 
 /** Пожар на минимальной арене: круг — пометить клетку, следующий круг — она загорается и горит 2 круга; так по кругу. */
@@ -1106,6 +1390,26 @@ export function eventDuration(e) {
     case 'fire': return 1200;
     case 'fire_out': return 400;
     case 'airdrop': return 1800;
+    case 'chaos': return 1900;
+    case 'meteor_hit': return 750;
+    case 'flames_out': return 150;
+    case 'monster_spawn': return 1200;
+    case 'monster_move': return e.kind === 'scp' ? 330 : 520;
+    case 'monster_target': return 250;
+    case 'scp_scream': return 1700;
+    case 'scp_rip': return 1500;
+    case 'scp_idle': return 200;
+    case 'lava_on': return 1300;
+    case 'lava_off': return 600;
+    case 'heli_salvo': return 2600;
+    case 'heli_aa': return 650;
+    case 'heli_down': return 2000;
+    case 'heli_move': return 1000;
+    case 'heli_mark': return 350;
+    case 'heli_leave': return 800;
+    case 'hog_ride': return 4100;
+    case 'tornado': return 1400;
+    case 'tornado_end': return 400;
     case 'site_ruined': return 900;
     case 'crate_land': return 700;
     case 'crate_open': return 800;

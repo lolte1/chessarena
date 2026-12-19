@@ -884,3 +884,6 @@ body.aiming #layerObj *,body.aiming #layerObj{pointer-events:none!important}
 .decor{position:absolute;pointer-events:none;transition:opacity .25s,transform .25s;filter:drop-shadow(0 .5px .6px rgba(0,0,0,.35))}
 .decor svg{width:100%;height:100%;display:block;overflow:visible}
 .decor.hid{opacity:0}
+/* клетка, где король встанет под шах */
+.hint.kdanger{background:rgba(229,72,77,.28);box-shadow:inset 0 0 0 1px rgba(229,72,77,.45)}
+.hint.kdanger::before{background:rgba(160,30,30,.55)!important}

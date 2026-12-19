@@ -53,7 +53,7 @@ export const PIECE_SAN = ['Кр', 'К', 'С', 'Л', 'Ф', 'п'];
 export const VALUE = [100, 3, 3, 5, 9, 1];
 export const DIR4 = [[0, -1], [1, 0], [0, 1], [-1, 0]];
 export const DIR8 = [[0, -1], [1, -1], [1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1]];
-const KNIGHT = [[1, -2], [2, -1], [2, 1], [1, 2], [-1, 2], [-2, 1], [-2, -1], [-1, -2]];
+export const KNIGHT = [[1, -2], [2, -1], [2, 1], [1, 2], [-1, 2], [-2, 1], [-2, -1], [-1, -2]];
 const FILES = 'abcdefghijklmnopqrstuvwxyz';
 export const sq = (x, y, n = 20) => FILES[x] + (n - y);
 

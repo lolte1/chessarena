@@ -530,16 +530,26 @@ function enemyAttackSet() {
   for (const o of S.pieces) if (o.owner !== me) for (const [x, y] of E.legalMoves(S, o)) set.add(x + ',' + y);
   return set;
 }
+let hintsKey = '';
 function renderHints() {
-  const L = $('layerHint'); L.innerHTML = '';
-  if (!S || !mode) return;
-  const add = (x, y, cls, i) => { const d = document.createElement('div'); d.className = 'hint ' + cls; d.style.transform = T(x, y); d.style.animationDelay = (i * 12) + 'ms'; d.dataset.x = x; d.dataset.y = y; L.appendChild(d); return d; };
+  const real = $('layerHint');
+  if (!S || !mode) { real.innerHTML = ''; hintsKey = ''; return; }
+  const L = document.createDocumentFragment(), sig = [];
+  const add = (x, y, cls, i) => { const d = document.createElement('div'); d.className = 'hint ' + cls; d.style.transform = T(x, y); d.style.animationDelay = (i * 12) + 'ms'; d.dataset.x = x; d.dataset.y = y; L.appendChild(d); sig.push(x + ',' + y + ',' + cls); return d; };
+  buildHints(add);
+  // те же подсказки, что уже на доске, — не перерисовываем (иначе анимация появления мигает при каждом обновлении состояния)
+  const key = mode + '|' + sig.join(';');
+  if (key === hintsKey && real.childElementCount === sig.length) return;
+  hintsKey = key; real.innerHTML = ''; real.appendChild(L);
+}
+function buildHints(add) {
   if (mode === 'move') {
     const pc = selObj(); if (!pc) return;
     const mv = selMoves().sort((a, b) => Math.hypot(a[0] - pc.x, a[1] - pc.y) - Math.hypot(b[0] - pc.x, b[1] - pc.y));
+    const kd = pc.kind === 0 ? kingDanger(pc) : null;
     mv.forEach(([x, y, cap], i) => {
       const t = cap && E.pieceAt(S, x, y);
-      add(x, y, !canAct() ? 'pre' + (t && t.owner !== me ? ' precap' : '') : cap ? 'cap' + (t && t.kind === 0 ? ' danger' : '') : '', i).onclick = () => doMove(sel, x, y);
+      add(x, y, (!canAct() ? 'pre' + (t && t.owner !== me ? ' precap' : '') : cap ? 'cap' + (t && t.kind === 0 ? ' danger' : '') : '') + (kd && kd.has(x + ',' + y) ? ' kdanger' : ''), i).onclick = () => doMove(sel, x, y);
     });
   } else if (mode === 'buy') {
     E.buyTargets(S, me).forEach(([x, y], i) => add(x, y, canAct() ? 'spawn' : 'spawn pre', i).onclick = () => canAct() ? sendAct({ type: 'buy', kind: buyKind, x, y }) : planBuy(buyKind, x, y));
@@ -808,6 +818,22 @@ function enemyAttacks() {
     if (q.kind === 0) { for (const [dx, dy] of E.DIR8) set.add((q.x + dx) + ',' + (q.y + dy)); continue; }
     for (const [x, y] of E.legalMoves(S, q)) set.add(x + ',' + y);
   }
+  return set;
+}
+/** Клетки, где король окажется под шахом: удары врагов (сквозь саму клетку короля — он с неё уходит), защищённые фигуры, зоны ракет и миномётов. */
+function kingDanger(king) {
+  const set = new Set(), add = (x, y) => set.add(x + ',' + y);
+  const occ = (x, y) => (x !== king.x || y !== king.y) && (E.pieceAt(S, x, y) || E.pawnAt(S, x, y) || (S.walls || []).some(o => o.x === x && o.y === y) || (S.structs || []).some(o => o.x === x && o.y === y));
+  const land = (x, y) => x >= 0 && y >= 0 && x < N && y < N && S.cells[y * N + x] === 1;
+  for (const q of S.pieces) {
+    if (E.ally(S, q.owner, me)) continue;
+    if (q.kind === 5) { for (const [fx, fy] of E.pawnDirs(q)) for (const [dx, dy] of fx === 0 ? [[-1, fy], [1, fy]] : [[fx, -1], [fx, 1]]) add(q.x + dx, q.y + dy); continue; }
+    if (q.kind === 0) { for (const [dx, dy] of E.DIR8) add(q.x + dx, q.y + dy); continue; }
+    if (q.kind === 1) { for (const [dx, dy] of E.KNIGHT) add(q.x + dx, q.y + dy); continue; }
+    const dirs = E.DIR8.filter((_, i) => q.kind === 4 || (q.kind === 2 ? i % 2 === 1 : i % 2 === 0));
+    for (const [dx, dy] of dirs) { let x = q.x + dx, y = q.y + dy; while (land(x, y)) { add(x, y); if (occ(x, y)) break; x += dx; y += dy; } }
+  }
+  for (const st of S.strikes || []) if (!E.ally(S, st.owner, me)) for (const [x, y] of E.strikeArea(S, st.x, st.y, st.mortar)) add(x, y);
   return set;
 }
 /** В начале своего хода пробуем выполнить премув. */
@@ -2134,8 +2160,10 @@ function clockBump(id) {
     el.animate([{ boxShadow: '0 0 0 0 rgba(129,182,76,0)' }, { boxShadow: '0 0 0 3px rgba(129,182,76,.7)' }, { boxShadow: '0 0 0 0 rgba(129,182,76,0)' }], { duration: 500 });
   });
 }
+let lastTick = null;
 function tickClocks() {
-  if (S && me && running && turnCur === me) { const ms = clockMs(me); if (ms < lowMs() && ms > 0 && !lowWarned) { lowWarned = true; play('lowtime'); } else if (ms >= lowMs()) lowWarned = false; }
+  if (S && me && running && turnCur === me) { const ms = clockMs(me); if (ms < lowMs() && ms > 0 && !lowWarned) { lowWarned = true; play('lowtime'); } else if (ms >= lowMs()) lowWarned = false;
+    const sec = Math.ceil(ms / 1000); if (ms > 0 && sec <= 10 && sec !== lastTick && !S.over) { lastTick = sec; play('tick', sec <= 3 ? 0.9 : 0.55); } else if (sec > 10) lastTick = null; }
   const low = !!(S && me && running && turnCur === me && !S.over && clockMs(me) < lowMs());
   if (document.body.classList.contains('lowtime') !== low) document.body.classList.toggle('lowtime', low);
   document.querySelectorAll('[data-clock]').forEach(el => {
@@ -2546,7 +2574,7 @@ function renderRules() {
 
 // ======================= ВЕРСИЯ =======================
 // Меняй при каждом обновлении: номер и три слова о главном.
-const VERSION = { n: 23, note: 'декор на поле' };
+const VERSION = { n: 24, note: 'опасные клетки короля' };
 $('ver').textContent = `version ${VERSION.n}: ${VERSION.note}`;
 
 // ======================= СТАРТ =======================

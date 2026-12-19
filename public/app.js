@@ -1369,8 +1369,8 @@ const FX = {
     const [ax, ay] = center(...e.aaPos), r = heliEl.getBoundingClientRect(), w = $('layerFloat').getBoundingClientRect(), sc = w.width / ($('layerFloat').offsetWidth || 1);
     const bx = (r.left + r.width / 2 - w.left) / sc, by = (r.top + r.height / 2 - w.top) / sc;
     for (let k = 0; k < 5; k++) setTimeout(() => { const tr = document.createElement('div'); tr.className = 'tracer'; tr.style.left = ax + 'px'; tr.style.top = ay + 'px'; tr.style.width = Math.hypot(bx - ax, by - ay) + 'px'; tr.style.transform = `rotate(${Math.atan2(by - ay, bx - ax)}rad)`; $('layerFloat').appendChild(tr); tr.animate([{ opacity: 1, clipPath: 'inset(0 100% 0 0)' }, { opacity: 1, clipPath: 'inset(0 0 0 0)' }, { opacity: 0 }], { duration: 260 }).finished.then(() => tr.remove()); }, k * 70);
-    setTimeout(() => { if (e.hit) { burst(bx, by, '#ffb347', 24, 4); puff(bx, by, 10, 1); } else floatText(Math.round(bx / s - 0.5), Math.round(by / s - 0.5) - 0.5, 'мимо', '#ddd', 0.6); }, 360);
-    play('move-opponent', 0.6);
+    play('aa-gun', 0.8);
+    setTimeout(() => { if (e.hit) { burst(bx, by, '#ffb347', 24, 4); puff(bx, by, 10, 1); play('aa-boom', 0.9); } else floatText(Math.round(bx / s - 0.5), Math.round(by / s - 0.5) - 0.5, 'мимо', '#ddd', 0.6); }, 360);
   },
   heli_down(e) {
     loopSound('heli-loop', false);
@@ -1599,11 +1599,12 @@ const FX = {
         const end = m.hit ? 1 : m.t, start = e.from ? 0 : Math.max(0, Math.min(0.3, end - 0.3)), dur = Math.max(450, 1300 * (end - start));
         setTimeout(() => {
           if (e.from) { burst(...center(...from), '#ffb347', 10, 2.4, { g: 0.05, life: 18 }); puff(...center(...from), 10, 1.6); }
-          if (i === 0 || i === 2) playAny(['rocket', 'launch']);
+          if (i === 0 && e.from) play(e.mortar ? 'mortar-shot' : 'rocket', 0.9);
+          if (m.hit && i === e.missiles.findIndex(q => q.hit)) setTimeout(() => play(e.mortar ? 'mortar-whistle' : 'whistle', 0.85), Math.max(0, dur - (e.mortar ? 1400 : 1300)));
           const so = e.from && [...sts.values()].find(o => o.x === from[0] && o.y === from[1]);
           if (so) so.el.querySelector('.body').animate([{ transform: 'none' }, { transform: 'translateY(6%)' }, { transform: 'none' }], { duration: 160 });
           if (!m.hit && m.aaPos) setTimeout(() => aaFire(m.aaPos, path(end)), Math.max(0, dur - 260));
-          flyRocket(path, start, end, dur, { fadeIn: !e.from }).then(pt => { if (m.hit) explode(m.to[0], m.to[1]); else airBurst(pt, m.crash); });
+          flyRocket(path, start, end, dur, { fadeIn: !e.from }).then(pt => { if (m.hit) explode(m.to[0], m.to[1], { mortar: e.mortar }); else airBurst(pt, m.crash); });
         }, i * 200);
       });
     }, pre);
@@ -1882,6 +1883,7 @@ const PIPS = { 1: [4], 2: [0, 8], 3: [0, 4, 8], 4: [0, 2, 6, 8], 5: [0, 2, 4, 6,
 const FACE_ROT = { 1: 'rotateX(0deg) rotateY(0deg)', 6: 'rotateY(180deg)', 2: 'rotateY(-90deg)', 5: 'rotateY(90deg)', 3: 'rotateX(-90deg)', 4: 'rotateX(90deg)' };
 function rollDice(r) {
   if (!r.aaPos) return;
+  play('dice-' + (1 + Math.floor(Math.random() * 9)), 0.8);
   const [ax, ay] = center(...r.aaPos), size = s * 0.78;
   const tx = ax + s * 0.9, ty = ay - s * 0.2;
   const w = document.createElement('div'); w.className = 'dice'; w.style.setProperty('--ds', size + 'px');
@@ -2001,7 +2003,7 @@ function fxEl(cls, x, y, size) {
   $('layerFloat').appendChild(d); return d;
 }
 /** Взрыв ракеты: вспышка, огненный шар, ударная волна, искры, обломки и столб дыма. */
-function explode(x, y) {
+function explode(x, y, opt = {}) {
   const [cx, cy] = center(x, y), water = S.cells[y * N + x] === 2;
   const fl = fxEl('gflash', cx, cy, s * 3.2);
   fl.animate([{ opacity: 0, transform: 'translate(-50%,-50%) scale(.3)' }, { opacity: 1, transform: 'translate(-50%,-50%) scale(1)', offset: 0.15 }, { opacity: 0, transform: 'translate(-50%,-50%) scale(1.1)' }], { duration: 420, easing: 'ease-out' }).finished.then(() => fl.remove());
@@ -2027,9 +2029,10 @@ function explode(x, y) {
   else burst(cx, cy, '#cfe9ff', 30, 5, { size: 4, life: 34 });
   puff(cx, cy, calm ? 4 : 12, 1.2, 1.2);
   if (!water) addScorch(x, y).animate([{ opacity: 0 }, { opacity: 1 }], { duration: 225 });
-  shake(2.8); playAny(['explosion', 'boom']) || play('hurt');
+  shake(2.8); if (opt.mortar) play('mortar-boom-' + (1 + Math.floor(Math.random() * 2)), 0.95); else playAny(['explosion', 'boom']) || play('hurt');
 }
 function aaFire(aa, pt) {
+  play('aa-gun', 0.8);
   const [ax, ay] = center(...aa), tx = pt.gx, ty = pt.gy - pt.h;
   const o = [...sts.values()].find(q => q.x === aa[0] && q.y === aa[1]);
   if (o) o.el.querySelector('.body').animate([{ transform: 'none' }, { transform: `translate(${-(tx - ax) / 40}px,${-(ty - ay) / 40}px) scale(.94)` }, { transform: 'none' }], { duration: 90, iterations: 3 });
@@ -2047,7 +2050,7 @@ function airBurst(pt, crash) {
   burst(x, y, '#ffcf4d', 18, 4, { g: 0.02, life: 22 }); burst(x, y, '#ffffff', 8, 3, { g: 0, life: 12 }); puff(x, y, 10, 1, 1.1);
   const fl = document.createElement('div'); fl.className = 'boom small'; fl.style.left = x + 'px'; fl.style.top = y + 'px'; fl.style.width = fl.style.height = s + 'px';
   $('layerFloat').appendChild(fl); fl.animate([{ transform: 'translate(-50%,-50%) scale(.3)', opacity: 1 }, { transform: 'translate(-50%,-50%) scale(1)', opacity: 0 }], { duration: 285 }).finished.then(() => fl.remove());
-  play('hurt', 0.6);
+  play('aa-boom', 0.9);
   // обломки падают на клетку под траекторией
   const [cx, cy] = center(...crash), deb = document.createElement('div'); deb.className = 'rocket debris'; deb.innerHTML = ROCKET;
   const sz = s * 0.34; deb.style.width = sz + 'px'; deb.style.height = sz * 1.7 + 'px'; $('layerFloat').appendChild(deb);
@@ -2574,7 +2577,7 @@ function renderRules() {
 
 // ======================= ВЕРСИЯ =======================
 // Меняй при каждом обновлении: номер и три слова о главном.
-const VERSION = { n: 24, note: 'опасные клетки короля' };
+const VERSION = { n: 25, note: 'звуки ПВО и артиллерии' };
 $('ver').textContent = `version ${VERSION.n}: ${VERSION.note}`;
 
 // ======================= СТАРТ =======================

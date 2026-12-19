@@ -13,7 +13,7 @@ const PUB = path.join(ROOT, 'public');
 const PORT = +process.env.PORT || +(process.argv.find(a => a.startsWith('--port='))?.slice(7)) || 3000;
 const COLORS = ['#f4f4f4', '#4a4a4a', '#e5484d', '#3e8ed0', '#f5c518', '#9b5de5', '#f28a2e', '#1fb5a8', '#ff6fa8', '#a0693a', '#9ad84b', '#00c2e0'];
 const BOT_NAMES = ['Бот Борис', 'Бот Вера', 'Бот Гоша', 'Бот Дина', 'Бот Ефим', 'Бот Жора', 'Бот Зоя', 'Бот Ира', 'Бот Кеша', 'Бот Лиза', 'Бот Миша'];
-const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.ogg': 'audio/ogg', '.ico': 'image/x-icon', '.json': 'application/json' };
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.ogg': 'audio/ogg', '.ico': 'image/x-icon', '.json': 'application/json', '.mp4': 'video/mp4' };
 
 const rid = (n = 8) => crypto.randomBytes(n).toString('base64url').slice(0, n);
 const CODE_ABC = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -395,6 +395,18 @@ const server = http.createServer((req, res) => {
   if (p === '/' || p.startsWith('/r/')) p = '/index.html';
   const file = path.normalize(path.join(PUB, decodeURIComponent(p)));
   if (!file.startsWith(PUB)) { res.writeHead(403); return res.end(); }
+  if (file.endsWith('.mp4')) {   // видео — потоком, с поддержкой Range (для зацикливания и перемотки)
+    return fs.stat(file, (err, st) => {
+      if (err) { res.writeHead(404); return res.end('Not found'); }
+      const m = /bytes=(\d*)-(\d*)/.exec(req.headers.range || '');
+      const head = { 'Content-Type': 'video/mp4', 'Accept-Ranges': 'bytes', 'Cache-Control': 'public, max-age=86400' };
+      if (!m) { res.writeHead(200, { ...head, 'Content-Length': st.size }); return fs.createReadStream(file).pipe(res); }
+      const start = m[1] ? +m[1] : Math.max(0, st.size - +m[2]), end = m[1] && m[2] ? Math.min(+m[2], st.size - 1) : st.size - 1;
+      if (start >= st.size || start > end) { res.writeHead(416, { 'Content-Range': `bytes */${st.size}` }); return res.end(); }
+      res.writeHead(206, { ...head, 'Content-Range': `bytes ${start}-${end}/${st.size}`, 'Content-Length': end - start + 1 });
+      fs.createReadStream(file, { start, end }).pipe(res);
+    });
+  }
   fs.readFile(file, (err, data) => {
     if (err) { res.writeHead(404); return res.end('Not found'); }
     res.writeHead(200, { 'Content-Type': MIME[path.extname(file).toLowerCase()] || 'application/octet-stream', 'Cache-Control': 'no-cache' });

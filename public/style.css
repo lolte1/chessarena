@@ -971,3 +971,12 @@ body.paused #board{background:#262421}
 @keyframes beastb{from{translate:0 0}to{translate:0 -4%}}
 .pc.hunted.bybear::before{content:"🐻";position:absolute;right:-8%;top:-12%;font-size:calc(var(--s)*.3);z-index:4;filter:drop-shadow(0 0 3px #f80)}
 .cmark.bush img{width:112%;height:auto;margin:-6%;display:block;transform-origin:50% 85%;animation:bushsway 2.6s ease-in-out infinite alternate;filter:drop-shadow(0 3px 2px rgba(0,0,0,.35))}
+/* v32: Subway Surfers в лобби вместо пустой доски */
+#lobbyVid{position:absolute;inset:0;z-index:55;overflow:hidden;border-radius:4px;background:#111;pointer-events:none}
+#lobbyVid video{position:absolute;inset:0;width:100%;height:100%}
+#lobbyVid .bg{object-fit:cover;filter:blur(22px) brightness(.55);transform:scale(1.15)}
+#lobbyVid .fg{object-fit:contain}
+body.lobbyvid #world{visibility:hidden}
+body.lobbyvid #boardBanner{align-items:flex-end;padding-bottom:18px}
+body.lobbyvid #boardBanner .bb{padding:12px 22px}
+body.lobbyvid #boardBanner .bb h2{font-size:20px}

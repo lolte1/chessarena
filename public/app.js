@@ -82,7 +82,7 @@ function go(c) { history.pushState({}, '', '/r/' + c); route(); }
 function route() {
   const m = location.pathname.match(/^\/r\/([A-Za-z0-9]{6})$/);
   if (m) enterRoom(m[1].toUpperCase());
-  else { $('home').classList.remove('hidden'); $('room').classList.add('hidden'); menuMusic(true); if (ws) { ws.onclose = null; ws.close(); ws = null; } }
+  else { lobbyVideo(false); $('home').classList.remove('hidden'); $('room').classList.add('hidden'); menuMusic(true); if (ws) { ws.onclose = null; ws.close(); ws = null; } }
 }
 addEventListener('popstate', route);
 
@@ -970,6 +970,7 @@ function toggleBuild() {
 
 // ======================= ХОД ПАРТИИ =======================
 async function onStart(m) {
+  lobbyVideo(false);
   S = m.state; clocks = m.clocks; running = false; turnCur = null; pending = false; mode = null; sel = null; document.body.classList.remove('aiming');
   closeModal(); clearBoard(); menuMusic(false); ambient(true);
   applyState();
@@ -2689,8 +2690,24 @@ function showLobbyBanner() {
   const bb = $('boardBanner'); bb.classList.remove('hidden');
   const n = room.members.filter(m => m.role === 'player').length;
   bb.innerHTML = `<div class="bb"><h2>Комната ${esc(room.code)}</h2><p>Игроков: ${n} из ${room.settings.maxPlayers}</p><p style="margin-top:8px">Отправь друзьям ссылку из панели справа</p></div>`;
+  lobbyVideo(true);
 }
-function hideBanner() { $('boardBanner').classList.add('hidden'); }
+/** В лобби вместо пустой доски — Subway Surfers без звука, по кругу. */
+function lobbyVideo(on) {
+  let v = $('lobbyVid');
+  if (!on) { if (v) { v.pause(); v.remove(); } document.body.classList.remove('lobbyvid'); return; }
+  if (!v) {
+    v = document.createElement('div'); v.id = 'lobbyVid';
+    v.innerHTML = '<video class="bg" src="/subway.mp4" autoplay muted loop playsinline preload="auto" disablepictureinpicture></video><video class="fg" src="/subway.mp4" autoplay muted loop playsinline preload="auto" disablepictureinpicture></video>';
+    $('board').appendChild(v);
+    const [bg, fg] = v.querySelectorAll('video'); bg.muted = fg.muted = true;
+    fg.addEventListener('timeupdate', () => { if (Math.abs(bg.currentTime - fg.currentTime) > 0.3) bg.currentTime = fg.currentTime; });
+    v.pause = () => { bg.pause(); fg.pause(); };
+    Promise.all([bg.play(), fg.play()]).catch(() => { });
+  }
+  document.body.classList.add('lobbyvid');
+}
+function hideBanner() { $('boardBanner').classList.add('hidden'); lobbyVideo(false); }
 
 function renderPlayersTab() {
   const el = $('tab-players');
@@ -2789,7 +2806,7 @@ function renderRules() {
 
 // ======================= ВЕРСИЯ =======================
 // Меняй при каждом обновлении: номер и три слова о главном.
-const VERSION = { n: 31, note: 'мини-режим 8×8' };
+const VERSION = { n: 32, note: 'Subway Surfers в лобби' };
 $('ver').textContent = `version ${VERSION.n}: ${VERSION.note}`;
 
 // ======================= СТАРТ =======================

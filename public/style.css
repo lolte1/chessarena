@@ -851,3 +851,8 @@ body.calm.lowtime #turnGlow::after{animation:none}
 .monster.scp.ripping .stand .armF,.monster.scp.ripping .stand .armB{animation:flail .08s linear infinite alternate}
 .monster.scp .drip{animation:drip 1.4s ease-in infinite}
 @keyframes drip{0%{stroke-dasharray:0 20}60%{stroke-dasharray:8 20}100%{stroke-dasharray:8 20;opacity:0}}
+
+/* рыбная точка */
+.sq.fishspot::after{content:"🐟";position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:calc(var(--s)*.42);opacity:1!important;background:radial-gradient(circle,rgba(255,255,255,.35) 0 18%,transparent 19% 30%,rgba(255,255,255,.25) 31% 34%,transparent 35%);animation:fishb 2.2s ease-in-out infinite;pointer-events:none;z-index:1}
+@keyframes fishb{0%,100%{transform:translateY(0) scale(1)}50%{transform:translateY(-6%) scale(1.06)}}
+.sq.lava.fishspot::after{display:none}

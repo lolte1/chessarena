@@ -25,7 +25,7 @@ export const CFG = {
   deposits: { wood: [15, 25], metal: [30, 42], sulfur: [50, 65] },
   mineCost: 15, maxMines: 5,                                             // мина
   barracksCost: 40, maxBarracks: 1, barracksEvery: 3,                    // казарма
-  boatCost: 25, maxBoats: 2, boatIncome: [0, 2, 4],                      // рыбацкое судно: 1 / 2 / 3+ клетки от берега
+  boatCost: 25, maxBoats: 2, boatIncome: [0, 2, 4], fishIncome: 5,       // рыбацкое судно: доход только на рыбной точке (одна на озеро)
   scorchRounds: 3, maxRounds: 150,   // без сужения партия не может длиться бесконечно
   fogLiftRound: 10, rtsMaxPawns: 10, rtsIncomeMul: 1,                  // режим RTS
 };
@@ -108,7 +108,23 @@ export function shoreDist(S, x, y) {
   }
   return S.size;
 }
-export const boatIncome = (S, b) => { const d = shoreDist(S, b.x, b.y), t = S.cfg.boatIncome; return d <= 1 ? t[0] : d === 2 ? t[1] : t[2]; };
+export const fishAt = (S, x, y) => (S.fish || []).some(([fx, fy]) => fx === x && fy === y);
+export const boatIncome = (S, b) => fishAt(S, b.x, b.y) && isWater(S, b.x, b.y) && !lavaOn(S) ? S.cfg.fishIncome : 0;
+/** Судно, на котором стоит фигура (своё). */
+export const carrierOf = (S, pc) => { if (!isWater(S, pc.x, pc.y)) return null; const b = boatAt(S, pc.x, pc.y); return b && b.owner === pc.owner ? b : null; };
+/** Рыбные точки: по одной на каждое озеро от 3 клеток — самая дальняя от берега клетка. */
+function makeFish(S, rnd) {
+  const n = S.size, seen = new Uint8Array(n * n); S.fish = [];
+  for (let i = 0; i < n * n; i++) {
+    if (S.cells[i] !== 2 || seen[i]) continue;
+    const comp = [], q = [i]; seen[i] = 1;
+    while (q.length) { const j = q.pop(); comp.push(j); const x = j % n, y = (j / n) | 0; for (const [dx, dy] of DIR4) { const X = x + dx, Y = y + dy, k = Y * n + X; if (X >= 0 && Y >= 0 && X < n && Y < n && !seen[k] && S.cells[k] === 2) { seen[k] = 1; q.push(k); } } }
+    if (comp.length < 3) continue;
+    let best = -1, pick = [];
+    for (const j of comp) { const d = shoreDist(S, j % n, (j / n) | 0); if (d > best) { best = d; pick = [j]; } else if (d === best) pick.push(j); }
+    const j = pick[Math.floor(rnd() * pick.length)]; S.fish.push([j % n, (j / n) | 0]);
+  }
+}
 /** Можно ли бить то, что принадлежит o: враг, или постройки выбывшего игрока (их могут ломать все). */
 const hostile = (S, o, me) => o !== undefined && (!ally(S, o, me) || (o !== me && !player(S, o)?.alive));
 /** Свои или союзники по команде. */
@@ -151,6 +167,7 @@ export function newGame(infos, opts = {}, seed = Date.now()) {
     S.pieces.push({ id: S.nid++, owner: id, kind: 0, x, y });
   });
   if (cfg.lakes) makeLakes(S, rnd);
+  makeFish(S, rnd);
   makeCities(S, rnd);
   return S;
 }
@@ -204,9 +221,9 @@ function makeLakes(S, rnd) {
   const forbidden = (x, y) => ringOf(S, x, y) >= 6 || kings.some(k => Math.max(Math.abs(k.x - x), Math.abs(k.y - y)) <= 2);
   for (let attempt = 0; attempt < 30; attempt++) {
     const water = new Uint8Array(n * n);
-    const count = 3 + Math.floor(rnd() * 3);
+    const count = 5 + Math.floor(rnd() * 3);
     for (let i = 0; i < count; i++) {
-      const cx = 1 + rnd() * (n - 2), cy = 1 + rnd() * (n - 2), rx = 1.2 + rnd() * 1.8, ry = 1.2 + rnd() * 1.8, rot = rnd() * Math.PI;
+      const cx = 1 + rnd() * (n - 2), cy = 1 + rnd() * (n - 2), rx = 1.5 + rnd() * 2.2, ry = 1.5 + rnd() * 2.2, rot = rnd() * Math.PI;
       for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
         const dx = x - cx, dy = y - cy, u = (dx * Math.cos(rot) + dy * Math.sin(rot)) / rx, v = (-dx * Math.sin(rot) + dy * Math.cos(rot)) / ry;
         if (u * u + v * v <= 1 + (rnd() - 0.5) * 0.5) water[y * n + x] = 1;
@@ -219,7 +236,7 @@ function makeLakes(S, rnd) {
     }
     for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) if (forbidden(x, y)) water[y * n + x] = 0;
     const total = water.reduce((a, b) => a + b, 0);
-    if (total < n * n * 0.06 || total > n * n * 0.14) continue;
+    if (total < n * n * 0.13 || total > n * n * 0.24) continue;
     // связность: от центра по суше должны доходить все короли
     const seen = new Uint8Array(n * n), q = [Math.floor(n / 2) * n + Math.floor(n / 2)]; seen[q[0]] = 1;
     while (q.length) { const i = q.pop(), x = i % n, y = (i / n) | 0; for (const [dx, dy] of DIR8) { const X = x + dx, Y = y + dy, j = Y * n + X; if (X >= 0 && Y >= 0 && X < n && Y < n && !seen[j] && !water[j]) { seen[j] = 1; q.push(j); } } }
@@ -233,11 +250,16 @@ function makeLakes(S, rnd) {
 /** Ходы фигуры: [[x, y, взятие?], ...]. */
 export function legalMoves(S, pc, see) {
   const out = [], me = pc.owner;
+  if (carrierOf(S, pc)) return boatPieceMoves(S, pc, see);
   const tryAt = (x, y) => {
     if (monsterAt(S, x, y)) { if (see) out.push([x, y, true]); return 'stop'; }   // чудовищ взять нельзя (see — «смотрит ли» фигура на клетку)
     if (!cellOn(S, x, y)) {
       // в воде можно только взять судно (или фигуру на тонущем судне)
-      if (isWater(S, x, y)) { const t = pieceAt(S, x, y) || boatAt(S, x, y); if (t && hostile(S, t.owner, me) && !lavaOn(S)) out.push([x, y, true]); }
+      if (isWater(S, x, y) && !lavaOn(S)) {
+        const t = pieceAt(S, x, y) || boatAt(S, x, y);
+        if (t && hostile(S, t.owner, me)) out.push([x, y, true]);
+        else if (t && t.owner === me && !pieceAt(S, x, y) && pc.kind !== 5) out.push([x, y, false]);   // запрыгнуть на своё пустое судно
+      }
       else if (ruinAt(S, x, y)) out.push([x, y, true]);   // разбомбленный город/шахту можно снести взятием
       return 'stop';
     }
@@ -251,6 +273,23 @@ export function legalMoves(S, pc, see) {
   if (pc.kind === 5) return pawnPieceMoves(S, pc, see);
   const dirs = DIR8.filter((_, i) => pc.kind === 4 || (pc.kind === 2 ? i % 2 === 1 : i % 2 === 0));
   for (const [dx, dy] of dirs) { let x = pc.x + dx, y = pc.y + dy; while (tryAt(x, y) === 'go') { x += dx; y += dy; } }
+  return out;
+}
+/** Фигура на судне: по воде ходит своим ходом (судно везёт её), на сушу — сходит на первую клетку берега. */
+function boatPieceMoves(S, pc, see) {
+  const out = [], me = pc.owner;
+  const land = (x, y) => {
+    if (!cellOn(S, x, y)) return;
+    if (monsterAt(S, x, y)) { if (see) out.push([x, y, true]); return; }
+    const o = ownerAt(S, x, y, me);
+    if (o === undefined) out.push([x, y, false]); else if (hostile(S, o, me)) out.push([x, y, true]);
+  };
+  const water = (x, y) => isWater(S, x, y) && !boatAt(S, x, y) && !pieceAt(S, x, y);
+  const step = (x, y) => { if (water(x, y)) { out.push([x, y, false]); return 'go'; } land(x, y); return 'stop'; };
+  if (pc.kind === 0 || pc.kind === 5) { for (const [dx, dy] of DIR8) step(pc.x + dx, pc.y + dy); return out; }
+  if (pc.kind === 1) { for (const [dx, dy] of KNIGHT) step(pc.x + dx, pc.y + dy); return out; }
+  const dirs = DIR8.filter((_, i) => pc.kind === 4 || (pc.kind === 2 ? i % 2 === 1 : i % 2 === 0));
+  for (const [dx, dy] of dirs) { let x = pc.x + dx, y = pc.y + dy; while (inGrid(S, x, y) && step(x, y) === 'go') { x += dx; y += dy; } }
   return out;
 }
 /** Направления пешки: до первого хода — все 4 стороны, потом только то, куда она пошла. */
@@ -331,6 +370,7 @@ export function targetsFor(S, pid, type) {
 export const inTower = (S, t, x, y) => cheb([t.x, t.y], [x, y]) <= S.cfg.towerRadius;
 /** Ходы судна: на 1 клетку по свободной воде. */
 export function boatMoves(S, b) {
+  if (pieceAt(S, b.x, b.y) || lavaOn(S)) return [];
   return DIR8.map(([dx, dy]) => [b.x + dx, b.y + dy]).filter(([x, y]) => isWater(S, x, y) && !boatAt(S, x, y) && !pieceAt(S, x, y));
 }
 export const bagsLeft = (S, pid) => S.cfg.bagsPerGame - (player(S, pid)?.bags || 0);
@@ -377,12 +417,26 @@ export function act(S, id, a) {
       const from = [pc.x, pc.y];
       if (m[2] && hitWall(S, a.x, a.y, p, ev, { piece: pc.id, kind: pc.kind, from })) { san = `${PIECE_SAN[pc.kind]} ⚒ ${sq(a.x, a.y, n)}`; sqs = [from, [a.x, a.y]]; break; }
       let cap = null;
-      if (m[2]) cap = capture(S, a.x, a.y, p, ev, true);
-      if (pc.kind === 5) { if (pc.dir == null) pc.dir = pawnDirAfter(a.x - pc.x, a.y - pc.y); pc.moved = true; }
+      const carrier = carrierOf(S, pc), evBefore = ev.length;
+      if (m[2]) {
+        cap = capture(S, a.x, a.y, p, ev, true);
+        // взял фигуру на чужом судне — судно тоже достаётся (и тонет)
+        if (isWater(S, a.x, a.y) && boatAt(S, a.x, a.y) && boatAt(S, a.x, a.y).owner !== id) capture(S, a.x, a.y, p, ev, true);
+        cap.events = ev.length - evBefore;
+      }
+      if (pc.kind === 5 && !carrier) { if (pc.dir == null) pc.dir = pawnDirAfter(a.x - pc.x, a.y - pc.y); pc.moved = true; }
       pc.x = a.x; pc.y = a.y;
       ev.splice(ev.length - (cap ? cap.events : 0), 0, { type: 'move', id, piece: pc.id, kind: pc.kind, from, to: [a.x, a.y], cap: cap ? cap.info : null, dir: pc.dir });
+      // судно везёт фигуру: по воде — вместе с ней; сошла на берег — судно остаётся у берега
+      if (carrier) {
+        let to = null;
+        if (isWater(S, a.x, a.y)) to = [a.x, a.y];
+        else if (pc.kind !== 1 && pc.kind !== 0 && pc.kind !== 5) { const dx = Math.sign(a.x - from[0]), dy = Math.sign(a.y - from[1]), bx = a.x - dx, by = a.y - dy; if ((bx !== from[0] || by !== from[1]) && isWater(S, bx, by) && !boatAt(S, bx, by)) to = [bx, by]; }
+        if (to) { carrier.x = to[0]; carrier.y = to[1]; ev.push({ type: 'boat_move', id, boat: carrier.id, from, to, carried: true, income: boatIncome(S, carrier) }); }
+      }
+      if (!carrier && !m[2] && isWater(S, a.x, a.y)) ev.push({ type: 'board', id, piece: pc.id, boat: boatAt(S, a.x, a.y)?.id, x: a.x, y: a.y });
       // взял судно — встал на него посреди воды: через ход оно утонет
-      if (isWater(S, a.x, a.y)) { S.sinking = (S.sinking || []).filter(o => o.x !== a.x || o.y !== a.y); S.sinking.push({ x: a.x, y: a.y, owner: id, born: p.turns }); ev.push({ type: 'boat_sinking', id, x: a.x, y: a.y, piece: pc.id }); }
+      if (isWater(S, a.x, a.y) && m[2]) { S.sinking = (S.sinking || []).filter(o => o.x !== a.x || o.y !== a.y); S.sinking.push({ x: a.x, y: a.y, owner: id, born: p.turns }); ev.push({ type: 'boat_sinking', id, x: a.x, y: a.y, piece: pc.id }); }
       if (!tripMine(S, a.x, a.y, ev)) openCrate(S, a.x, a.y, ev);
       san = `${PIECE_SAN[pc.kind]} ${cap ? '× ' : ''}${sq(a.x, a.y, n)}`; sqs = [from, [a.x, a.y]];
       if (cap && cap.info.what === 'piece' && cap.info.kind === 0) san += ' ✝';
@@ -473,6 +527,7 @@ export function act(S, id, a) {
       if (lavaOn(S)) return { ok: false, err: 'Вода стала лавой' };
       const b = (S.boats || []).find(o => o.id === a.boat && o.owner === id);
       if (!b) return { ok: false, err: 'Это не твоё судно' };
+      if (pieceAt(S, b.x, b.y)) return { ok: false, err: 'На судне фигура — ходи фигурой' };
       if (!boatMoves(S, b).some(([x, y]) => x === a.x && y === a.y)) return { ok: false, err: 'Судно плавает на 1 клетку по свободной воде' };
       const from = [b.x, b.y]; b.x = a.x; b.y = a.y;
       ev.push({ type: 'boat_move', id, boat: b.id, from, to: [a.x, a.y], income: boatIncome(S, b) });
@@ -1429,6 +1484,7 @@ export function eventDuration(e) {
     case 'boat': return 450;
     case 'boat_move': return 380;
     case 'boat_sinking': return 500;
+    case 'board': return 250;
     case 'sink': return 1100;
     default: return 0;
   }

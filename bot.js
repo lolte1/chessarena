@@ -109,7 +109,7 @@ export function botAction(S, id, rnd = Math.random) {
       const t = E.targetsFor(S, id, type).filter(([x, y]) => !danger(x, y)).filter(filter);
       if (t.length) { const [x, y] = t[Math.floor(rnd() * t.length)]; consider({ type, x, y }, score); }
     };
-    place('boat', 26);
+    if ((S.fish || []).length) place('boat', 22);
     place('bank', 18);
     if (kingNow0()) place('tower', 20, ([x, y]) => dist({ x, y }, kingNow0()) <= 2);
     if (S.pieces.some(o => foe(o.owner) && kingNow0() && dist(o, kingNow0()) <= 5)) place('mine', 24);
@@ -119,9 +119,14 @@ export function botAction(S, id, rnd = Math.random) {
       if (kinds.length) consider({ type: 'deposit', bank: bank.id, kind: kinds[kinds.length - 1] }, S.round > 20 ? 8 : 16);
     }
   }
+  // суда плывут к свободной рыбной точке
   for (const b of E.boatsOf(S, id)) {
-    const here = E.shoreDist(S, b.x, b.y);
-    for (const [x, y] of E.boatMoves(S, b)) { const d = E.shoreDist(S, x, y); if (d > here) consider({ type: 'boat_move', boat: b.id, x, y }, 12 + d * 3); }
+    if (E.fishAt(S, b.x, b.y)) continue;
+    const spots = (S.fish || []).filter(([fx, fy]) => !(S.boats || []).some(o => o !== b && o.x === fx && o.y === fy));
+    if (!spots.length) continue;
+    const dd = (x, y) => Math.min(...spots.map(([fx, fy]) => Math.max(Math.abs(fx - x), Math.abs(fy - y))));
+    const here = dd(b.x, b.y);
+    for (const [x, y] of E.boatMoves(S, b)) { const d = dd(x, y); if (d < here) consider({ type: 'boat_move', boat: b.id, x, y }, 14 + (d === 0 ? 10 : 0)); }
   }
   void king;
   return best;

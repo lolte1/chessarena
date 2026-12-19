@@ -714,6 +714,8 @@ async function onStart(m) {
   for (const o of pcs.values()) o.el.animate([{ transform: o.el.style.transform + ' translateY(-60%) scale(0)', opacity: 0 }, { transform: o.el.style.transform, opacity: 1 }], { duration: 338, easing: 'cubic-bezier(.3,0,.3,1)' });
 }
 async function onEvents(m) {
+  const mover = turnCur;
+  if (mover && !m.keepRunning && m.events.some(e => e.id === mover && e.type !== 'pass')) clockBump(mover);
   running = m.keepRunning || false; clocks = m.clocks; clockRef = performance.now();
   if (!m.keepRunning) { turnCur = null; refreshTurnMarks(); }
   pending = false;
@@ -957,7 +959,6 @@ const FX = {
     for (const k of e.kings) {
       const d = document.createElement('div'); d.className = 'hl check'; d.style.transform = T(k.x, k.y); $('layerHl').appendChild(d);
       d.animate([{ opacity: 0, transform: T(k.x, k.y) + ' scale(1.6)' }, { opacity: 1, transform: T(k.x, k.y) }], { duration: 225, easing: 'ease-out' });
-      floatText(k.x, k.y - 0.6, 'Шах!', '#ff6b6b', 0.85);
       const o = [...pcs.values()].find(q => q.x === k.x && q.y === k.y);
       if (o) o.body.animate([{ transform: 'none' }, { transform: 'translateX(-8%)' }, { transform: 'translateX(7%)' }, { transform: 'none' }], { duration: 240 });
       if (k.id === me) toast('Тебе шах!', 'err');
@@ -1287,6 +1288,17 @@ function fmtClock(ms) {
 }
 const lowMs = () => (S && E.MODES[S.mode]?.low) || 20000;
 let lowWarned = false;
+/** «+N» зелёным у часов после хода (прибавка времени). */
+function clockBump(id) {
+  const inc = room && E.MODES[room.settings.mode] ? E.MODES[room.settings.mode].inc / 1000 : 0;
+  if (!inc) return;
+  document.querySelectorAll(`[data-clock="${id}"]`).forEach(el => {
+    const b = document.createElement('span'); b.className = 'cinc'; b.textContent = `+${inc}`;
+    el.appendChild(b);
+    b.animate([{ opacity: 0, transform: 'translate(-50%, 6px) scale(.8)' }, { opacity: 1, transform: 'translate(-50%, -4px) scale(1.05)', offset: 0.3 }, { opacity: 0, transform: 'translate(-50%, -18px) scale(1)' }], { duration: 750, easing: 'cubic-bezier(.3,0,.3,1)' }).finished.then(() => b.remove());
+    el.animate([{ boxShadow: '0 0 0 0 rgba(129,182,76,0)' }, { boxShadow: '0 0 0 3px rgba(129,182,76,.7)' }, { boxShadow: '0 0 0 0 rgba(129,182,76,0)' }], { duration: 500 });
+  });
+}
 function tickClocks() {
   if (S && me && running && turnCur === me) { const ms = clockMs(me); if (ms < lowMs() && ms > 0 && !lowWarned) { lowWarned = true; play('lowtime'); } else if (ms >= lowMs()) lowWarned = false; }
   document.querySelectorAll('[data-clock]').forEach(el => {

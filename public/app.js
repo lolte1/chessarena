@@ -1072,7 +1072,7 @@ function rollDice(r) {
   setTimeout(() => w.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 400, fill: 'forwards' }).finished.then(() => w.remove()), 2600);
 }
 // ---------- эмоции ----------
-const EMOTE_NAMES = ['Привет', 'Хм…', 'Ха-ха!', 'Повезло', 'Фью~', 'Улыбка', 'Подмигнуть', 'Есть!', 'Класс!', 'Цветы', 'Бе-бе', 'Круто'];
+const EMOTE_NAMES = ['Привет', 'Хм…', 'Ха-ха!', 'Шестёрки!', 'Фью~', 'Улыбка', 'Подмигнуть', 'Есть!', 'Класс!', 'Цветы', 'Бе-бе', 'Круто'];
 let emoteReady = 0;
 function showEmote(id, e) {
   const k = S && E.kingOf(S, id);
@@ -1083,9 +1083,9 @@ function showEmote(id, e) {
   b.innerHTML = `<img src="/emotes/e${e}.png" alt="" draggable="false">`;
   o.el.appendChild(b);
   b.animate([{ transform: 'translate(-50%, 20%) scale(.2)', opacity: 0 }, { transform: 'translate(-50%, -6%) scale(1.08)', opacity: 1, offset: 0.6 }, { transform: 'translate(-50%, 0) scale(1)' }], { duration: 320, easing: 'ease-out' });
-  b.querySelector('img').animate([{ transform: 'rotate(-6deg)' }, { transform: 'rotate(6deg)' }], { duration: 700, iterations: 3, direction: 'alternate', easing: 'ease-in-out' });
+  b.querySelector('img').animate([{ transform: 'rotate(-6deg)' }, { transform: 'rotate(6deg)' }], { duration: 700, iterations: 4, direction: 'alternate', easing: 'ease-in-out' });
   playAny(['emote-' + e, 'emote']) || play('move-opponent', 0.6);
-  setTimeout(() => b.animate([{ opacity: 1, transform: 'translate(-50%, 0) scale(1)' }, { opacity: 0, transform: 'translate(-50%, -30%) scale(.9)' }], { duration: 300, fill: 'forwards' }).finished.then(() => b.remove()), 2600);
+  setTimeout(() => b.animate([{ opacity: 1, transform: 'translate(-50%, 0) scale(1)' }, { opacity: 0, transform: 'translate(-50%, -30%) scale(.9)' }], { duration: 300, fill: 'forwards' }).finished.then(() => b.remove()), 3400);
 }
 function openEmotes() {
   if (!S || !myP()?.alive || !myP()?.king) return toast('Эмоции доступны, пока жив твой король', 'err');

@@ -123,7 +123,7 @@ export const fishAt = (S, x, y) => (S.fish || []).some(([fx, fy]) => fx === x &&
 export const boatIncome = (S, b) => fishAt(S, b.x, b.y) && isWater(S, b.x, b.y) && !lavaOn(S) ? S.cfg.fishIncome : 0;
 /** Судно, на котором стоит фигура (своё). */
 export const carrierOf = (S, pc) => { if (!isWater(S, pc.x, pc.y)) return null; const b = boatAt(S, pc.x, pc.y); return b && b.owner === pc.owner ? b : null; };
-/** Рыбные точки: по одной на каждое озеро от 3 клеток — самая дальняя от берега клетка. */
+/** Рыбные точки: по одной на каждое озеро от 3 клеток — клетка озера, ближайшая к центру арены. */
 function makeFish(S, rnd) {
   const n = S.size, seen = new Uint8Array(n * n); S.fish = [];
   for (let i = 0; i < n * n; i++) {
@@ -131,8 +131,8 @@ function makeFish(S, rnd) {
     const comp = [], q = [i]; seen[i] = 1;
     while (q.length) { const j = q.pop(); comp.push(j); const x = j % n, y = (j / n) | 0; for (const [dx, dy] of DIR4) { const X = x + dx, Y = y + dy, k = Y * n + X; if (X >= 0 && Y >= 0 && X < n && Y < n && !seen[k] && S.cells[k] === 2) { seen[k] = 1; q.push(k); } } }
     if (comp.length < 3) continue;
-    let best = -1, pick = [];
-    for (const j of comp) { const d = shoreDist(S, j % n, (j / n) | 0); if (d > best) { best = d; pick = [j]; } else if (d === best) pick.push(j); }
+    const c = (n - 1) / 2; let best = Infinity, pick = [];
+    for (const j of comp) { const d = Math.round(Math.hypot(j % n - c, ((j / n) | 0) - c) * 2); if (d < best) { best = d; pick = [j]; } else if (d === best) pick.push(j); }
     const j = pick[Math.floor(rnd() * pick.length)]; S.fish.push([j % n, (j / n) | 0]);
   }
 }
@@ -1103,7 +1103,30 @@ function chaosRound(S, ev) {
       ev.push({ type: 'lava_on', until: S.lava.until });
       afterKills(S, ev); if (S.over) return;
     }
-    if (S.round >= S.lava.until) { S.lava = null; ev.push({ type: 'lava_off' }); }
+    // через круг после начала лава один раз выплёскивается на соседние клетки суши
+    if (S.round === S.lava.from + 1 && !S.lava.spread) {
+      const n = S.size, cells = [];
+      for (let i = 0; i < n * n; i++) {
+        if (S.cells[i] !== 1) continue;
+        const x = i % n, y = (i / n) | 0;
+        if (siteAt(S, x, y) || S.cities?.some(c => c.x === x && c.y === y)) continue;
+        if (DIR4.some(([dx, dy]) => inGrid(S, x + dx, y + dy) && S.cells[(y + dy) * n + x + dx] === 2 && !(S.lava.land || []).includes((y + dy) * n + x + dx))) cells.push(i);
+      }
+      const hit = cells.map(i => { const x = i % n, y = (i / n) | 0; return { x, y, piece: pieceAt(S, x, y)?.id ?? null }; });
+      for (const c of hit) { destroyAt(S, c.x, c.y, ev); if (S.monsters) for (const m of S.monsters.filter(o => o.x === c.x && o.y === c.y && !PREY[o.kind])) { const alt = DIR8.map(([dx, dy]) => [c.x + dx, c.y + dy]).find(([a, b]) => freeLand(S, a, b) && !cells.includes(b * n + a)); if (alt) { ev.push({ type: 'monster_move', monster: m.id, kind: m.kind, from: [m.x, m.y], to: alt, jump: true, state: m.state }); [m.x, m.y] = alt; } } }
+      S.bush = (S.bush || []).filter(i => !cells.includes(i));
+      for (const i of cells) S.cells[i] = 2;
+      S.lava.spread = true; S.lava.land = cells;
+      ev.push({ type: 'lava_spread', cells: hit });
+      afterKills(S, ev); if (S.over) return;
+    }
+    if (S.round >= S.lava.until) {
+      const back = (S.lava.land || []).filter(i => S.cells[i] === 2);
+      for (const i of back) S.cells[i] = 1;
+      const until = S.round + S.cfg.scorchRounds;
+      for (const i of back) { const x = i % S.size, y = (i / S.size) | 0; S.scorch = (S.scorch || []).filter(o => o.x !== x || o.y !== y); S.scorch.push({ x, y, until }); }
+      S.lava = null; ev.push({ type: 'lava_off', land: back.map(i => [i % S.size, (i / S.size) | 0]) });
+    }
   }
   // вертолёт
   if (S.heli) { heliRound(S, ev); if (S.over) return; }
@@ -1646,7 +1669,7 @@ export function eventsFor(S, pid, ev, vis) {
       case 'pawn_up': case 'brilliant': if (mine(e.id) || seen([e.x, e.y])) out.push(mine(e.id) ? e : { ...e, blocks: undefined }); break;
       case 'wall_hit': if (mine(e.id) || seen([e.x, e.y])) out.push(mine(e.id) || seen(e.from) ? e : { ...e, from: null }); break;
       case 'income': case 'give': if (mine(e.id)) out.push(e); break;
-      case 'city': case 'mine_boom': case 'fire': case 'fire_mark': case 'fire_out': case 'airdrop': case 'crate_land': case 'crate_open': case 'crate_lost': case 'coinbird': case 'coinbird_gone': case 'coinbird_taken': case 'thicket': case 'thicket_grow': case 'bush_burn': case 'zombie_wave': case 'zombie_rise': case 'zombie_bite': case 'zombie_dead': case 'bear_maul': case 'bear_flee': out.push(e); break;
+      case 'city': case 'mine_boom': case 'fire': case 'fire_mark': case 'fire_out': case 'airdrop': case 'crate_land': case 'crate_open': case 'crate_lost': case 'coinbird': case 'coinbird_gone': case 'coinbird_taken': case 'thicket': case 'thicket_grow': case 'bush_burn': case 'zombie_wave': case 'zombie_rise': case 'zombie_bite': case 'zombie_dead': case 'bear_maul': case 'bear_flee': case 'lava_spread': out.push(e); break;
       case 'deposit': case 'bank_pay': case 'research': case 'research_done': case 'research_lost': if (mine(e.id)) out.push(e); break;
       case 'boat': if (mine(e.id) || seen([e.boat.x, e.boat.y])) out.push(mine(e.id) ? e : { ...e, blocks: undefined }); break;
       case 'boat_move': if (mine(e.id) || seen(e.from) || seen(e.to)) out.push(e); break;
@@ -1704,6 +1727,7 @@ export function eventDuration(e) {
     case 'scp_idle': return 200;
     case 'lava_on': return 1300;
     case 'lava_off': return 600;
+    case 'lava_spread': return 1200;
     case 'heli_salvo': return 2600;
     case 'heli_aa': return 650;
     case 'heli_down': return 2000;

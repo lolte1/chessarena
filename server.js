@@ -6,7 +6,7 @@ import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 import * as E from './public/engine.js';
-import { botAction } from './bot.js';
+import { botAction, botResearch } from './bot.js';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PUB = path.join(ROOT, 'public');
@@ -147,6 +147,12 @@ class Room {
         const list = this.players().sort(() => Math.random() - 0.5);
         list.forEach((p, i) => { p.team = i % 2; });
         return this.sync();
+      }
+      case 'research': {
+        if (this.phase !== 'game' || !this.S || !this.running) return;
+        const r = E.research(this.S, m.id, String(msg.key));
+        if (!r.ok) return this.send(m, { t: 'error', msg: r.err });
+        return this.emit('events', { clocks: this.liveClocks(), keepRunning: true }, r.events);
       }
       case 'give': {
         if (this.phase !== 'game' || !this.S || !this.running) return;
@@ -303,6 +309,7 @@ class Room {
     if (m && m.bot) {
       this.botTimer = setTimeout(() => {
         if (!this.running || E.currentId(this.S) !== cur) return;
+        const rk = botResearch(this.S, cur); if (rk) { const rr = E.research(this.S, cur, rk); if (rr.ok) this.emit('events', { clocks: this.liveClocks(), keepRunning: true }, rr.events); }
         this.act(m, botAction(E.viewFor(this.S, cur), cur));
       }, Math.min(this.clocks[cur] * 0.25, process.env.CA_BOT_FAST ? 100 : 700 + Math.random() * 1300));
     }

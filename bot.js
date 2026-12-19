@@ -110,14 +110,10 @@ export function botAction(S, id, rnd = Math.random) {
       if (t.length) { const [x, y] = t[Math.floor(rnd() * t.length)]; consider({ type, x, y }, score); }
     };
     if ((S.fish || []).length) place('boat', 22);
-    place('bank', 18);
+    if (S.round >= 4) place('lab', 17);
     if (kingNow0()) place('tower', 20, ([x, y]) => dist({ x, y }, kingNow0()) <= 2);
     if (S.pieces.some(o => foe(o.owner) && kingNow0() && dist(o, kingNow0()) <= 5)) place('mine', 24);
     if (S.round >= 5) place('barracks', 19);
-    for (const bank of E.structsOf(S, id, 'bank')) if (!bank.dep) {
-      const kinds = Object.entries(cfg.deposits).filter(([, v]) => p.blocks >= v[0] + 10).map(([k]) => k);
-      if (kinds.length) consider({ type: 'deposit', bank: bank.id, kind: kinds[kinds.length - 1] }, S.round > 20 ? 8 : 16);
-    }
   }
   // суда плывут к свободной рыбной точке
   for (const b of E.boatsOf(S, id)) {
@@ -130,4 +126,14 @@ export function botAction(S, id, rnd = Math.random) {
   }
   void king;
   return best;
+}
+
+/** Что бот хочет исследовать в лаборатории (бесплатное действие перед ходом), или null. */
+export function botResearch(S, id) {
+  const p = E.player(S, id); if (!p || p.research || !E.structsOf(S, id, 'lab').length) return null;
+  const has = k => (p.tech || {})[k], R = S.cfg.research;
+  const order = ['fert', 'art', 'acad', 'amph'].filter(k => !has(k) && p.blocks >= R[k][0] + 15);
+  if (order.includes('art') && !E.structsOf(S, id, 'silo').length && !E.structsOf(S, id, 'mortar').length) order.splice(order.indexOf('art'), 1);
+  if (order.includes('acad') && !E.structsOf(S, id, 'barracks').length) order.splice(order.indexOf('acad'), 1);
+  return order[0] || null;
 }

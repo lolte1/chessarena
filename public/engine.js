@@ -21,7 +21,9 @@ export const CFG = {
   aaCost: 20, maxAA: 2, aaRadius: 2, aaTwoChance: 0.8,                           // пушка ПВО
   bagCost: 50, maxBags: 1, bagsPerGame: 2,                              // спальный мешок
   towerCost: 35, maxTowers: 3, towerRadius: 2,                         // сторожевая башня
-  bankCost: 25, maxBanks: 1, depositTurns: 2,                            // банк
+  bankCost: 25, maxBanks: 1, depositTurns: 2,                            // банк (больше не строится)
+  labCost: 25, maxLabs: 1, artRange: 6, artSalvo: 5, artMortarMiss: 0.05, sapperReward: 10,   // лаборатория
+  research: { amph: [50, 3], art: [40, 2], fert: [40, 2], acad: [40, 2] },   // [цена, ходов]
   deposits: { wood: [15, 25], metal: [30, 42], sulfur: [50, 65] },
   mineCost: 15, maxMines: 5,                                             // мина
   barracksCost: 40, maxBarracks: 1, barracksEvery: 3,                    // казарма
@@ -30,9 +32,12 @@ export const CFG = {
   fogLiftRound: 10, rtsMaxPawns: 10, rtsIncomeMul: 1,                  // режим RTS
 };
 export const STRUCT = { silo: { name: 'Ракетная станция', cost: 'siloCost', max: 'maxSilos' }, mortar: { name: 'Миномёт', cost: 'mortarCost', max: 'maxMortars' }, aa: { name: 'Пушка ПВО', cost: 'aaCost', max: 'maxAA' }, bag: { name: 'Спальный мешок', cost: 'bagCost', max: 'maxBags' }, house: { name: 'Дом', cost: 'houseCost', max: 'maxHouses' },
-  tower: { name: 'Сторожевая башня', cost: 'towerCost', max: 'maxTowers' }, bank: { name: 'Банк', cost: 'bankCost', max: 'maxBanks' },
+  tower: { name: 'Сторожевая башня', cost: 'towerCost', max: 'maxTowers' }, lab: { name: 'Лаборатория', cost: 'labCost', max: 'maxLabs' },
   barracks: { name: 'Казарма', cost: 'barracksCost', max: 'maxBarracks' }, mine: { name: 'Мина', cost: 'mineCost', max: 'maxMines' },
   boat: { name: 'Рыбацкое судно', cost: 'boatCost', max: 'maxBoats' } };
+export const TECH_NAMES = { amph: 'Амфибии', art: 'Точная артиллерия', fert: 'Удобрения', acad: 'Военная академия' };
+export const TECH_TEXT = { amph: 'Фигуры проходят сквозь воду (останавливаться на воде нельзя)', art: 'Станция: дальность +6 и 5 ракет; миномёт мажет в 5% вместо 20%', fert: 'Каждая твоя ферма приносит на 1 монету больше', acad: 'Казарма выпускает фигуру раз в 2 хода, и с шансом 20% это ладья' };
+export const hasTech = (S, id, t) => !!(player(S, id)?.tech || {})[t];
 export const DEPOSIT_NAMES = { wood: 'Дерево', metal: 'Металл', sulfur: 'Сера' };
 export const TEAM_NAMES = ['Синие', 'Красные'];
 export const TEAM_COLORS = ['#3e8ed0', '#e5484d'];
@@ -76,7 +81,7 @@ export const kingOf = (S, id) => S.pieces.find(o => o.owner === id && o.kind ===
 export const pawnsOf = (S, id) => S.pawns.filter(w => w.owner === id);
 export const ringOf = (S, x, y) => Math.min(x, y, S.size - 1 - x, S.size - 1 - y);
 export const pawnIncomeOf = (S, w) => S.cfg.pawnIncome[w.level - 1] * (S.rts ? S.cfg.rtsIncomeMul : 1);
-export const farmIncome = (S, id) => pawnsOf(S, id).reduce((a, w) => a + pawnIncomeOf(S, w), 0);
+export const farmIncome = (S, id) => pawnsOf(S, id).reduce((a, w) => a + pawnIncomeOf(S, w), 0) + (hasTech(S, id, 'fert') ? pawnsOf(S, id).length : 0);
 export const citiesOf = (S, id) => (S.cities || []).filter(c => c.owner === id && !c.ruined);
 export const ruinAt = (S, x, y) => (S.cities || []).find(c => c.ruined && c.x === x && c.y === y);
 export const siteAt = (S, x, y) => (S.cities || []).find(c => c.x === x && c.y === y);
@@ -163,7 +168,7 @@ export function newGame(infos, opts = {}, seed = Date.now()) {
     while (taken.has(x + ',' + y)) x = (x + 1) % n;
     taken.add(x + ',' + y);
     const ddx = c - x, ddy = c - y, fwd = Math.abs(ddx) >= Math.abs(ddy) ? (ddx > 0 ? 2 : 6) : (ddy > 0 ? 4 : 0);
-    S.players.push({ id, name: info.name, color: info.color, team: teams ? (info.team | 0) : null, fwd, blocks: cfg.startBlocks, frac: 0, turns: 0, alive: true, king: true, doom: 0, place: 0, kills: 0, cause: null, stats: { captures: 0, lost: 0, earned: 0, bought: 0, built: 0, launched: 0, shot: 0 } });
+    S.players.push({ id, name: info.name, color: info.color, team: teams ? (info.team | 0) : null, fwd, blocks: cfg.startBlocks, frac: 0, turns: 0, tech: {}, research: null, alive: true, king: true, doom: 0, place: 0, kills: 0, cause: null, stats: { captures: 0, lost: 0, earned: 0, bought: 0, built: 0, launched: 0, shot: 0 } });
     S.pieces.push({ id: S.nid++, owner: id, kind: 0, x, y });
   });
   if (cfg.lakes) makeLakes(S, rnd);
@@ -255,8 +260,11 @@ function makeLakes(S, rnd) {
 export function legalMoves(S, pc, see) {
   const out = [], me = pc.owner;
   if (carrierOf(S, pc)) return boatPieceMoves(S, pc, see);
+  const amph = hasTech(S, me, 'amph');
   const tryAt = (x, y) => {
     if (monsterAt(S, x, y)) { if (see) out.push([x, y, true]); return 'stop'; }   // чудовищ взять нельзя (see — «смотрит ли» фигура на клетку)
+    // амфибии: по пустой воде проходят насквозь (но не останавливаются на ней)
+    if (amph && isWater(S, x, y) && !lavaOn(S) && !boatAt(S, x, y) && !pieceAt(S, x, y)) return 'go';
     if (!cellOn(S, x, y)) {
       // в воде можно только взять судно (или фигуру на тонущем судне)
       if (isWater(S, x, y) && !lavaOn(S)) {
@@ -302,8 +310,9 @@ export const pawnDirs = pc => pc.dir == null ? DIR4 : [DIR4[pc.dir]];
 function pawnPieceMoves(S, pc, see) {
   const out = [], seen = new Set();
   for (const [fx, fy] of pawnDirs(pc)) {
-    if (empty(S, pc.x + fx, pc.y + fy, pc.owner)) {
-      out.push([pc.x + fx, pc.y + fy, false]);
+    const amphW = hasTech(S, pc.owner, 'amph') && isWater(S, pc.x + fx, pc.y + fy) && !lavaOn(S) && !boatAt(S, pc.x + fx, pc.y + fy) && !pieceAt(S, pc.x + fx, pc.y + fy);
+    if (empty(S, pc.x + fx, pc.y + fy, pc.owner) || amphW) {
+      if (!amphW) out.push([pc.x + fx, pc.y + fy, false]);
       if (empty(S, pc.x + 2 * fx, pc.y + 2 * fy, pc.owner)) out.push([pc.x + 2 * fx, pc.y + 2 * fy, false]);   // пешка всегда может пойти на 1 или 2 клетки
     }
     for (const [dx, dy] of fx === 0 ? [[-1, fy], [1, fy]] : [[fx, -1], [fx, 1]]) {
@@ -347,7 +356,8 @@ export const kingsInCheck = S => S.pieces.filter(o => o.kind === 0 && player(S, 
 export const aaCovers = (S, aa, x, y) => Math.abs(aa.x - x) <= S.cfg.aaRadius && Math.abs(aa.y - y) <= S.cfg.aaRadius;
 export const siloReady = (S, silo) => { const p = player(S, silo.owner); return !!p && p.turns >= silo.ready; };
 export const siloWait = (S, silo) => Math.max(0, silo.ready - (player(S, silo.owner)?.turns ?? 0));
-export const inRange = (S, silo, x, y) => inGrid(S, x, y) && (silo.type === 'mortar' || cheb([silo.x, silo.y], [x, y]) <= S.cfg.siloRange);
+export const siloRangeOf = (S, id) => S.cfg.siloRange + (hasTech(S, id, 'art') ? S.cfg.artRange : 0);
+export const inRange = (S, silo, x, y) => inGrid(S, x, y) && (silo.type === 'mortar' || cheb([silo.x, silo.y], [x, y]) <= siloRangeOf(S, silo.owner));
 export const countOf = (S, pid, type) => type === 'boat' ? boatsOf(S, pid).length : structsOf(S, pid, type).length;
 export function canStruct(S, pid, type, coins) {
   const p = player(S, pid), d = STRUCT[type];
@@ -493,7 +503,7 @@ export function act(S, id, a) {
       san = `ферма ${sq(w.x, w.y, n)} ↑${w.level}`; sqs = [[w.x, w.y]];
       break;
     }
-    case 'silo': case 'mortar': case 'aa': case 'bag': case 'house': case 'tower': case 'bank': case 'barracks': case 'mine': case 'boat': {
+    case 'silo': case 'mortar': case 'aa': case 'bag': case 'house': case 'tower': case 'lab': case 'barracks': case 'mine': case 'boat': {
       const d = STRUCT[a.type];
       if (a.type === 'bag' && bagsLeft(S, id) <= 0) return { ok: false, err: `За партию можно поставить только ${cfg.bagsPerGame} мешка` };
       if (!p.king) return { ok: false, err: 'Без короля строить нельзя' };
@@ -512,7 +522,7 @@ export function act(S, id, a) {
       if (a.type === 'bag') p.bags = (p.bags || 0) + 1;
       S.structs.push(st);
       ev.push({ type: 'struct', id, struct: { ...st }, blocks: p.blocks });
-      san = `${{ silo: '🚀', mortar: 'миномёт', aa: 'ПВО', bag: 'мешок', house: 'дом', tower: 'башня', bank: 'банк', barracks: 'казарма', mine: 'мина' }[a.type]} ${sq(a.x, a.y, n)}`; sqs = [[a.x, a.y]];
+      san = `${{ silo: '🚀', mortar: 'миномёт', aa: 'ПВО', bag: 'мешок', house: 'дом', tower: 'башня', lab: 'лаборатория', barracks: 'казарма', mine: 'мина' }[a.type]} ${sq(a.x, a.y, n)}`; sqs = [[a.x, a.y]];
       tripMine(S, a.x, a.y, ev);
       break;
     }
@@ -545,12 +555,12 @@ export function act(S, id, a) {
       if (!silo) return { ok: false, err: 'Нет ракетной станции' };
       const mortar = silo.type === 'mortar';
       if (!siloReady(S, silo)) return { ok: false, err: `${mortar ? 'Миномёт' : 'Станция'} перезаряжается: ещё ${siloWait(S, silo)} ${siloWait(S, silo) === 1 ? 'ход' : 'хода'}` };
-      if (!inRange(S, silo, a.x, a.y)) return { ok: false, err: `Ракеты летят не дальше ${cfg.siloRange} клеток` };
+      if (!inRange(S, silo, a.x, a.y)) return { ok: false, err: `Ракеты летят не дальше ${siloRangeOf(S, id)} клеток` };
       if (mortar && S.strikes.some(o => o.owner === id && o.silo === silo.id)) return { ok: false, err: 'Миномёт уже навёл удар' };
       silo.ready = p.turns + (mortar ? cfg.mortarCooldown : cfg.siloCooldown);
       const st = { id: S.nid++, owner: id, from: [silo.x, silo.y], x: a.x, y: a.y, round: S.round, silo: silo.id, ...(mortar ? { mortar: true } : {}) };
       S.strikes.push(st); p.stats.launched++;
-      ev.push({ type: 'launch', id, silo: silo.id, from: [silo.x, silo.y], x: a.x, y: a.y, strike: st.id, n: mortar ? 1 : cfg.salvo, mortar });
+      ev.push({ type: 'launch', id, silo: silo.id, from: [silo.x, silo.y], x: a.x, y: a.y, strike: st.id, n: mortar ? 1 : (hasTech(S, id, 'art') ? cfg.artSalvo : cfg.salvo), mortar });
       san = `${mortar ? '💣' : '🚀'} ${sq(a.x, a.y, n)}`; sqs = [[silo.x, silo.y], [a.x, a.y]];
       break;
     }
@@ -602,6 +612,7 @@ function capture(S, x, y, by, ev, fromMove) {
     S.structs = S.structs.filter(o => o !== st);
     let reward = by && !ally(S, by.id, st.owner) ? Math.floor(S.cfg[STRUCT[st.type].cost] / 2) : 0;
     if (st.type === 'bank' && st.dep && by && !ally(S, by.id, st.owner)) reward += st.dep.cost;   // вклад достаётся тому, кто сломал банк
+    if (st.type === 'lab') { const o = player(S, st.owner); if (o && o.research) { ev.push({ type: 'research_lost', id: o.id, key: o.research.key }); o.research = null; } }
     if (reward) { by.blocks += reward; by.stats.earned += reward; }
     info = { what: 'struct', stype: st.type, id: st.id, owner: st.owner, x, y, reward, by: by ? by.id : null, blocks: by ? by.blocks : 0 };
     ev.push({ type: 'captured', ...info });
@@ -1161,6 +1172,13 @@ export function beginTurn(S, ev) {
     checkWin(S, ev);
     if (S.over || !p.alive) return;
   }
+  if (p.research && p.turns >= p.research.at) {
+    (p.tech ||= {})[p.research.key] = true;
+    const lab = structsOf(S, p.id, 'lab')[0];
+    ev.push({ type: 'research_done', id: p.id, key: p.research.key, x: lab ? lab.x : null, y: lab ? lab.y : null });
+    S.log.push({ round: S.round, id: p.id, san: `🔬 ${TECH_NAMES[p.research.key]}`, kind: 'research', sqs: lab ? [[lab.x, lab.y]] : [] });
+    p.research = null;
+  }
   towerTurn(S, p, ev);
   if (S.over || !p.alive) return;
   barracksTurn(S, p, ev);
@@ -1220,8 +1238,9 @@ function barracksTurn(S, p, ev) {
     if (p.turns < b.ready || !p.king || piecesOf(S, p.id).length >= S.cfg.maxPieces) continue;
     const spot = DIR8.map(([dx, dy]) => [b.x + dx, b.y + dy]).find(([x, y]) => empty(S, x, y, p.id));
     if (!spot) continue;
-    b.ready = p.turns + S.cfg.barracksEvery;
-    const pc = { id: S.nid++, owner: p.id, kind: rand(S) < 0.5 ? 1 : 2, x: spot[0], y: spot[1] };   // лёгкая фигура: конь или слон
+    const acad = hasTech(S, p.id, 'acad');
+    b.ready = p.turns + (acad ? 2 : S.cfg.barracksEvery);
+    const pc = { id: S.nid++, owner: p.id, kind: acad && rand(S) < 0.2 ? 3 : rand(S) < 0.5 ? 1 : 2, x: spot[0], y: spot[1] };   // лёгкая фигура: конь или слон
     S.pieces.push(pc);
     ev.push({ type: 'barracks_spawn', id: p.id, barracks: b.id, from: [b.x, b.y], piece: { ...pc } });
     tripMine(S, spot[0], spot[1], ev);
@@ -1240,7 +1259,7 @@ function pathPoints(from, to, step = 0.25) {
 function resolveMortar(S, st, ev, area) {
   const cfg = S.cfg, owner = player(S, st.owner);
   const side = area.filter(([x, y]) => x !== st.x || y !== st.y);
-  const to = rand(S) < cfg.mortarMiss && side.length ? side[Math.floor(rand(S) * side.length)] : [st.x, st.y];
+  const to = rand(S) < (hasTech(S, st.owner, 'art') ? cfg.artMortarMiss : cfg.mortarMiss) && side.length ? side[Math.floor(rand(S) * side.length)] : [st.x, st.y];
   const pts = pathPoints(st.from, to);
   let shot = null;
   for (const g of (S.structs || []).filter(o => o.type === 'aa' && !ally(S, o.owner, st.owner))) {
@@ -1283,7 +1302,8 @@ function resolveStrike(S, st, ev) {
   if (st.mortar) return resolveMortar(S, st, ev, area);
   const cells = []; const pool = [...area];
   const tgt = siteAt(S, st.x, st.y); if (tgt && !tgt.ruined) { cells.push([st.x, st.y]); pool.splice(pool.findIndex(([x, y]) => x === st.x && y === st.y), 1); }   // прицел по городу/шахте — одна ракета точно в него
-  for (let i = cells.length; i < cfg.salvo; i++) { if (!pool.length) pool.push(...area); cells.push(pool.splice(Math.floor(rand(S) * pool.length), 1)[0]); }
+  const salvo = hasTech(S, st.owner, 'art') ? cfg.artSalvo : cfg.salvo;
+  for (let i = cells.length; i < salvo; i++) { if (!pool.length) pool.push(...area); cells.push(pool.splice(Math.floor(rand(S) * pool.length), 1)[0]); }
   // ПВО врагов: пушка, над зоной которой летят ракеты, бросает кубик: «1» — собьёт одну ракету, «6» — все, иначе две
   const inZone = (g, x, y) => Math.abs(x - g.x) <= cfg.aaRadius + 0.5 && Math.abs(y - g.y) <= cfg.aaRadius + 0.5 && Math.hypot(x - st.from[0], y - st.from[1]) > 0.6;
   const rolls = [];
@@ -1322,6 +1342,21 @@ function resolveStrike(S, st, ev) {
 }
 
 // ---------- передача монет союзнику (не тратит ход) ----------
+/** Исследование в лаборатории: платишь сразу, ход не тратится, через N своих ходов улучшение готово. */
+export function research(S, id, key) {
+  const p = player(S, id), cfg = S.cfg, r = cfg.research[key];
+  if (!p || !p.alive) return { ok: false, err: 'Ты выбыл' };
+  if (!r) return { ok: false, err: 'Нет такого исследования' };
+  const lab = structsOf(S, id, 'lab')[0];
+  if (!lab) return { ok: false, err: 'Нужна лаборатория' };
+  if ((p.tech || {})[key]) return { ok: false, err: 'Уже изучено' };
+  if (p.research) return { ok: false, err: 'Лаборатория занята другим исследованием' };
+  if (p.blocks < r[0]) return { ok: false, err: `Нужно ${r[0]} монет` };
+  p.blocks -= r[0];
+  p.research = { key, at: p.turns + r[1], turns: r[1] };
+  S.log.push({ round: S.round, id, san: `🔬 → ${TECH_NAMES[key]}`, kind: 'research', sqs: [[lab.x, lab.y]] });
+  return { ok: true, events: [{ type: 'research', id, key, cost: r[0], at: p.research.at, x: lab.x, y: lab.y, blocks: p.blocks }] };
+}
 export function give(S, id, to, amount) {
   if (S.over) return { ok: false, err: 'Партия окончена' };
   if (currentId(S) !== id) return { ok: false, err: 'Передавать монеты можно в свой ход' };
@@ -1411,7 +1446,7 @@ export function eventsFor(S, pid, ev, vis) {
       case 'wall_hit': if (mine(e.id) || seen([e.x, e.y])) out.push(mine(e.id) || seen(e.from) ? e : { ...e, from: null }); break;
       case 'income': case 'give': if (mine(e.id)) out.push(e); break;
       case 'city': case 'mine_boom': case 'fire': case 'fire_mark': case 'fire_out': case 'airdrop': case 'crate_land': case 'crate_open': case 'crate_lost': out.push(e); break;
-      case 'deposit': case 'bank_pay': if (mine(e.id)) out.push(e); break;
+      case 'deposit': case 'bank_pay': case 'research': case 'research_done': case 'research_lost': if (mine(e.id)) out.push(e); break;
       case 'boat': if (mine(e.id) || seen([e.boat.x, e.boat.y])) out.push(mine(e.id) ? e : { ...e, blocks: undefined }); break;
       case 'boat_move': if (mine(e.id) || seen(e.from) || seen(e.to)) out.push(e); break;
       case 'barracks_spawn': if (mine(e.id) || seen([e.piece.x, e.piece.y])) out.push(e); break;
@@ -1487,6 +1522,9 @@ export function eventDuration(e) {
     case 'barracks_spawn': return 500;
     case 'deposit': return 450;
     case 'bank_pay': return 600;
+    case 'research': return 500;
+    case 'research_done': return 900;
+    case 'research_lost': return 300;
     case 'boat': return 450;
     case 'boat_move': return 380;
     case 'boat_sinking': return 500;

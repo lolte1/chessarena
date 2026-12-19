@@ -1,5 +1,5 @@
 import * as E from '../public/engine.js';
-import { botAction } from '../bot.js';
+import { botAction, botResearch } from '../bot.js';
 let games = 0, rounds = 0, bad = 0, causes = {}, acts = {}, draws = 0, maxR = 0, maxPieces = 0;
 const N = +process.argv[2] || 300, MODE = process.argv[3] || 'ffa';
 for (let k = 0; k < N; k++) {
@@ -12,6 +12,7 @@ for (let k = 0; k < N; k++) {
   while (!S.over && guard++ < 5000) {
     const p = E.current(S);
     if (MODE !== 'ffa' && Math.random() < 0.05) { const al = S.players.find(q => q.id !== p.id && E.canGive(S, p.id, q.id)); if (al && p.blocks > 2) { const g = E.give(S, p.id, al.id, 2); if (!g.ok) { bad++; console.log('GIVE', g.err); } acts.give = (acts.give || 0) + 1; } }
+    const rk = botResearch(S, p.id); if (rk && E.research(S, p.id, rk).ok) acts['research_' + rk] = (acts['research_' + rk] || 0) + 1;
     const a = botAction(E.viewFor(S, p.id), p.id, Math.random);
     const r = E.act(S, p.id, a);
     if (!r.ok) { bad++; console.log('BAD', a, r.err); E.act(S, p.id, { type: 'pass' }); continue; }

@@ -1791,9 +1791,10 @@ function buildDecor() {
   L.innerHTML = ''; decorEls = new Array(N * N).fill(null);
   if (S.decorSeed == null) return;
   const r = mulberry(S.decorSeed), tot = DECOR_KINDS.reduce((a, k) => a + k[1], 0);
+  const land = S.cells.filter(v => v === 1).length, want = 10 + (S.decorSeed % 3), chance = Math.min(1, want / Math.max(1, land));   // 10–12 клеток на всю карту
   for (let i = 0; i < N * N; i++) {
     const roll = r(), pickR = r() * tot, sz = r(), px = r(), py = r(), rot = r();
-    if (S.cells[i] !== 1 || roll > 0.5) continue;
+    if (S.cells[i] !== 1 || roll > chance) continue;
     let acc = 0, kind = DECOR_KINDS[0][0]; for (const [k, w] of DECOR_KINDS) { acc += w; if (pickR <= acc) { kind = k; break; } }
     const sk = kind.startsWith('skull'), w = sk ? 0.2 + sz * 0.05 : 0.24 + sz * 0.08;
     const d = document.createElement('div'); d.className = 'decor';

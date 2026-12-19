@@ -8,6 +8,7 @@ export const CFG = {
   pawnCost: 10, pawnUp: [10, 16, 24], pawnIncome: [2, 3, 4, 5], maxPawns: 4,   // «pawns» в состоянии — это фермы
   houseCost: 25, maxHouses: 3, housePawns: 2,                                    // дом: +2 к лимиту ферм
   cityIncome: 5, cityRadius: 2, cityKingDist: 6,                                 // город (один на карте), зона 5×5
+  cardsStart: 0, cardsPerTurn: 2, cardChance: [45, 25, 15, 15], peaReward: 3, wolfReward: 5, creeperReward: 0, smokeRounds: 2, portalRounds: 3, cloneRounds: 3, shieldRounds: 2, holeRounds: 2, hookRange: 5, thorRange: 6,
   boarReward: 5, bearReward: 8, bearFlee: 2, zombieFirst: 6, zombieEvery: 4, zombieMin: 4, zombieReward: 1, chaosEvery: 5, meteorCount: 10, meteorBurn: 2, snailEvery: 2, scpRest: 2, lavaRounds: 3, heliRounds: 5, heliVision: 3, heliSpeed: 3, heliAAChance: 0.5, heliKill: 0.5, tornadoRounds: 3, hogWarn: 1,
   dropFirst: 5, dropEvery: 9, dropFall: 3, dropCoins: 15, dropKinds: [1, 2, 3],   // аирдроп: ящик в зону города
   quarryIncome: 3, quarryRadius: 1, quarryKingDist: 3, quarries: 3,              // шахты (минимум 3), зона 3×3
@@ -70,7 +71,9 @@ export const current = S => player(S, currentId(S));
 const inGrid = (S, x, y) => x >= 0 && y >= 0 && x < S.size && y < S.size;
 export const lavaOn = S => !!(S.lava && S.lava.from <= S.round && S.round < S.lava.until);
 export const monsterAt = (S, x, y) => (S.monsters || []).find(m => m.x === x && m.y === y);
-export const PREY = { zombie: 'zombieReward', boar: 'boarReward', bear: 'bearReward' };
+export const PREY = { zombie: 'zombieReward', boar: 'boarReward', bear: 'bearReward', pea: 'peaReward', wolf: 'wolfReward', creeper: 'creeperReward' };
+/** Чудовище, которое фигура игрока me может взять (своих волков, горохострелы и криперов — нельзя). */
+export const preyFor = (S, x, y, me) => { const z = zombieAt(S, x, y); return z && (!z.owner || hostile(S, z.owner, me)) ? z : null; };
 /** Чудовища, которых можно взять фигурой: зомби, кабан, медведь. */
 export const zombieAt = (S, x, y) => (S.monsters || []).find(m => PREY[m.kind] && m.x === x && m.y === y);
 /** Клетка разбомблена: декор на ней пропадает навсегда. */
@@ -148,6 +151,7 @@ export function newGame(infos, opts = {}, seed = Date.now()) {
   const teams = !!opts.teams, rts = teams && !!opts.rts, chaos = !!opts.chaos;
   const cfg = { ...CFG, ...(opts.cfg || {}) };
   if (opts.zombie) cfg.zombie = true;
+  if (opts.cards != null) cfg.cardsStart = Math.max(0, Math.min(15, opts.cards | 0));
   if (opts.turbo) { cfg.turbo = true; cfg.size = Math.round(cfg.size * 0.8 / 2) * 2; cfg.startBlocks += 30; cfg.farmMul = 3; }   // турбо: меньше карта, больше денег
   if (opts.mini) Object.assign(cfg, { mini: true, size: 8, minSize: 6, cityRadius: 1, quarries: 2, quarryExtra: 0, quarryKingDist: 2, quarryCityGap: 2, meteorCount: 4, heliVision: 2,
     lakeCount: [1, 2], lakeR: [0.9, 1.6], lakeKing: 0, lakeFrac: [0.06, 0.18] });   // мини: карта 8×8, сужение до 6×6
@@ -166,7 +170,7 @@ export function newGame(infos, opts = {}, seed = Date.now()) {
     cfg, size: n, round: 1, cur: 0, order, turnNo: 0, teams, rts,
     cells: new Array(n * n).fill(1), players: [], pieces: [], pawns: [], walls: [], structs: [], strikes: [], scorch: [], warn: [], boats: [], sinking: [], drops: [], monsters: [], flames: [], meteors: [],
     nextRing: 0, ringsTotal: Math.floor((n - cfg.minSize) / 2), chaos: chaos ? { bag: [...(opts.chaosOrder || [])], used: [] } : null,
-    over: false, winner: null, winTeam: null, log: [], nid: 1, rng: (seed * 7919) | 0, mem: {}, decorSeed: (seed * 2654435761) >>> 0, craters: [], birdRounds: [4 + Math.floor(rnd() * 8), 14 + Math.floor(rnd() * 14)], bird: null,
+    over: false, winner: null, winTeam: null, log: [], nid: 1, rng: (seed * 7919) | 0, mem: {}, decorSeed: (seed * 2654435761) >>> 0, craters: [], bananas: [], portals: [], smokes: [], holes: [], birdRounds: [4 + Math.floor(rnd() * 8), 14 + Math.floor(rnd() * 14)], bird: null,
   };
   const c = (n - 1) / 2, r = n * 0.36, off = rnd() * Math.PI * 2, taken = new Set();
   // места на окружности: в командном режиме союзники стоят рядом (шаг ~3,5 клетки), команды — друг напротив друга
@@ -179,9 +183,10 @@ export function newGame(infos, opts = {}, seed = Date.now()) {
     while (taken.has(x + ',' + y)) x = (x + 1) % n;
     taken.add(x + ',' + y);
     const ddx = c - x, ddy = c - y, fwd = Math.abs(ddx) >= Math.abs(ddy) ? (ddx > 0 ? 2 : 6) : (ddy > 0 ? 4 : 0);
-    S.players.push({ id, name: info.name, color: info.color, team: teams ? (info.team | 0) : null, fwd, blocks: cfg.startBlocks, frac: 0, turns: 0, tech: {}, research: null, alive: true, king: true, doom: 0, place: 0, kills: 0, cause: null, stats: { captures: 0, lost: 0, earned: 0, bought: 0, built: 0, launched: 0, shot: 0 } });
+    S.players.push({ id, name: info.name, color: info.color, team: teams ? (info.team | 0) : null, fwd, blocks: cfg.startBlocks, frac: 0, turns: 0, tech: {}, research: null, alive: true, king: true, doom: 0, place: 0, kills: 0, cause: null, stats: { captures: 0, lost: 0, earned: 0, bought: 0, built: 0, launched: 0, shot: 0 }, cards: [], cardUse: null });
     S.pieces.push({ id: S.nid++, owner: id, kind: 0, x, y });
   });
+  if (cfg.cardsStart) for (const pl of S.players) for (let k = 0; k < cfg.cardsStart; k++) drawCard(S, pl);
   if (cfg.lakes) makeLakes(S, rnd);
   makeCities(S, rnd);
   makeFish(S, rnd);
@@ -273,10 +278,11 @@ function makeLakes(S, rnd) {
 /** Ходы фигуры: [[x, y, взятие?], ...]. */
 export function legalMoves(S, pc, see) {
   const out = [], me = pc.owner;
+  if (pc.stun > 0 && !see) return out;   // оглушена картой
   if (carrierOf(S, pc)) return boatPieceMoves(S, pc, see);
   const amph = hasTech(S, me, 'amph');
   const tryAt = (x, y) => {
-    if (monsterAt(S, x, y)) { if (see || zombieAt(S, x, y)) out.push([x, y, true]); return 'stop'; }   // чудовищ взять нельзя (кроме зомби) (see — «смотрит ли» фигура на клетку)
+    if (monsterAt(S, x, y)) { const mm = monsterAt(S, x, y); if (see || preyFor(S, x, y, me)) out.push([x, y, true]); else if (pc.kind === 0 && mm.kind === 'wolf' && mm.owner === me) out.push([x, y, false]); return 'stop'; }   // чудовищ взять нельзя (кроме зомби и зверей); король меняется местами со своим волком (see — «смотрит ли» фигура на клетку)
     // амфибии: по пустой воде проходят насквозь (но не останавливаются на ней)
     if (amph && isWater(S, x, y) && !lavaOn(S) && !boatAt(S, x, y) && !pieceAt(S, x, y)) return 'go';
     if (!cellOn(S, x, y)) {
@@ -306,7 +312,7 @@ function boatPieceMoves(S, pc, see) {
   const out = [], me = pc.owner;
   const land = (x, y) => {
     if (!cellOn(S, x, y)) return;
-    if (monsterAt(S, x, y)) { if (see || zombieAt(S, x, y)) out.push([x, y, true]); return; }
+    if (monsterAt(S, x, y)) { if (see || preyFor(S, x, y, pc.owner)) out.push([x, y, true]); return; }
     const o = ownerAt(S, x, y, me);
     if (o === undefined) out.push([x, y, false]); else if (hostile(S, o, me)) out.push([x, y, true]);
   };
@@ -332,7 +338,7 @@ function pawnPieceMoves(S, pc, see) {
     for (const [dx, dy] of fx === 0 ? [[-1, fy], [1, fy]] : [[fx, -1], [fx, 1]]) {
       const x = pc.x + dx, y = pc.y + dy, k = x + ',' + y;
       if (seen.has(k) || !cellOn(S, x, y)) continue; seen.add(k);
-      if (monsterAt(S, x, y)) { if (see || zombieAt(S, x, y)) out.push([x, y, true]); continue; }
+      if (monsterAt(S, x, y)) { if (see || preyFor(S, x, y, pc.owner)) out.push([x, y, true]); continue; }
       const o = ownerAt(S, x, y, pc.owner); if (hostile(S, o, pc.owner) || ruinAt(S, x, y)) out.push([x, y, true]);
     }
   }
@@ -456,9 +462,11 @@ export function act(S, id, a) {
         cap.events = ev.length - evBefore;
       }
       if (pc.kind === 5 && !carrier) { if (pc.dir == null) pc.dir = pawnDirAfter(a.x - pc.x, a.y - pc.y); pc.moved = true; }
+      const wolf = !m[2] && pc.kind === 0 ? (S.monsters || []).find(o => o.kind === 'wolf' && o.owner === id && o.x === a.x && o.y === a.y) : null;
       pc.x = a.x; pc.y = a.y;
       const mvEv = { type: 'move', id, piece: pc.id, kind: pc.kind, from, to: [a.x, a.y], cap: cap ? cap.info : null, dir: pc.dir };
       ev.splice(ev.length - (cap ? cap.events : 0), 0, mvEv);
+      if (wolf) { ev.push({ type: 'monster_move', monster: wolf.id, kind: 'wolf', from: [a.x, a.y], to: from, swap: true, state: 'guard' }); wolf.x = from[0]; wolf.y = from[1]; }
       // «сакрифайс»: ладья/ферзь взяли фигуру слабее и встали под удар фигуры слабее себя — бриллиантовый ход
       if ((pc.kind === 3 || pc.kind === 4) && cap && cap.info.what === 'piece' && VALUE[cap.info.kind] < VALUE[pc.kind]
         && S.pieces.some(q => hostile(S, q.owner, id) && VALUE[q.kind] < VALUE[pc.kind] && legalMoves(S, q).some(([x, y, c]) => c && x === a.x && y === a.y))) { mvEv.brilliant = true; brilliant = true; }
@@ -472,7 +480,9 @@ export function act(S, id, a) {
       if (!carrier && !m[2] && isWater(S, a.x, a.y)) ev.push({ type: 'board', id, piece: pc.id, boat: boatAt(S, a.x, a.y)?.id, x: a.x, y: a.y });
       // взял судно — встал на него посреди воды: через ход оно утонет
       if (isWater(S, a.x, a.y) && m[2]) { S.sinking = (S.sinking || []).filter(o => o.x !== a.x || o.y !== a.y); S.sinking.push({ x: a.x, y: a.y, owner: id, born: p.turns }); ev.push({ type: 'boat_sinking', id, x: a.x, y: a.y, piece: pc.id }); }
-      if (!tripMine(S, a.x, a.y, ev)) openCrate(S, a.x, a.y, ev);
+      if (S._boom) { const [bx, by] = S._boom; S._boom = null; creeperBoom(S, bx, by, ev); }
+      if (S.pieces.includes(pc)) { bananaSlip(S, pc, from, ev); if (S.pieces.includes(pc)) portalJump(S, pc, ev); }
+      if (S.pieces.includes(pc) && !tripMine(S, pc.x, pc.y, ev)) openCrate(S, pc.x, pc.y, ev);
       san = `${PIECE_SAN[pc.kind]} ${cap ? '× ' : ''}${sq(a.x, a.y, n)}${brilliant ? ' !!' : ''}`; sqs = [from, [a.x, a.y]];
       if (cap && cap.info.what === 'piece' && cap.info.kind === 0) san += ' ✝';
       pc.brilliant = false;
@@ -576,6 +586,7 @@ export function act(S, id, a) {
       if (!siloReady(S, silo)) return { ok: false, err: `${mortar ? 'Миномёт' : 'Станция'} перезаряжается: ещё ${siloWait(S, silo)} ${siloWait(S, silo) === 1 ? 'ход' : 'хода'}` };
       if (!inRange(S, silo, a.x, a.y)) return { ok: false, err: `Ракеты летят не дальше ${siloRangeOf(S, id)} клеток` };
       if (mortar && S.strikes.some(o => o.owner === id && o.silo === silo.id)) return { ok: false, err: 'Миномёт уже навёл удар' };
+      if (inEnemySmoke(S, a.x, a.y, id)) return { ok: false, err: 'В дыму не прицелиться' };
       silo.ready = p.turns + (mortar ? cfg.mortarCooldown : cfg.siloCooldown);
       const st = { id: S.nid++, owner: id, from: [silo.x, silo.y], x: a.x, y: a.y, round: S.round, silo: silo.id, ...(mortar ? { mortar: true } : {}) };
       S.strikes.push(st); p.stats.launched++;
@@ -615,7 +626,8 @@ function capture(S, x, y, by, ev, fromMove) {
     const reward = by ? S.cfg[PREY[zb.kind]] : 0; if (reward) { by.blocks += reward; by.stats.earned += reward; }
     const info = { what: zb.kind, id: zb.id, kind: zb.z, owner: null, x, y, reward, by: by ? by.id : null, blocks: by ? by.blocks : 0 };
     ev.push({ type: 'zombie_dead', monster: zb.id, mkind: zb.kind, x, y, by: info.by, reward, blocks: info.blocks });
-    if (by && zb.kind !== 'zombie') S.log.push({ round: S.round, id: by.id, san: `${zb.kind === 'bear' ? '🐻 медведь' : '🐗 кабан'} +${reward}`, kind: 'chaos', sqs: [[x, y]] });
+    if (by && (zb.kind === 'bear' || zb.kind === 'boar')) S.log.push({ round: S.round, id: by.id, san: `${zb.kind === 'bear' ? '🐻 медведь' : '🐗 кабан'} +${reward}`, kind: 'chaos', sqs: [[x, y]] });
+    if (zb.kind === 'creeper' && fromMove) S._boom = [x, y];   // крипера взяли — взорвётся вместе со взявшим
     return { info, events: ev.length - before };
   }
   const ru = ruinAt(S, x, y);
@@ -765,6 +777,14 @@ export function resign(S, id, cause = 'time') {
 
 function endTurn(S, ev, actor) {
   if (actor) actor.turns = (actor.turns || 0) + 1;
+  if (actor) for (const pc of S.pieces) if (pc.owner === actor.id && pc.stun > 0) pc.stun--;
+  // остановка времени: тот же игрок ходит ещё раз, круг не меняется
+  if (actor && actor.extraTurn && actor.alive && !S.over) {
+    actor.extraTurn = false; S.turnNo++;
+    ev.push({ type: 'timestop_turn', id: actor.id });
+    beginTurn(S, ev); return;
+  }
+  if (actor && actor.timeStopped) { actor.timeStopped = false; ev.push({ type: 'timestop_end', id: actor.id }); }
   // судно, взятое в прошлый ход, тонет; фигура, оставшаяся на нём, тонет тоже
   if (actor) for (const sk of (S.sinking || []).filter(o => o.owner === actor.id && actor.turns >= o.born + 2)) {
     S.sinking = S.sinking.filter(o => o !== sk);
@@ -816,6 +836,7 @@ function processRound(S, ev) {
   airdropRound(S, ev); if (S.over) return;
   if (S.chaos) { chaosRound(S, ev); if (S.over) return; }
   if (cfg.zombie) { zombieRound(S, ev); if (S.over) return; }
+  cardRound(S, ev); if (S.over) return;
   if (S.round >= cfg.maxRounds) {
     // лимит кругов: побеждает сильнейшая армия (фигуры + монеты), в командах — сумма команды
     const score = q => piecesOf(S, q.id).reduce((a, o) => a + (o.kind ? VALUE[o.kind] : 0), 0) * 10 + q.blocks;
@@ -888,12 +909,322 @@ function openCrate(S, x, y, ev) {
     const [cx, cy] = spots[Math.floor(rand(S) * spots.length)];
     np = { id: S.nid++, owner: p.id, kind, x: cx, y: cy }; S.pieces.push(np);
   } else { extra = cfg.buy[kind]; p.blocks += extra; }   // некуда поставить или лимит — деньгами
-  ev.push({ type: 'crate_open', id: p.id, crate: d.id, x, y, kind, piece: np ? { ...np } : null, coins: coins + extra, extra, roll: givePiece, blocks: p.blocks });
+  const card = d.half ? null : drawCard(S, p);
+  ev.push({ type: 'crate_open', id: p.id, crate: d.id, x, y, kind, piece: np ? { ...np } : null, coins: coins + extra, extra, roll: givePiece, blocks: p.blocks, card });
   S.log.push({ round: S.round, id: p.id, san: `📦 ${np ? '+' + PIECE_SAN[kind] + ' ' : ''}+${coins + extra}`, kind: 'crate', sqs: [[x, y]] });
   if (np) tripMine(S, np.x, np.y, ev);
   return true;
 }
 
+
+
+// ================= КАРТЫ =================
+/** t — как выбирается цель: none (сразу), kingAdj (пустая клетка у короля), nearOwn (пустая клетка у своей фигуры), any (любая клетка),
+ *  enemyLine (враг на прямой от своей фигуры), roll (2 клетки от короля), portal (две пустые клетки), ownPiece, row, impostor, thor */
+export const CARDS = {
+  pea: { r: 1, name: 'Горохострел', img: 'peashooter', t: 'kingAdj', text: 'Ставится у короля. Каждый круг стреляет горохом по горизонтали: первый враг оглушён и отброшен' },
+  banana: { r: 1, name: 'Банановая кожура', img: 'banana', t: 'nearOwn', text: 'Враг, вставший на кожуру, скользит ещё на 2 клетки' },
+  flash: { r: 1, name: 'Флешка', img: 'flashbang', t: 'none', text: 'Враги в радиусе 2 от короля ослеплены: пропускают ход' },
+  smoke: { r: 1, name: 'Дымовая граната', img: 'smoke', t: 'any', text: 'Дым 3×3 на 2 круга: внутри врагам не видно и не прицелиться' },
+  creeper: { r: 1, name: 'Крипер', img: 'creeper', t: 'kingAdj', text: 'Идёт к ближайшему врагу и взрывается крестом. Взяли — взрывается' },
+  qblock: { r: 1, name: 'Блок «?»', img: 'qblock', t: 'none', text: 'Монеты, гриб-пешка или… ничего' },
+  hook: { r: 1, name: 'Мясной крюк', img: 'hook', t: 'enemyLine', text: 'Притягивает врага на прямой (до 5 клеток) вплотную к своей фигуре' },
+  coin: { r: 1, name: 'Подбрось монетку', img: 'coin', t: 'none', text: 'Орёл — монеты ×2 (до +20), решка — −10' },
+  roll: { r: 2, name: 'Перекат', img: 'roll', t: 'roll', text: 'Король прыгает на 2 клетки в любую сторону' },
+  fus: { r: 2, name: 'Фус Ро Да', img: 'fusrodah', t: 'none', text: 'Враги в радиусе 2 от короля отлетают на 2 клетки; врезавшиеся оглушены' },
+  portal: { r: 2, name: 'Портальная пушка', img: 'portal', t: 'portal', text: 'Два портала на 3 круга: вошёл в один — вышел из другого' },
+  clone: { r: 2, name: 'Теневой клон', img: 'clone', t: 'ownPiece', text: 'Копия твоей фигуры (не ферзя) на 3 круга' },
+  shield: { r: 2, name: 'Щит Рейнхардта', img: 'shield', t: 'nearOwn', text: 'Барьер из 3 клеток на 2 круга: не пройти, ракеты упираются' },
+  pack: { r: 3, name: 'Стая', img: 'pack', t: 'none', text: 'Два волка охраняют короля и кусают врагов рядом; король меняется с ними местами' },
+  pacman: { r: 3, name: 'Пакман', img: 'pacman', t: 'row', text: 'Проезжает по ряду и съедает чужие фермы, стены и ящики' },
+  hole: { r: 3, name: 'Чёрная дыра', img: 'blackhole', t: 'any', text: 'Зона 5×5 на 2 круга: всё тянет к центру, центр проваливается' },
+  impostor: { r: 3, name: 'Импостор', img: 'impostor', t: 'impostor', text: 'Вражеская фигура (не король и не ферзь) в радиусе 3 от короля становится твоей' },
+  thor: { r: 3, name: 'Молот Тора', img: 'thor', t: 'thor', text: 'Молния по линии от короля на 6 клеток: постройки разрушены, фигуры оглушены' },
+  timestop: { r: 4, name: 'Остановка времени', img: 'timestop', t: 'none', text: 'Ты ходишь ещё раз; круг считается за один' },
+  snap: { r: 4, name: 'Щелчок', img: 'snap', t: 'none', text: 'Исчезает половина всех фигур на арене, кроме королей. Твоих тоже' },
+};
+export const RARITY_NAMES = ['', 'Обычная', 'Редкая', 'Мифическая', 'Легендарная'];
+const CARD_MON = ['pea', 'wolf', 'creeper'];
+/** Случайная карта: сначала редкость по шансам, потом карта этой редкости. Возвращает ключ. */
+export function drawCard(S, p) {
+  const w = S.cfg.cardChance, tot = w.reduce((a, b) => a + b, 0); let r = rand(S) * tot, rar = 1;
+  for (let i = 0; i < 4; i++) { if (r < w[i]) { rar = i + 1; break; } r -= w[i]; }
+  const pool = Object.keys(CARDS).filter(k => CARDS[k].r === rar), key = pool[Math.floor(rand(S) * pool.length)];
+  p.cards.push(key); return key;
+}
+const cardsLeft = (S, p) => S.cfg.cardsPerTurn - (p.cardUse && p.cardUse.turn === S.turnNo ? p.cardUse.n : 0);
+export const canPlayCard = (S, id) => { const p = player(S, id); return !!p && p.alive && current(S).id === id && !S.over && cardsLeft(S, p) > 0; };
+const kingPc = (S, id) => S.pieces.find(o => o.owner === id && o.kind === 0);
+const openCell = (S, x, y, id) => empty(S, x, y, id) && !crateAt(S, x, y) && !siteAt(S, x, y) && !bushAt(S, x, y) && !(S.bananas || []).some(b => b.x === x && b.y === y) && !portalAt(S, x, y);
+const portalAt = (S, x, y) => (S.portals || []).find(o => (o.a[0] === x && o.a[1] === y) || (o.b[0] === x && o.b[1] === y));
+export const inEnemySmoke = (S, x, y, id) => (S.smokes || []).some(o => cheb([o.x, o.y], [x, y]) <= 1 && !ally(S, o.owner, id));
+/** Линия от (x0,y0) в направлении (dx,dy) до первой фигуры: возвращает фигуру и путь. */
+function rayTo(S, x0, y0, dx, dy, max) {
+  const path = [];
+  for (let k = 1; k <= max; k++) {
+    const x = x0 + dx * k, y = y0 + dy * k;
+    if (!inGrid(S, x, y) || !S.cells[y * S.size + x]) return { hit: null, path };
+    const pc = pieceAt(S, x, y); if (pc) return { hit: pc, path };
+    if (monsterAt(S, x, y) || wallAt(S, x, y) || structAt(S, x, y) || pawnAt(S, x, y)) return { hit: null, path };
+    path.push([x, y]);
+  }
+  return { hit: null, path };
+}
+/** Куда можно бросить карту. null — цель не нужна. */
+export function cardTargets(S, id, key, first) {
+  const c = CARDS[key]; if (!c) return [];
+  const n = S.size, k = kingPc(S, id), out = [], all = (f) => { for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) if (f(x, y)) out.push([x, y]); return out; };
+  const mine = S.pieces.filter(o => o.owner === id);
+  switch (c.t) {
+    case 'none': return null;
+    case 'kingAdj': return k ? DIR8.map(([dx, dy]) => [k.x + dx, k.y + dy]).filter(([x, y]) => openCell(S, x, y, id)) : [];
+    case 'nearOwn': return all((x, y) => openCell(S, x, y, id) && mine.some(o => cheb([o.x, o.y], [x, y]) === 1));
+    case 'any': return all((x, y) => inGrid(S, x, y) && S.cells[y * n + x] !== 0);
+    case 'row': return all((x, y) => S.cells[y * n + x] !== 0);
+    case 'roll': return k ? all((x, y) => cheb([k.x, k.y], [x, y]) === 2 && openCell(S, x, y, id)) : [];
+    case 'portal': return all((x, y) => openCell(S, x, y, id) && !(first && first[0] === x && first[1] === y));
+    case 'ownPiece': return mine.filter(o => [1, 2, 3, 5].includes(o.kind) && !o.clone && DIR8.some(([dx, dy]) => openCell(S, o.x + dx, o.y + dy, id))).map(o => [o.x, o.y]);
+    case 'impostor': return k ? S.pieces.filter(o => hostile(S, o.owner, id) && o.kind !== 0 && o.kind !== 4 && cheb([o.x, o.y], [k.x, k.y]) <= 3).map(o => [o.x, o.y]) : [];
+    case 'enemyLine': {
+      const res = new Map();
+      for (const o of mine) for (const [dx, dy] of DIR8) { const r = rayTo(S, o.x, o.y, dx, dy, S.cfg.hookRange); if (r.hit && hostile(S, r.hit.owner, id) && r.hit.kind !== 0 && r.path.length >= 1) res.set(r.hit.id, [r.hit.x, r.hit.y]); }
+      return [...res.values()];
+    }
+    case 'thor': return k ? DIR8.flatMap(([dx, dy]) => { const o = []; for (let i = 1; i <= S.cfg.thorRange; i++) { const x = k.x + dx * i, y = k.y + dy * i; if (!inGrid(S, x, y)) break; o.push([x, y]); } return o; }) : [];
+  }
+  return [];
+}
+const stunPc = (pc, ev, why) => { pc.stun = Math.max(pc.stun || 0, 1); ev.push({ type: 'stun', piece: pc.id, x: pc.x, y: pc.y, why }); };
+/** Отбросить фигуру на d клеток по (dx,dy): вода/пустота — гибнет, упёрлась — оглушена. */
+function knock(S, pc, dx, dy, d, ev, why) {
+  const from = [pc.x, pc.y]; let x = pc.x, y = pc.y, died = false, hitWall = false;
+  for (let i = 0; i < d; i++) {
+    const X = x + dx, Y = y + dy;
+    if (!inGrid(S, X, Y) || !S.cells[Y * S.size + X] || (isWater(S, X, Y) && !boatAt(S, X, Y))) { x = X; y = Y; died = true; break; }
+    if (!empty(S, X, Y, pc.owner) || crateAt(S, X, Y) || siteAt(S, X, Y) || bushAt(S, X, Y)) { hitWall = true; break; }
+    x = X; y = Y;
+  }
+  ev.push({ type: 'knock', piece: pc.id, from, to: [x, y], died, why });
+  if (died) { const pl = player(S, pc.owner); S.pieces = S.pieces.filter(o => o !== pc); if (pl) pl.stats.lost++; ev.push({ type: 'captured', what: 'piece', id: pc.id, kind: pc.kind, owner: pc.owner, x, y, reward: 0, by: null, fell: true }); if (pc.kind === 0) kingFell(S, pc, ev); return; }
+  pc.x = x; pc.y = y;
+  if (hitWall || why === 'fus' && x === from[0] && y === from[1]) stunPc(pc, ev, why);
+  if (!tripMine(S, x, y, ev)) openCrate(S, x, y, ev);
+}
+function kingFell(S, pc, ev) { const pl = player(S, pc.owner); if (pl && pl.king) { pl.king = false; ev.push({ type: 'king_down', id: pl.id, by: null }); eliminate(S, pl.id, 'fall', ev); } }
+function creeperBoom(S, x, y, ev) {
+  const cells = [[x, y], ...DIR4.map(([dx, dy]) => [x + dx, y + dy])].filter(([a, b]) => inGrid(S, a, b));
+  ev.push({ type: 'creeper_boom', x, y, cells });
+  for (const [a, b] of cells) destroyAt(S, a, b, ev);
+  afterKills(S, ev);
+}
+function bananaSlip(S, pc, from, ev) {
+  const b = (S.bananas || []).find(o => o.x === pc.x && o.y === pc.y && hostile(S, o.owner, pc.owner)); if (!b) return;
+  S.bananas = S.bananas.filter(o => o !== b);
+  const dx = Math.sign(pc.x - from[0]), dy = Math.sign(pc.y - from[1]);
+  ev.push({ type: 'banana_slip', banana: b.id, piece: pc.id, x: pc.x, y: pc.y });
+  if (dx || dy) knock(S, pc, dx, dy, 2, ev, 'banana');
+  afterKills(S, ev);
+}
+function portalJump(S, pc, ev) {
+  const po = portalAt(S, pc.x, pc.y); if (!po) return;
+  const to = po.a[0] === pc.x && po.a[1] === pc.y ? po.b : po.a;
+  if (!empty(S, to[0], to[1], pc.owner) || crateAt(S, ...to)) return;
+  ev.push({ type: 'portal_jump', piece: pc.id, from: [pc.x, pc.y], to: [...to] });
+  pc.x = to[0]; pc.y = to[1];
+}
+/** Сыграть карту: a = { idx, x, y, x2, y2 }. Ход не тратится, не больше cardsPerTurn за ход. */
+export function playCard(S, id, a) {
+  const p = player(S, id), ev = [];
+  if (!p || !p.alive) return { ok: false, err: 'Ты не в игре' };
+  if (S.over || current(S).id !== id) return { ok: false, err: 'Карты играют только в свой ход' };
+  if (cardsLeft(S, p) <= 0) return { ok: false, err: `Не больше ${S.cfg.cardsPerTurn} карт за ход` };
+  const idx = +a.idx, key = p.cards[idx], c = CARDS[key];
+  if (!c) return { ok: false, err: 'Нет такой карты' };
+  const k = kingPc(S, id);
+  const tg = cardTargets(S, id, key), at = (x, y) => tg && tg.some(([X, Y]) => X === x && Y === y);
+  if (tg && !at(+a.x, +a.y)) return { ok: false, err: 'Сюда эту карту не бросить' };
+  const x = +a.x, y = +a.y;
+  if (c.t === 'portal') { const t2 = cardTargets(S, id, key, [x, y]); if (!t2.some(([X, Y]) => X === +a.x2 && Y === +a.y2)) return { ok: false, err: 'Нужны две свободные клетки' }; }
+  if (c.t !== 'none' && c.t !== 'any' && c.t !== 'row' && !k && ['kingAdj', 'roll', 'impostor', 'thor'].includes(c.t)) return { ok: false, err: 'Нужен король' };
+  // карта сыграна
+  p.cards.splice(idx, 1);
+  p.cardUse = p.cardUse && p.cardUse.turn === S.turnNo ? { turn: S.turnNo, n: p.cardUse.n + 1 } : { turn: S.turnNo, n: 1 };
+  const secret = key === 'banana', tx = tg && !secret ? x : k ? k.x : null, ty = tg && !secret ? y : k ? k.y : null;
+  ev.push({ type: 'card_play', id, card: key, r: c.r, x: tx, y: ty, x2: c.t === 'portal' ? +a.x2 : null, y2: c.t === 'portal' ? +a.y2 : null, left: p.cards.length });
+  S.log.push({ round: S.round, id, san: `🃏 ${c.name}`, kind: 'card', sqs: tx != null ? [[tx, ty]] : [] });
+  const hostiles = r => S.pieces.filter(o => hostile(S, o.owner, id) && k && cheb([o.x, o.y], [k.x, k.y]) <= r);
+  switch (key) {
+    case 'pea': case 'creeper': {
+      const m = { id: S.nid++, kind: key, owner: id, x, y, state: 'guard', next: S.round + 1 };
+      S.monsters.push(m); ev.push({ type: 'monster_spawn', monster: { ...m } }); break;
+    }
+    case 'banana': { const b = { id: S.nid++, owner: id, x, y }; S.bananas.push(b); ev.push({ type: 'banana', banana: { ...b } }); break; }
+    case 'flash': { const v = hostiles(2); for (const pc of v) pc.stun = Math.max(pc.stun || 0, 1); ev.push({ type: 'flash', id, x: k ? k.x : 0, y: k ? k.y : 0, pieces: v.map(o => o.id) }); break; }
+    case 'smoke': { const sm = { id: S.nid++, owner: id, x, y, until: S.round + S.cfg.smokeRounds }; S.smokes.push(sm); ev.push({ type: 'smoke', smoke: { ...sm } }); break; }
+    case 'qblock': {
+      const r = rand(S), out = r < 0.3 ? 5 : r < 0.55 ? 10 : r < 0.7 ? 15 : r < 0.85 ? 'mush' : 0;
+      let pcNew = null, coins = 0;
+      if (out === 'mush') {
+        const sp = k ? DIR8.map(([dx, dy]) => [k.x + dx, k.y + dy]).filter(([X, Y]) => openCell(S, X, Y, id)) : [];
+        if (sp.length && S.pieces.filter(o => o.owner === id).length < S.cfg.maxPieces) { const [X, Y] = sp[Math.floor(rand(S) * sp.length)]; pcNew = { id: S.nid++, owner: id, kind: 5, x: X, y: Y }; S.pieces.push(pcNew); }
+        else coins = S.cfg.buy[5];
+      } else coins = out;
+      p.blocks += coins; p.stats.earned += coins;
+      ev.push({ type: 'qblock', id, x: k ? k.x : 0, y: k ? k.y : 0, out, coins, piece: pcNew ? { ...pcNew } : null, blocks: p.blocks }); break;
+    }
+    case 'hook': {
+      const t = pieceAt(S, x, y); let best = null;
+      for (const o of S.pieces.filter(q => q.owner === id)) for (const [dx, dy] of DIR8) { const r = rayTo(S, o.x, o.y, dx, dy, S.cfg.hookRange); if (r.hit === t && (!best || r.path.length < best.path.length)) best = { o, path: r.path }; }
+      if (best && best.path.length) { const to = best.path[0], from = [t.x, t.y]; t.x = to[0]; t.y = to[1]; ev.push({ type: 'hook', id, piece: t.id, src: [best.o.x, best.o.y], from, to }); if (!tripMine(S, t.x, t.y, ev)) openCrate(S, t.x, t.y, ev); }
+      break;
+    }
+    case 'coin': {
+      const win = rand(S) < 0.5, d = win ? Math.min(20, p.blocks) : -Math.min(10, p.blocks);
+      p.blocks += d; if (d > 0) p.stats.earned += d;
+      ev.push({ type: 'coinflip', id, x: k ? k.x : 0, y: k ? k.y : 0, win, d, blocks: p.blocks }); break;
+    }
+    case 'roll': {
+      const from = [k.x, k.y]; k.x = x; k.y = y; ev.push({ type: 'roll', id, piece: k.id, from, to: [x, y] });
+      bananaSlip(S, k, from, ev); if (S.pieces.includes(k)) { portalJump(S, k, ev); if (!tripMine(S, k.x, k.y, ev)) openCrate(S, k.x, k.y, ev); }
+      break;
+    }
+    case 'fus': {
+      const v = hostiles(2).sort((a, b) => cheb([b.x, b.y], [k.x, k.y]) - cheb([a.x, a.y], [k.x, k.y]));
+      ev.push({ type: 'fus', id, x: k.x, y: k.y });
+      for (const pc of v) if (S.pieces.includes(pc)) knock(S, pc, Math.sign(pc.x - k.x), Math.sign(pc.y - k.y), 2, ev, 'fus');
+      break;
+    }
+    case 'portal': { const po = { id: S.nid++, owner: id, a: [x, y], b: [+a.x2, +a.y2], until: S.round + S.cfg.portalRounds }; S.portals.push(po); ev.push({ type: 'portal', portal: JSON.parse(JSON.stringify(po)) }); break; }
+    case 'clone': {
+      const src = pieceAt(S, x, y), sp = DIR8.map(([dx, dy]) => [x + dx, y + dy]).filter(([X, Y]) => openCell(S, X, Y, id));
+      const [X, Y] = sp[Math.floor(rand(S) * sp.length)];
+      const cl = { id: S.nid++, owner: id, kind: src.kind, x: X, y: Y, clone: true, until: S.round + S.cfg.cloneRounds, dir: src.dir, moved: src.moved };
+      S.pieces.push(cl); ev.push({ type: 'clone', id, src: src.id, from: [x, y], piece: { ...cl } }); break;
+    }
+    case 'shield': {
+      const near = S.pieces.filter(o => o.owner === id).sort((a, b) => cheb([a.x, a.y], [x, y]) - cheb([b.x, b.y], [x, y]))[0];
+      const vert = Math.abs(x - near.x) >= Math.abs(y - near.y);
+      const cells = [-1, 0, 1].map(d => vert ? [x, y + d] : [x + d, y]).filter(([X, Y]) => openCell(S, X, Y, id));
+      const ws = cells.map(([X, Y]) => { const w = { id: S.nid++, owner: id, x: X, y: Y, hp: 3, shield: true, until: S.round + S.cfg.shieldRounds }; S.walls.push(w); return { ...w }; });
+      ev.push({ type: 'shield', id, walls: ws }); break;
+    }
+    case 'pack': {
+      const sp = DIR8.map(([dx, dy]) => [k.x + dx, k.y + dy]).filter(([X, Y]) => openCell(S, X, Y, id));
+      const wolves = [];
+      for (let i = 0; i < 2 && sp.length; i++) { const [X, Y] = sp.splice(Math.floor(rand(S) * sp.length), 1)[0]; const m = { id: S.nid++, kind: 'wolf', owner: id, x: X, y: Y, state: 'guard', next: S.round + 1 }; S.monsters.push(m); wolves.push({ ...m }); }
+      ev.push({ type: 'pack', id, x: k.x, y: k.y, wolves }); break;
+    }
+    case 'pacman': {
+      const n = S.size, ltr = x >= n / 2, eaten = [];
+      for (let i = 0; i < n; i++) {
+        const X = ltr ? i : n - 1 - i;
+        if (!S.cells[y * n + X]) continue;
+        const w = pawnAt(S, X, y), wl = wallAt(S, X, y), cr = crateAt(S, X, y);
+        if (w && w.owner !== id) eaten.push([X, y, 'farm']);
+        else if (wl && wl.owner !== id) eaten.push([X, y, 'wall']);
+        else if (cr && cr.landed) eaten.push([X, y, 'crate', cr.id]);
+      }
+      ev.push({ type: 'pacman', id, y, ltr, eaten });
+      for (const [X, Y, what, cid] of eaten) { if (what === 'crate') S.drops = S.drops.filter(o => o.id !== cid); else capture(S, X, Y, p, ev, false); }
+      break;
+    }
+    case 'hole': { const h = { id: S.nid++, owner: id, x, y, until: S.round + S.cfg.holeRounds }; S.holes.push(h); ev.push({ type: 'hole', hole: { ...h } }); break; }
+    case 'impostor': {
+      const t = pieceAt(S, x, y), prev = t.owner; t.owner = id; t.tm = []; ev.push({ type: 'impostor', id, piece: t.id, x, y, prev, kind: t.kind });
+      checkWin(S, ev); break;
+    }
+    case 'thor': {
+      const dx = Math.sign(x - k.x), dy = Math.sign(y - k.y), line = [];
+      for (let i = 1; i <= S.cfg.thorRange; i++) { const X = k.x + dx * i, Y = k.y + dy * i; if (!inGrid(S, X, Y)) break; line.push([X, Y]); }
+      ev.push({ type: 'thor', id, from: [k.x, k.y], line });
+      for (const [X, Y] of line) {
+        if (bushAt(S, X, Y)) { S.bush = S.bush.filter(i => i !== Y * S.size + X); ev.push({ type: 'bush_burn', x: X, y: Y }); }
+        const st = structAt(S, X, Y);
+        if (st && st.owner !== id) capture(S, X, Y, p, ev, false);
+        else if (wallAt(S, X, Y) && wallAt(S, X, Y).owner !== id) capture(S, X, Y, p, ev, false);
+        const pc = pieceAt(S, X, Y); if (pc && hostile(S, pc.owner, id)) stunPc(pc, ev, 'thor');
+        const z = preyFor(S, X, Y, id); if (z) capture(S, X, Y, p, ev, false);
+      }
+      afterKills(S, ev); break;
+    }
+    case 'timestop': { p.extraTurn = true; p.timeStopped = true; ev.push({ type: 'timestop', id }); break; }
+    case 'snap': {
+      const pool = S.pieces.filter(o => o.kind !== 0), gone = [];
+      const cnt = Math.floor(pool.length / 2);
+      for (let i = 0; i < cnt; i++) { const j = Math.floor(rand(S) * pool.length); gone.push(pool.splice(j, 1)[0]); }
+      ev.push({ type: 'snap', id, pieces: gone.map(o => ({ id: o.id, x: o.x, y: o.y, owner: o.owner, kind: o.kind })) });
+      for (const o of gone) { S.pieces = S.pieces.filter(q => q !== o); const pl = player(S, o.owner); if (pl) pl.stats.lost++; }
+      break;
+    }
+  }
+  checkWin(S, ev);
+  return { ok: true, events: ev };
+}
+/** Раз в круг: горохострелы, криперы, волки, дым, порталы, клоны, щиты, чёрные дыры. */
+function cardRound(S, ev) {
+  const n = S.size, R = S.round;
+  for (const m of [...S.monsters].filter(o => CARD_MON.includes(o.kind))) {
+    if (!S.monsters.includes(m)) continue;
+    if (!S.cells[m.y * n + m.x]) { S.monsters = S.monsters.filter(o => o !== m); ev.push({ type: 'zombie_dead', monster: m.id, mkind: m.kind, x: m.x, y: m.y, by: null, fell: true }); continue; }
+    const owner = player(S, m.owner); if (!owner || !owner.alive) { S.monsters = S.monsters.filter(o => o !== m); ev.push({ type: 'zombie_dead', monster: m.id, mkind: m.kind, x: m.x, y: m.y, by: null }); continue; }
+    if (m.kind === 'pea') {
+      const shots = [];
+      for (const dx of [-1, 1]) { const r = rayTo(S, m.x, m.y, dx, 0, 8); shots.push({ dx, hit: r.hit && hostile(S, r.hit.owner, m.owner) ? r.hit.id : null, to: r.hit ? [r.hit.x, r.hit.y] : (r.path.length ? r.path[r.path.length - 1] : [m.x + dx, m.y]) }); }
+      ev.push({ type: 'pea_shot', monster: m.id, x: m.x, y: m.y, shots });
+      for (const sh of shots) { const pc = S.pieces.find(o => o.id === sh.hit); if (pc) { stunPc(pc, ev, 'pea'); knock(S, pc, sh.dx, 0, 1, ev, 'pea'); } }
+      afterKills(S, ev); if (S.over) return;
+    } else if (m.kind === 'creeper') {
+      const t = nearestPiece(S, m, o => hostile(S, o.owner, m.owner)); if (!t) continue;
+      if (cheb([t.x, t.y], [m.x, m.y]) > 1) {
+        const to = monsterStep(S, m, t);
+        if (to && !(to[0] === t.x && to[1] === t.y)) { ev.push({ type: 'monster_move', monster: m.id, kind: 'creeper', from: [m.x, m.y], to, state: 'hunt' }); m.x = to[0]; m.y = to[1]; }
+      }
+      if (S.pieces.some(o => hostile(S, o.owner, m.owner) && cheb([o.x, o.y], [m.x, m.y]) <= 1)) {
+        ev.push({ type: 'creeper_hiss', monster: m.id, x: m.x, y: m.y });
+        S.monsters = S.monsters.filter(o => o !== m); creeperBoom(S, m.x, m.y, ev); if (S.over) return;
+      }
+    } else if (m.kind === 'wolf') {
+      const k = kingPc(S, m.owner); if (!k) continue;
+      const prey = S.pieces.find(o => hostile(S, o.owner, m.owner) && o.kind !== 0 && cheb([o.x, o.y], [m.x, m.y]) <= 1);
+      if (prey) {
+        const to = [prey.x, prey.y]; ev.push({ type: 'wolf_attack', monster: m.id, from: [m.x, m.y], to, victim: { id: prey.id, kind: prey.kind, owner: prey.owner } });
+        capture(S, to[0], to[1], owner, ev, false); m.x = to[0]; m.y = to[1]; afterKills(S, ev); if (S.over) return; continue;
+      }
+      // ходит кругом вокруг короля
+      const ring = DIR8.map(([dx, dy]) => [k.x + dx, k.y + dy]);
+      let to = null;
+      if (cheb([k.x, k.y], [m.x, m.y]) > 1) { const st = monsterStep(S, m, k); if (st && !(st[0] === k.x && st[1] === k.y)) to = st; }
+      else { const i = ring.findIndex(([a, b]) => a === m.x && b === m.y); for (let j = 1; j < 8 && !to; j++) { const c = ring[(i + j) % 8]; if (openCell(S, c[0], c[1], m.owner) && cheb(c, [m.x, m.y]) === 1) to = c; } }
+      if (to) { ev.push({ type: 'monster_move', monster: m.id, kind: 'wolf', from: [m.x, m.y], to, state: 'guard' }); m.x = to[0]; m.y = to[1]; }
+    }
+  }
+  // чёрные дыры тянут всё к центру
+  for (const h of [...(S.holes || [])]) {
+    const pulls = [];
+    const objs = [...S.pieces, ...S.pawns, ...S.monsters.filter(o => PREY[o.kind])].filter(o => cheb([o.x, o.y], [h.x, h.y]) <= 2 && !(o.x === h.x && o.y === h.y));
+    objs.sort((a, b) => cheb([a.x, a.y], [h.x, h.y]) - cheb([b.x, b.y], [h.x, h.y]));
+    for (const o of objs) {
+      if (S.pawns.includes(o)) continue;   // фермы стоят, но провалятся, если окажутся в центре
+      const X = o.x + Math.sign(h.x - o.x), Y = o.y + Math.sign(h.y - o.y);
+      if (X === h.x && Y === h.y) { pulls.push({ id: o.id, from: [o.x, o.y], to: [X, Y], fall: true }); o.x = X; o.y = Y; continue; }
+      if (empty(S, X, Y, o.owner) && !crateAt(S, X, Y)) { pulls.push({ id: o.id, from: [o.x, o.y], to: [X, Y] }); o.x = X; o.y = Y; }
+    }
+    ev.push({ type: 'hole_pull', hole: h.id, x: h.x, y: h.y, pulls });
+    // всё, что в центре, исчезает
+    for (const pc of S.pieces.filter(o => o.x === h.x && o.y === h.y)) { S.pieces = S.pieces.filter(q => q !== pc); const pl = player(S, pc.owner); if (pl) pl.stats.lost++; ev.push({ type: 'captured', what: 'piece', id: pc.id, kind: pc.kind, owner: pc.owner, x: h.x, y: h.y, reward: 0, by: null, fell: true }); if (pc.kind === 0) kingFell(S, pc, ev); }
+    for (const z of S.monsters.filter(o => o.x === h.x && o.y === h.y && PREY[o.kind])) { S.monsters = S.monsters.filter(q => q !== z); ev.push({ type: 'zombie_dead', monster: z.id, mkind: z.kind, x: h.x, y: h.y, by: null, fell: true }); }
+    if (R >= h.until) {
+      destroyAt(S, h.x, h.y, ev); S.cells[h.y * n + h.x] = 0;
+      S.holes = S.holes.filter(o => o !== h); ev.push({ type: 'hole_end', hole: h.id, x: h.x, y: h.y });
+    }
+    afterKills(S, ev); if (S.over) return;
+  }
+  for (const sm of (S.smokes || []).filter(o => o.until <= R)) { S.smokes = S.smokes.filter(o => o !== sm); ev.push({ type: 'smoke_end', smoke: sm.id }); }
+  for (const po of (S.portals || []).filter(o => o.until <= R)) { S.portals = S.portals.filter(o => o !== po); ev.push({ type: 'portal_end', portal: po.id }); }
+  for (const cl of S.pieces.filter(o => o.clone && o.until <= R)) { S.pieces = S.pieces.filter(o => o !== cl); ev.push({ type: 'clone_poof', piece: cl.id, x: cl.x, y: cl.y }); }
+  for (const w of S.walls.filter(o => o.shield && o.until <= R)) { S.walls = S.walls.filter(o => o !== w); ev.push({ type: 'shield_end', wall: w.id, x: w.x, y: w.y }); }
+  S.bananas = (S.bananas || []).filter(b => S.cells[b.y * n + b.x]);
+}
 
 // ================= ХАОС: события раз в chaosEvery кругов =================
 export const CHAOS_NAMES = { boar: 'Дикий кабан', bear: 'Медведь', thicket: 'Заросли', meteor: 'Метеоритный дождь', snail: 'Улитка-убийца', scp: 'SCP-096', lava: 'Лава из-под пола', heli: 'Патрульный вертолёт', hog: 'ХОГ РАЙДЕР!', tornado: 'Торнадо' };
@@ -1060,6 +1391,7 @@ function chaosRound(S, ev) {
       let best = null; for (let y = 0; y < S.size; y++) for (let x = 0; x < S.size; x++) if (freeLand(S, x, y) && (!best || cheb([x, y], [m.x, m.y]) < cheb(best, [m.x, m.y]))) best = [x, y];
       if (best) { ev.push({ type: 'monster_move', monster: m.id, kind: m.kind, from: [m.x, m.y], to: best, jump: true, state: m.state }); [m.x, m.y] = best; }
     }
+    if (CARD_MON.includes(m.kind)) continue;
     if (m.kind === 'boar' || m.kind === 'bear') { if (beastTurn(S, m, ev)) return; continue; }
     if (m.kind === 'snail') {
       let t = S.pieces.find(o => o.id === m.target);
@@ -1644,7 +1976,13 @@ export function teamVision(S, pid) {
 export function viewFor(S, pid) {
   const v = { ...S }; delete v.rng; delete v.mem; delete v._fallen;
   const me = pid && player(S, pid);
-  // мины видны только хозяину и союзникам (зрителям и выбывшим — все)
+  v.players = S.players.map(q => q.id === pid ? q : { ...q, cards: [], cardCount: (q.cards || []).length });
+  if (me && me.alive) v.bananas = (S.bananas || []).filter(b => ally(S, b.owner, pid));
+  // в чужом дыму ничего не видно
+  if (me && me.alive && (S.smokes || []).length) {
+    const hid = o => o.owner !== pid && !ally(S, o.owner, pid) && inEnemySmoke(S, o.x, o.y, pid);
+    v.pieces = S.pieces.filter(o => !hid(o)); v.pawns = S.pawns.filter(o => !hid(o)); v.structs = (S.structs || []).filter(o => !hid(o));
+  }
   if (me && me.alive) {
     v.structs = (S.structs || []).filter(o => o.type !== 'mine' || ally(S, o.owner, pid));
     v.log = S.log.map(l => l.kind === 'mine' && !ally(S, l.id, pid) ? { ...l, san: '?', sqs: [] } : l);
@@ -1652,9 +1990,9 @@ export function viewFor(S, pid) {
   if (!fogActive(S) || !me || !me.alive) return v;
   const vis = teamVision(S, pid), n = S.size, see = o => ally(S, o.owner, pid) || vis.has(o.y * n + o.x);
   v.fog = true; v.vis = [...vis];
-  v.pieces = S.pieces.filter(see); v.pawns = S.pawns.filter(see); v.walls = S.walls.filter(see); v.structs = v.structs.filter(see); v.boats = (S.boats || []).filter(see);
+  v.pieces = v.pieces.filter(see); v.pawns = v.pawns.filter(see); v.walls = S.walls.filter(see); v.structs = v.structs.filter(see); v.boats = (S.boats || []).filter(see);
   v.strikes = S.strikes.map(st => ally(S, st.owner, pid) || vis.has(st.from[1] * n + st.from[0]) ? st : { ...st, from: null });
-  v.players = S.players.map(q => ally(S, q.id, pid) ? q : { ...q, blocks: null, frac: 0, hidden: true });
+  v.players = v.players.map(q => ally(S, q.id, pid) ? q : { ...q, blocks: null, frac: 0, hidden: true });
   v.log = v.log.map(l => ally(S, l.id, pid) || l.kind === 'kill' || l.kind === 'strike' ? l : { ...l, san: '?', sqs: [] });
   return v;
 }
@@ -1734,6 +2072,14 @@ export function eventDuration(e) {
     case 'zombie_bite': return 350;
     case 'zombie_dead': return 300;
     case 'bear_maul': return 500;
+    case 'card_play': return e.r >= 3 ? 1500 : 700;
+    case 'banana': return 300; case 'banana_slip': return 300; case 'knock': return e.why === 'fus' ? 420 : 380; case 'stun': return 60;
+    case 'flash': return 900; case 'smoke': return 700; case 'qblock': return 5600; case 'hook': return 900; case 'coinflip': return 1900;
+    case 'roll': return 650; case 'fus': return 900; case 'portal': return 700; case 'portal_jump': return 600; case 'clone': return 650; case 'shield': return 800;
+    case 'pack': return 1100; case 'pacman': return 1600; case 'hole': return 1200; case 'hole_pull': return 700; case 'hole_end': return 900;
+    case 'impostor': return 2300; case 'thor': return 1500; case 'timestop': return 1600; case 'timestop_turn': return 200; case 'timestop_end': return 900;
+    case 'snap': return 2600; case 'creeper_hiss': return 900; case 'creeper_boom': return 900; case 'pea_shot': return 650; case 'wolf_attack': return 500;
+    case 'clone_poof': return 400; case 'smoke_end': return 200; case 'portal_end': return 200; case 'shield_end': return 300;
     case 'bear_flee': return 300;
     case 'monster_target': return 250;
     case 'scp_scream': return 1700;
@@ -1753,7 +2099,7 @@ export function eventDuration(e) {
     case 'tornado_end': return 400;
     case 'site_ruined': return 900;
     case 'crate_land': return 700;
-    case 'crate_open': return e.roll ? 5600 : 800;
+    case 'crate_open': return (e.roll ? 5600 : 800) + (e.card ? 5200 : 0);
     case 'crate_lost': return 300;
     case 'coinbird': case 'coinbird_gone': case 'coinbird_taken': return 0;
     case 'thicket': return 1300;

@@ -209,7 +209,8 @@ function updPiece(o, pc) {
   o.el.style.transform = T(pc.x, pc.y); o.el.style.zIndex = 10 + pc.y * 2;
   const p = E.player(S, pc.owner);
   o.el.classList.toggle('mine', pc.owner === me);
-  o.el.classList.toggle('tmark', !!(pc.tm && pc.tm.length));   // под прицелом сторожевой башни
+  o.el.classList.toggle('tmark', !!(pc.tm && pc.tm.length));
+  o.el.classList.toggle('stunned', pc.stun > 0); o.el.classList.toggle('clone', !!pc.clone);   // под прицелом сторожевой башни
   o.el.querySelector('.nm').style.background = pc.owner === me ? '#4b6b2d' : '';
   if (pc.kind === 5) {
     let ar = o.el.querySelector('.parrow');
@@ -266,7 +267,7 @@ function updCity(o, c) {
 }
 function makeWall(w) {
   const el = document.createElement('div');
-  el.className = 'obj wl'; el.style.setProperty('--c', colorOf(w.owner));
+  el.className = 'obj wl' + (w.shield ? ' shieldw' : ''); el.style.setProperty('--c', colorOf(w.owner));
   el.innerHTML = '<div class="stone"><i></i></div>';
   $('layerObj').appendChild(el);
   const o = { el, owner: w.owner, x: w.x, y: w.y };
@@ -423,6 +424,7 @@ function clearBoard() {
 function S_view_reset() { const keep = S; S = null; updateView(true); S = keep; }
 function applyState() {
   if (!S) return;
+  setTimeout(renderHand, 0);
   if ((S.size || 20) !== N) syncSize();
   const warnRing = new Map(S.warn.map(w => [w.ring, w.dropRound - S.round]));
   const vis = S.fog ? new Set(S.vis) : null;
@@ -662,6 +664,9 @@ function infoFor(x, y) {
     ['1 клетка в любую сторону. Взяли — ты выбыл. Рядом можно строить', 'Буквой «Г», перепрыгивает. Строить рядом нельзя', 'По диагонали сколько угодно. Строить рядом нельзя', 'По прямой сколько угодно. Рядом можно строить и ставить мины', 'В любую сторону сколько угодно. Рядом можно строить', 'Вперёд на 1–2; первым ходом выбирает сторону. Бьёт по диагонали вперёд'][pc.kind],
     pc.kind ? `Цена ${c.buy[pc.kind]}, за взятие — половина` : 'За взятие — половина монет хозяина'] };
   const m = (S.monsters || []).find(o => o.x === x && o.y === y);
+  if (m && m.kind === 'pea') return { t: 'Горохострел', o: own(m.owner), l: ['Каждый круг стреляет по горизонтали: первый враг оглушён и отброшен', `Взять — +${c.peaReward}`] };
+  if (m && m.kind === 'creeper') return { t: 'Крипер', o: own(m.owner), l: ['Идёт к ближайшему врагу и взрывается крестом. Возьмёшь — взорвётся вместе со взявшим'] };
+  if (m && m.kind === 'wolf') return { t: 'Волк', o: own(m.owner), l: ['Охраняет короля, кусает врагов рядом. Король может поменяться с ним местами', `Взять — +${c.wolfReward}`] };
   if (m) return { t: { zombie: 'Зомби', boar: 'Дикий кабан', bear: 'Медведь', snail: 'Улитка-убийца', scp: 'SCP-096' }[m.kind] || 'Чудовище', l: [
     { zombie: `Идёт к ближайшей фигуре и кусает; укушенная встаёт зомби. Взять фигурой — +${c.zombieReward}`, boar: `Бродит, от фигур убегает. Взять — +${c.boarReward}`, bear: `Идёт к слабейшей фигуре: 50% задерёт, иначе убежит. Короля не трогает. Взять — +${c.bearReward}`, snail: 'Ползёт к жертве и съедает её. Неуязвима', scp: 'Кто на него «посмотрит» — за тем бежит и разрывает. Неуязвим' }[m.kind] || ''] };
   const st = (S.structs || []).find(o => o.x === x && o.y === y);
@@ -687,6 +692,9 @@ function infoFor(x, y) {
   if (cr) return { t: cr.half ? 'Ящик (половина)' : 'Аирдроп', l: ['Встань фигурой — монеты и случайная фигура'] };
   const wl = (S.walls || []).find(o => o.x === x && o.y === y);
   if (wl) return { t: 'Стена', o: own(wl.owner), l: ['Препятствие. Ломается ударом'] };
+  if ((S.bananas || []).some(b => b.x === x && b.y === y)) return { t: 'Банановая кожура', o: 'твоя', l: ['Враг, вставший сюда, скользит ещё на 2 клетки'] };
+  if ((S.portals || []).some(po => (po.a[0] === x && po.a[1] === y) || (po.b[0] === x && po.b[1] === y))) return { t: 'Портал', l: ['Вставшая сюда фигура выходит из второго портала'] };
+  if ((S.holes || []).some(h => h.x === x && h.y === y)) return { t: 'Чёрная дыра', l: ['Тянет всё в радиусе 2 к центру; центр провалится'] };
   if ((S.bush || []).includes(y * N + x)) return { t: 'Заросли', l: ['Раз в 2 круга захватывают соседние клетки. Выжигаются взрывами'] };
   if ((S.fish || []).some(([a, b]) => a === x && b === y)) return { t: 'Рыбная точка', l: [`Судно здесь — +${c.fishIncome} за ход`] };
   return null;
@@ -1057,6 +1065,7 @@ async function onEvents(m) {
   applyState();
 }
 function onTurn(m) {
+  setTimeout(renderHand, 0); if (cardAim) cancelCardAim();
   $('pauseOv')?.remove(); document.body.classList.remove('paused');
   running = true; clocks = m.clocks; clockRef = performance.now(); turnCur = m.cur; pending = false;
   applyState();
@@ -1167,6 +1176,7 @@ const FX = {
       return;
     }
     const o = MAP.get(e.id);
+    if (o && e.what === 'wall' && o.el.classList.contains('shieldw')) csnd('shield-break', 0.9);
     if (o) {
       const tr = T(e.x, e.y);
       o.el.style.zIndex = 950;
@@ -1297,6 +1307,7 @@ const FX = {
   },
   wall_hit(e) {
     const o = wls.get(e.wall);
+    if (o && o.el.classList.contains('shieldw')) csnd(Math.random() < 0.5 ? 'shield-hit-1' : 'shield-hit-2', 0.8);
     const att = e.piece != null ? pcs.get(e.piece) : pws.get(e.pawn);
     if (att) {
       const [fx, fy] = e.from, dx = (e.x - fx), dy = (e.y - fy), len = Math.hypot(dx, dy) || 1, k = Math.min(0.45, (len - 0.6) / len);
@@ -1345,7 +1356,8 @@ const FX = {
     if (o) { mns.delete(e.monster); o.el.animate([{ transform: T(e.x, e.y), opacity: 1 }, { transform: T(e.x, e.y) + ' rotate(80deg) scale(.8)', opacity: 1, offset: 0.5 }, { transform: T(e.x, e.y + 0.3) + ' rotate(90deg) scale(.6)', opacity: 0 }], { duration: 600, fill: 'forwards' }).finished.then(() => o.el.remove()); }
     const [cx, cy] = center(e.x, e.y); burst(cx, cy, '#5c7a3a', 16, 2.6); puff(cx, cy, 5, 0.6);
     if (e.mkind === 'boar' || e.mkind === 'bear') { playAny([e.mkind + '-dead', e.mkind + '-roar']) || play('hurt', 0.6); floatText(e.x, e.y - 1, e.mkind === 'bear' ? 'Медведь повержен' : 'Кабан пойман', '#e0b07a', 0.7); if (e.by === me) toast(`${e.mkind === 'bear' ? 'Медведь' : 'Кабан'}: +${e.reward} монет`); }
-    else zsound('death', 0.7);
+    else if (e.mkind === 'zombie' || !e.mkind) zsound('death', 0.7);
+    else { const o2 = mns.get(e.monster); if (o2) { mns.delete(e.monster); o2.el.animate([{ opacity: 1 }, { opacity: 0, transform: o2.el.style.transform + ' scale(.6)' }], { duration: 350, fill: 'forwards' }).finished.then(() => o2.el.remove()); } }
     if (e.reward) { floatText(e.x, e.y - 0.6, `+${e.reward}${ic('brick')}`, '#ffd34d', 0.7); bumpBlocks(e.by, e.blocks); }
   },
   coinbird(e) { coinBird(e); },
@@ -1428,6 +1440,12 @@ const FX = {
   monster_spawn(e) {
     const m = e.monster;
     if (m.kind === 'zombie') return zombieAppear(m, false);
+    if (m.kind === 'pea' || m.kind === 'creeper') {
+      if (!S.monsters.find(q => q.id === m.id)) S.monsters.push({ ...m });
+      const o = mns.get(m.id) || makeMonster(m); updMonster(o, m);
+      o.el.querySelector('.mfig').animate([{ transform: 'translateY(40%) scale(.2)', opacity: 0 }, { transform: 'translateY(-12%) scale(1.15)', opacity: 1, offset: 0.6 }, { transform: 'none' }], { duration: 500, easing: 'ease-out' });
+      puff(...center(m.x, m.y), 6, 0.7); if (m.kind === 'creeper') csnd('creeper-hiss', 0.4); return;
+    }
     if (m.kind === 'boar' || m.kind === 'bear') {
       if (!S.monsters) S.monsters = []; if (!S.monsters.find(q => q.id === m.id)) S.monsters.push({ ...m });
       const o = mns.get(m.id) || makeMonster(m); updMonster(o, m);
@@ -1453,7 +1471,8 @@ const FX = {
     const o = mns.get(e.monster); if (!o) return;
     if (e.from[0] !== e.to[0]) o.flip = e.to[0] < e.from[0];
     o.el.classList.toggle('flip', !!o.flip);
-    if (e.kind === 'boar' || e.kind === 'bear') {
+    if (e.kind === 'boar' || e.kind === 'bear' || e.kind === 'wolf' || e.kind === 'creeper') {
+      if (e.swap) csnd('wolf-growl', 0.8);
       o.el.classList.toggle('flip', !!o.flip);
       o.el.animate([{ transform: T(...e.from) }, { transform: T((e.from[0] + e.to[0]) / 2, (e.from[1] + e.to[1]) / 2) + ' translateY(-10%)' }, { transform: T(...e.to) }], { duration: e.eat ? 260 : 360, easing: 'ease-in-out' });
       o.el.style.transform = T(...e.to); o.el.style.zIndex = 9 + e.to[1] * 2;
@@ -1626,7 +1645,8 @@ const FX = {
       if (e.id === me) toast(`Ящик твой: ${e.piece ? E.PIECE_NAMES[e.kind] + ' и ' : e.extra ? E.PIECE_NAMES[e.kind] + ' (фигур максимум — монетами) и ' : ''}+${e.coins} монет`);
     };
     bumpBlocks(e.id, e.blocks);
-    if (e.roll) caseOpen(e, reveal); else { reveal(); if (e.id === me) play('pawn-max', 0.8); }
+    const reveal2 = () => { reveal(); if (e.card) setTimeout(() => cardDropRoll(e), 1200); };
+    if (e.roll) caseOpen(e, reveal2); else { reveal2(); if (e.id === me) play('pawn-max', 0.8); }
   },
   crate_lost(e) { const o = crs.get(e.crate); if (o) { o.dying = true; o.el.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 300 }).finished.then(() => { o.el.remove(); crs.delete(e.crate); }); } S.drops = (S.drops || []).filter(q => q.id !== e.crate); },
   fire_mark(e) {
@@ -1879,7 +1899,7 @@ const HELI_SVG = `<svg viewBox="0 0 120 170" class="helisvg"><defs><linearGradie
 function scpState(o, st) { o.el.classList.toggle('rage', st === 'rage'); o.el.classList.toggle('idle', st === 'idle' || st === 'rest'); o.el.classList.toggle('rest', st === 'rest'); }
 function makeMonster(m) {
   const el = document.createElement('div'); el.className = 'obj monster ' + m.kind;
-  el.innerHTML = m.kind === 'boar' || m.kind === 'bear' ? `<div class="mshadow"></div><div class="mfig"><img src="/pieces/${m.kind}.png" alt="" draggable="false"></div>` : m.kind === 'zombie' ? `<div class="mshadow"></div><div class="mfig"><div class="zb">${pieceSVG(PIECE_KEYS[m.z], '#5f8a3a')}</div><i class="eye e1"></i><i class="eye e2"></i></div>` : m.kind === 'scp' ? `<div class="mshadow"></div><div class="mfig">${SCP_SVG}</div>` : `<div class="slime"></div><div class="mfig">${pieceSVG('snail', '#a6d44f')}<i class="eye e1"></i><i class="eye e2"></i></div>`;
+  el.innerHTML = m.kind === 'pea' || m.kind === 'creeper' || m.kind === 'wolf' ? `<div class="mshadow"></div><div class="mfig"><img src="/cards/${m.kind === 'pea' ? 'peashooter' : m.kind}.png" alt="" draggable="false"></div><i class="mown" style="--c:${colorOf(m.owner)}"></i>` : m.kind === 'boar' || m.kind === 'bear' ? `<div class="mshadow"></div><div class="mfig"><img src="/pieces/${m.kind}.png" alt="" draggable="false"></div>` : m.kind === 'zombie' ? `<div class="mshadow"></div><div class="mfig"><div class="zb">${pieceSVG(PIECE_KEYS[m.z], '#5f8a3a')}</div><i class="eye e1"></i><i class="eye e2"></i></div>` : m.kind === 'scp' ? `<div class="mshadow"></div><div class="mfig">${SCP_SVG}</div>` : `<div class="slime"></div><div class="mfig">${pieceSVG('snail', '#a6d44f')}<i class="eye e1"></i><i class="eye e2"></i></div>`;
   $('layerObj').appendChild(el);
   const o = { el, kind: m.kind }; mns.set(m.id, o); return o;
 }
@@ -1895,6 +1915,10 @@ function renderChaos() {
   for (const m of S.meteors || []) mark(m.x, m.y, 'mtr' + (m.at - S.round <= 1 ? ' soon' : ''), m.at - S.round);
   for (const sp of S.spawns || []) mark(sp.x, sp.y, 'spawn ' + sp.kind, sp.at - S.round);
   for (const sp of S.zspawns || []) mark(sp.x, sp.y, 'zspawn');
+  for (const b of S.bananas || []) mark(b.x, b.y, 'banana').innerHTML = '<img src="/cards/banana.png" alt="">';
+  for (const po of S.portals || []) { mark(po.a[0], po.a[1], 'portal pa'); mark(po.b[0], po.b[1], 'portal pb'); }
+  for (const sm of S.smokes || []) { const d = mark(sm.x - 1, sm.y - 1, 'smokecloud'); d.innerHTML = '<i></i><i></i><i></i><i></i><i></i>'; }
+  for (const h of S.holes || []) { const d = mark(h.x - 2, h.y - 2, 'holezone'); d.innerHTML = '<i class="sw"></i><i class="core"></i>'; }
   if (S.hog) { for (let j = 0; j < N; j++) { const [x, y] = S.hog.axis === 'x' ? [j, S.hog.line] : [S.hog.line, j]; if (S.cells[y * N + x]) mark(x, y, 'hogline'); }
     const st = S.hog.dir > 0 ? 0 : N - 1, [ax, ay] = S.hog.axis === 'x' ? [st, S.hog.line] : [S.hog.line, st];
     const a = mark(ax, ay, 'hogarrow'); a.style.setProperty('--rot', (S.hog.axis === 'x' ? (S.hog.dir > 0 ? 0 : 180) : (S.hog.dir > 0 ? 90 : 270)) + 'deg'); }
@@ -1937,8 +1961,8 @@ function makeTornado() {
   tornEl.innerHTML = '<div class="tzone"></div><div class="tw">' + [0, 1, 2, 3, 4, 5].map(i => `<i style="--i:${i}"></i>`).join('') + '</div><div class="deb">' + [0, 1, 2, 3, 4, 5, 6].map(i => `<b style="--i:${i}"></b>`).join('') + '</div>';
   $('layerObj').appendChild(tornEl);
 }
-function bannerChaos(title, sub, icon) {
-  const d = document.createElement('div'); d.className = 'chaosban';
+function bannerChaos(title, sub, icon, cls) {
+  const d = document.createElement('div'); d.className = 'chaosban' + (cls ? ' ' + cls : '');
   d.innerHTML = `<small>${icon || 'ХАОС'}</small><b>${title}</b>${sub ? `<span>${sub}</span>` : ''}`;
   document.body.appendChild(d);
   d.animate([{ opacity: 0, transform: 'translate(-50%,-50%) scale(1.6) rotate(-4deg)' }, { opacity: 1, transform: 'translate(-50%,-50%) scale(1) rotate(-2deg)', offset: 0.15 }, { opacity: 1, transform: 'translate(-50%,-50%) scale(1.03) rotate(-2deg)', offset: 0.8 }, { opacity: 0, transform: 'translate(-50%,-50%) scale(.9) rotate(-2deg)' }], { duration: 2400, easing: 'ease-out' }).finished.then(() => d.remove());
@@ -2102,6 +2126,280 @@ function resumeCountdown(ms) {
   const step = () => { if (!d.isConnected) return; if (n <= 0) { d.remove(); document.body.classList.remove('paused'); return; } box.innerHTML = `<div class="pcount">${n}</div><small>игра продолжается</small>`; play('tick', 0.6); n--; setTimeout(step, 1000); };
   step();
 }
+// ---------- карты ----------
+const RCOL = ['', '#9aa0a6', '#3b82f6', '#ef4444', '#f5b301'];
+const csnd = (n, v = 0.8) => play('cards/' + n, v);
+function gameCardHTML(key) {
+  const c = E.CARDS[key]; if (!c) return '';
+  return `<div class="gcard r${c.r}" style="--rc:${RCOL[c.r]}"><div class="gart"><img src="/cards/${c.img}.png" alt="" draggable="false"></div><div class="ggems">${'<i></i>'.repeat(c.r)}</div><div class="gnm">${c.name}</div><div class="gln"></div><div class="gtx">${c.text}</div></div>`;
+}
+let cardAim = null, cardAimUsed = 0, lastThrow = null, handCount = -1;
+function cardsUsedNow() { const p = myP(); return p && p.cardUse && p.cardUse.turn === S.turnNo ? p.cardUse.n : 0; }
+function renderHand() {
+  let h = $('hand'); if (!h) { h = document.createElement('div'); h.id = 'hand'; document.body.appendChild(h); }
+  const p = myP(), cards = S && p && p.alive && !S.over && !$('room').classList.contains('hidden') ? (p.cards || []) : [];
+  const act = canAct() && cardsUsedNow() < S.cfg.cardsPerTurn;
+  const key = cards.join(',') + '|' + act + '|' + (cardAim ? cardAim.idx : '');
+  if (h.dataset.key === key) return; h.dataset.key = key;
+  if (handCount >= 0 && cards.length > handCount) csnd('card-draw', 0.7);
+  handCount = cards.length;
+  const step = Math.min(44, 560 / Math.max(1, cards.length));
+  h.innerHTML = cards.map((k, i) => `<div class="hslot${cardAim && cardAim.idx === i ? ' aim' : ''}" data-i="${i}" style="top:${i * step}px;z-index:${i + 1}">${gameCardHTML(k)}</div>`).join('');
+  h.style.height = (cards.length ? (cards.length - 1) * step + 130 : 0) + 'px';
+  h.classList.toggle('dim', !act); h.classList.toggle('hidden', !cards.length);
+  h.querySelectorAll('.hslot').forEach(sl => {
+    sl.onmouseenter = () => csnd('card-hover', 0.35);
+    sl.onclick = e => { e.stopPropagation(); useCard(+sl.dataset.i, sl); };
+  });
+}
+const AIM_HINT = { kingAdj: 'Выбери клетку рядом с королём', nearOwn: 'Выбери клетку рядом со своей фигурой', any: 'Выбери клетку', row: 'Выбери ряд — Пакман проедет по нему', roll: 'Куда прыгнет король?', portal: 'Выбери клетку первого портала', ownPiece: 'Выбери свою фигуру', impostor: 'Выбери вражескую фигуру рядом с королём', enemyLine: 'Выбери врага на прямой от своей фигуры', thor: 'Выбери направление удара молнии' };
+function useCard(i, el) {
+  if (cardAim && cardAim.idx === i) { cancelCardAim(); return; }
+  if (!canAct()) { toast('Карты — только в свой ход', 'warn'); el.animate([{ translate: '0 0' }, { translate: '6px 0' }, { translate: '-6px 0' }, { translate: '0 0' }], { duration: 250 }); return; }
+  if (cardsUsedNow() >= S.cfg.cardsPerTurn) { toast(`Не больше ${S.cfg.cardsPerTurn} карт за ход`, 'warn'); return; }
+  const key = myP().cards[i], tg = E.cardTargets(S, me, key);
+  lastThrow = el.querySelector('.gcard').getBoundingClientRect();
+  if (!tg) { send({ t: 'card', idx: i }); return; }
+  if (!tg.length) { toast('Сейчас эту карту некуда бросить', 'warn'); return; }
+  cardAim = { idx: i, key, tg, first: null };
+  document.body.classList.add('cardaim'); showCardTargets(); renderHand();
+  toast(AIM_HINT[E.CARDS[key].t] || 'Выбери цель');
+}
+function showCardTargets() {
+  const L = $('layerHint'); L.querySelectorAll('.ctg').forEach(d => d.remove());
+  if (!cardAim) return;
+  const col = RCOL[E.CARDS[cardAim.key].r];
+  for (const [x, y] of cardAim.tg) { const d = document.createElement('div'); d.className = 'ctg'; d.style.transform = T(x, y); d.style.setProperty('--rc', col); L.appendChild(d); }
+  if (cardAim.first) { const d = document.createElement('div'); d.className = 'ctg first'; d.style.transform = T(...cardAim.first); d.style.setProperty('--rc', col); L.appendChild(d); }
+}
+function cancelCardAim() { cardAim = null; document.body.classList.remove('cardaim'); showCardTargets(); renderHand(); }
+$('board').addEventListener('pointerdown', e => {
+  if (!cardAim) return;
+  e.stopPropagation(); e.preventDefault(); cardAimUsed = performance.now();
+  if (e.button === 2) { cancelCardAim(); return; }
+  const { gx, gy } = toGrid(e, $('board').getBoundingClientRect());
+  if (!cardAim.tg.some(([x, y]) => x === gx && y === gy)) { cancelCardAim(); return; }
+  if (cardAim.key === 'portal' && !cardAim.first) { cardAim.first = [gx, gy]; cardAim.tg = E.cardTargets(S, me, 'portal', [gx, gy]); showCardTargets(); toast('Теперь клетку второго портала'); return; }
+  const a = { t: 'card', idx: cardAim.idx, x: gx, y: gy };
+  if (cardAim.first) { a.x = cardAim.first[0]; a.y = cardAim.first[1]; a.x2 = gx; a.y2 = gy; }
+  send(a); cancelCardAim();
+}, true);
+$('board').addEventListener('click', e => { if (performance.now() - cardAimUsed < 400) { e.stopPropagation(); e.preventDefault(); } }, true);
+$('board').addEventListener('contextmenu', e => { if (cardAim || performance.now() - cardAimUsed < 400) { e.stopPropagation(); e.preventDefault(); } }, true);
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && cardAim) cancelCardAim(); });
+/** Экранная точка центра клетки. */
+function cellScreen(x, y) { const el = sqEl(x, y); if (!el) { const r = $('board').getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; } const r = el.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; }
+/** Полёт карты на доску: с тенью, быстро и плавно. */
+function flyCard(e) {
+  const c = E.CARDS[e.card]; if (!c) return;
+  const mine = e.id === me, from = mine && lastThrow ? lastThrow : null; lastThrow = null;
+  const [tx, ty] = e.x != null ? cellScreen(e.x, e.y) : [innerWidth / 2, innerHeight / 2];
+  const fx = from ? from.left + from.width / 2 : -60, fy = from ? from.top + from.height / 2 : innerHeight * 0.65;
+  const w = document.createElement('div'); w.className = 'flycard'; w.innerHTML = gameCardHTML(e.card);
+  const sh = document.createElement('div'); sh.className = 'flyshadow';
+  document.body.append(sh, w);
+  const D = c.r >= 3 ? 700 : 520, sc0 = from ? from.width / 200 : 0.5, sc1 = 0.42, arc = Math.min(220, Math.hypot(tx - fx, ty - fy) * 0.35);
+  const kf = [], ks = [];
+  for (let i = 0; i <= 10; i++) {
+    const t = i / 10, ez = 1 - Math.pow(1 - t, 2.2), x = fx + (tx - fx) * ez, y = fy + (ty - fy) * ez - Math.sin(Math.PI * t) * arc;
+    const sc = sc0 + (sc1 - sc0) * ez + Math.sin(Math.PI * t) * 0.18;
+    kf.push({ transform: `translate(${x}px,${y}px) translate(-50%,-50%) rotate(${(1 - ez) * -200 + 0}deg) scale(${sc})` });
+    ks.push({ transform: `translate(${fx + (tx - fx) * ez + 18}px,${fy + (ty - fy) * ez + 26}px) translate(-50%,-50%) scale(${(sc0 + (sc1 - sc0) * ez) * (1 - Math.sin(Math.PI * t) * 0.35)})`, opacity: 0.25 + 0.25 * (1 - Math.sin(Math.PI * t)) });
+  }
+  csnd('card-throw', 0.8);
+  if (c.r === 3) { csnd('card-mythic', 0.9); bannerChaos(c.name, c.text, 'МИФИЧЕСКАЯ КАРТА'); }
+  if (c.r === 4) { csnd('card-legendary', 0.9); bannerChaos(c.name, c.text, 'ЛЕГЕНДАРНАЯ КАРТА', 'legend'); }
+  sh.animate(ks, { duration: D, fill: 'forwards' });
+  w.animate(kf, { duration: D, fill: 'forwards' }).finished.then(() => {
+    csnd('card-land', 0.9);
+    const end = kf[10].transform;
+    w.animate([{ transform: end, opacity: 1, filter: 'brightness(1)' }, { transform: end.replace(/scale\([^)]*\)/, `scale(${sc1 * 1.12})`), opacity: 1, filter: 'brightness(2.2)', offset: 0.25 }, { transform: end.replace(/scale\([^)]*\)/, `scale(${sc1 * 1.3})`), opacity: 0, filter: 'brightness(3)' }], { duration: 420, fill: 'forwards' }).finished.then(() => w.remove());
+    sh.animate([{ opacity: 0.5 }, { opacity: 0 }], { duration: 300, fill: 'forwards' }).finished.then(() => sh.remove());
+    if (e.x != null) burst(...center(e.x, e.y), RCOL[c.r], c.r >= 3 ? 30 : 16, c.r >= 3 ? 4 : 2.6, { star: c.r >= 2 });
+  });
+  if (!mine) { const p = E.player(S, e.id); if (p) toast(`${p.name} играет карту «${c.name}»`); }
+}
+/** Лента-кейс общего вида (блок «?», редкость карты). items: [{html, color}], win — индекс. */
+function rollStrip(title, items, win, onDone) {
+  const W = 104, CNT = 46, WIN = 38;
+  const seq = Array.from({ length: CNT }, (_, i) => i === WIN ? items[win] : items[Math.floor(Math.random() * items.length)]);
+  document.querySelectorAll('.caseopen').forEach(x => x.remove());
+  const ov = document.createElement('div'); ov.className = 'caseopen';
+  ov.innerHTML = `<div class="ctitle">${title}</div><div class="cwin"><div class="cstrip">${seq.map(it => `<div class="ccard" style="--rc:${it.color}">${it.html}</div>`).join('')}</div><div class="cmark"></div></div>`;
+  document.body.appendChild(ov);
+  const strip = ov.querySelector('.cstrip'), wv = ov.querySelector('.cwin');
+  const target = -(WIN * W + W / 2 - wv.clientWidth / 2 + (Math.random() - 0.5) * W * 0.7);
+  ov.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 250, fill: 'both' });
+  const an = strip.animate([{ transform: 'translateX(0)' }, { transform: `translateX(${target}px)` }], { duration: 4500, easing: 'cubic-bezier(.08,.6,.12,1)', fill: 'forwards' });
+  let last = -1; const t0 = performance.now();
+  const tick = () => { if (!ov.isConnected) return; const m = new DOMMatrixReadOnly(getComputedStyle(strip).transform); const idx = Math.floor((-m.m41 + wv.clientWidth / 2) / W); if (idx !== last) { last = idx; play('tick', 0.3); } if (performance.now() - t0 < 4450) requestAnimationFrame(tick); };
+  requestAnimationFrame(tick);
+  an.finished.then(() => { strip.children[WIN].classList.add('won'); onDone && onDone(ov); setTimeout(() => ov.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 300, fill: 'forwards' }).finished.then(() => ov.remove()), 900); }).catch(() => { ov.remove(); onDone && onDone(); });
+}
+/** Аирдроп: после фигуры — прокрут редкости карты, потом сама карта. */
+function cardDropRoll(e) {
+  const c = E.CARDS[e.card]; if (!c) return;
+  const p = E.player(S, e.id);
+  const items = [1, 2, 3, 4].map(r => ({ color: RCOL[r], html: `<div class="cimg rar" style="background:${RCOL[r]}"></div><div class="cname">${E.RARITY_NAMES[r]}</div>` }));
+  rollStrip(`<b style="color:${p ? p.color : '#fff'}">${p ? esc(p.name) : '?'}</b> получает карту`, items, c.r - 1, () => {
+    csnd('card-draw', 0.9); if (c.r >= 3) csnd(c.r === 4 ? 'card-legendary' : 'card-mythic', 0.8);
+    const big = document.createElement('div'); big.className = 'cardreveal'; big.innerHTML = gameCardHTML(e.card); document.body.appendChild(big);
+    big.animate([{ transform: 'translate(-50%,-50%) rotateY(90deg) scale(.6)', opacity: 0 }, { transform: 'translate(-50%,-50%) rotateY(0) scale(1.05)', opacity: 1, offset: 0.3 }, { transform: 'translate(-50%,-50%) scale(1)', opacity: 1, offset: 0.85 }, { transform: 'translate(-50%,-60%) scale(.8)', opacity: 0 }], { duration: 1900, easing: 'ease-out', fill: 'forwards' }).finished.then(() => big.remove());
+  });
+}
+// --- эффекты отдельных карт ---
+function setStun(id, on) { const o = pcs.get(id); if (o) o.el.classList.toggle('stunned', on); const pc = S.pieces.find(q => q.id === id); if (pc) pc.stun = on ? 1 : 0; }
+function slidePiece(id, from, to, dur = 320, hop = 0) {
+  const o = pcs.get(id), pc = S.pieces.find(q => q.id === id); if (pc) { pc.x = to[0]; pc.y = to[1]; }
+  if (!o) return; o.x = to[0]; o.y = to[1];
+  const kf = hop ? [{ transform: T(...from) }, { transform: T((from[0] + to[0]) / 2, (from[1] + to[1]) / 2 - hop) + ' rotate(180deg)' }, { transform: T(...to) + ' rotate(360deg)' }] : [{ transform: T(...from) }, { transform: T(...to) }];
+  o.el.animate(kf, { duration: dur, easing: 'ease-out' }); o.el.style.transform = T(...to); o.el.style.zIndex = 10 + to[1] * 2;
+}
+function lineFx(from, to, cls, dur) {
+  const [ax, ay] = center(...from), [bx, by] = center(...to), d = document.createElement('div'); d.className = cls;
+  d.style.width = Math.hypot(bx - ax, by - ay) + 'px'; d.style.transform = `translate(${ax}px,${ay}px) rotate(${Math.atan2(by - ay, bx - ax)}rad)`;
+  $('layerFloat').appendChild(d); return d;
+}
+function boltPath(ax, ay, bx, by) { const n = 10; let p = `M${ax},${ay}`; for (let i = 1; i < n; i++) { const t = i / n, px = ax + (bx - ax) * t, py = ay + (by - ay) * t, nx = -(by - ay), ny = bx - ax, l = Math.hypot(nx, ny) || 1, j = (Math.random() - 0.5) * s * 0.7; p += ` L${px + nx / l * j},${py + ny / l * j}`; } return p + ` L${bx},${by}`; }
+const CARD_FX = {
+  card_play(e) { flyCard(e); },
+  banana(e) { const b = e.banana; if (!S.bananas) S.bananas = []; if (b.owner === me || (S.teams && E.ally(S, b.owner, me))) { S.bananas.push(b); renderChaos(); csnd('banana-drop', 0.7); } },
+  banana_slip(e) { S.bananas = (S.bananas || []).filter(b => b.id !== e.banana); renderChaos(); csnd('banana-slip', 0.9); floatText(e.x, e.y - 0.6, 'Скользко!', '#ffe27a', 0.8); },
+  knock(e) {
+    slidePiece(e.piece, e.from, e.to, e.why === 'fus' ? 380 : 300);
+    if (e.died) { const o = pcs.get(e.piece); if (o) o.el.animate([{ opacity: 1 }, { opacity: 0, filter: 'blur(2px)' }], { duration: 300, delay: 250, fill: 'forwards' }); }
+  },
+  stun(e) { setStun(e.piece, true); floatText(e.x, e.y - 0.6, '✦ оглушён', '#ffe27a', 0.55); },
+  flash(e) {
+    csnd('flashbang', 0.9);
+    const f = document.createElement('div'); f.className = 'flashfx'; document.body.appendChild(f);
+    f.animate([{ opacity: 0 }, { opacity: 1, offset: 0.06 }, { opacity: 1, offset: 0.35 }, { opacity: 0 }], { duration: 1600 }).finished.then(() => f.remove());
+    for (const id of e.pieces) setStun(id, true);
+  },
+  smoke(e) { (S.smokes ||= []).push(e.smoke); renderChaos(); csnd('smoke-call', 0.9); setTimeout(() => csnd('smoke', 0.6), 500); puff(...center(e.smoke.x, e.smoke.y), 18, 1.6, 1.4); },
+  smoke_end(e) { S.smokes = (S.smokes || []).filter(o => o.id !== e.smoke); renderChaos(); },
+  qblock(e) {
+    csnd('qblock-hit', 0.9);
+    const p = E.player(S, e.id);
+    const items = [
+      { color: '#ffd34d', html: `<div class="cimg big">5</div><div class="cname">монет</div>`, k: 5 }, { color: '#ffd34d', html: `<div class="cimg big">10</div><div class="cname">монет</div>`, k: 10 },
+      { color: '#ffb020', html: `<div class="cimg big">15</div><div class="cname">монет</div>`, k: 15 }, { color: '#e94b4b', html: `<div class="cimg">${pieceSVG('pawn', '#f2f2f2')}</div><div class="cname">гриб</div>`, k: 'mush' },
+      { color: '#666', html: `<div class="cimg big">∅</div><div class="cname">пусто</div>`, k: 0 }];
+    const win = items.findIndex(it => it.k === e.out);
+    rollStrip(`<b style="color:${p ? p.color : '#fff'}">${p ? esc(p.name) : '?'}</b> бьёт по блоку «?»`, items, Math.max(0, win), () => {
+      if (e.out === 'mush') { csnd('qblock-mushroom', 0.9); if (e.piece) { if (!S.pieces.find(q => q.id === e.piece.id)) S.pieces.push({ ...e.piece }); const o = pcs.get(e.piece.id) || makePiece(e.piece); updPiece(o, e.piece); burst(...center(e.piece.x, e.piece.y), '#e94b4b', 14, 2.4); } }
+      else if (e.out) csnd('qblock-coin', 0.8); else csnd('qblock-nothing', 0.8);
+      if (e.coins) { floatText(e.x, e.y - 0.8, `+${e.coins}${ic('brick')}`, '#ffd34d', 0.9); bumpBlocks(e.id, e.blocks); }
+    });
+  },
+  hook(e) {
+    csnd('hook-throw', 0.8);
+    const ln = lineFx(e.src, e.from, 'chainfx'); ln.animate([{ transform: ln.style.transform + ' scaleX(0)' }, { transform: ln.style.transform + ' scaleX(1)' }], { duration: 300, fill: 'forwards' });
+    setTimeout(() => { csnd('hook-hit', 0.9); slidePiece(e.piece, e.from, e.to, 380); const st = ln.style.transform; ln.animate([{ transform: st + ' scaleX(1)' }, { transform: st + ' scaleX(0)' }], { duration: 380, fill: 'forwards' }).finished.then(() => ln.remove()); }, 320);
+  },
+  coinflip(e) {
+    csnd('coin-flip', 0.9);
+    const [cx, cy] = center(e.x, e.y), d = document.createElement('div'); d.className = 'coinfx'; d.innerHTML = '<img src="/cards/coin.png" alt="">';
+    d.style.transform = `translate(${cx}px,${cy}px)`; $('layerFloat').appendChild(d);
+    d.querySelector('img').animate([{ transform: 'translateY(0) rotateX(0)' }, { transform: `translateY(${-s * 2.2}px) rotateX(1080deg)`, offset: 0.5 }, { transform: 'translateY(0) rotateX(2160deg)' }], { duration: 1300, easing: 'ease-in-out', fill: 'forwards' });
+    setTimeout(() => {
+      csnd(e.win ? 'qblock-coin' : 'qblock-nothing', 0.8);
+      floatText(e.x, e.y - 0.9, e.win ? `Орёл! +${e.d}${ic('brick')}` : `Решка… ${e.d}${ic('brick')}`, e.win ? '#ffd34d' : '#ff6b6b', 0.85);
+      bumpBlocks(e.id, e.blocks); d.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 400, delay: 300, fill: 'forwards' }).finished.then(() => d.remove());
+    }, 1300);
+  },
+  roll(e) { csnd('roll', 0.9); slidePiece(e.piece, e.from, e.to, 560, 0.8); const g = document.createElement('div'); dust(e.from[0], e.from[1], '#c9b48a'); setTimeout(() => puff(...center(...e.to), 6, 0.7), 520); void g; },
+  fus(e) {
+    csnd('fusrodah', 1); if (!calm) shake(2);
+    const [cx, cy] = center(e.x, e.y);
+    for (let i = 0; i < 3; i++) { const r = document.createElement('div'); r.className = 'fusring'; r.style.left = cx + 'px'; r.style.top = cy + 'px'; $('layerFloat').appendChild(r); r.animate([{ width: '0px', height: '0px', opacity: 0.9 }, { width: s * 6 + 'px', height: s * 6 + 'px', opacity: 0 }], { duration: 700, delay: i * 120, easing: 'ease-out', fill: 'forwards' }).finished.then(() => r.remove()); }
+  },
+  portal(e) { (S.portals ||= []).push(e.portal); renderChaos(); csnd('portal-shoot', 0.9); burst(...center(...e.portal.a), '#2ee6d6', 14, 2.4); setTimeout(() => burst(...center(...e.portal.b), '#b05cff', 14, 2.4), 200); },
+  portal_jump(e) {
+    csnd('portal-enter', 0.9); const o = pcs.get(e.piece), pc = S.pieces.find(q => q.id === e.piece); if (pc) { pc.x = e.to[0]; pc.y = e.to[1]; }
+    if (!o) return; o.x = e.to[0]; o.y = e.to[1];
+    o.el.animate([{ transform: T(...e.from), opacity: 1 }, { transform: T(...e.from) + ' scale(.1) rotate(180deg)', opacity: 0, offset: 0.45 }, { transform: T(...e.to) + ' scale(.1) rotate(-180deg)', opacity: 0, offset: 0.55 }, { transform: T(...e.to), opacity: 1 }], { duration: 560 });
+    o.el.style.transform = T(...e.to); o.el.style.zIndex = 10 + e.to[1] * 2;
+  },
+  portal_end(e) { S.portals = (S.portals || []).filter(o => o.id !== e.portal); renderChaos(); },
+  clone(e) { csnd('clone-poof', 0.9); const pc = e.piece; if (!S.pieces.find(q => q.id === pc.id)) S.pieces.push({ ...pc }); const o = pcs.get(pc.id) || makePiece(pc); updPiece(o, pc); puff(...center(pc.x, pc.y), 10, 1); o.el.animate([{ transform: T(...e.from), opacity: 0 }, { transform: T(pc.x, pc.y), opacity: 1 }], { duration: 450, easing: 'ease-out' }); },
+  clone_poof(e) { csnd('clone-poof', 0.7); puff(...center(e.x, e.y), 10, 1); const o = pcs.get(e.piece); if (o) { pcs.delete(e.piece); o.el.animate([{ opacity: 1 }, { opacity: 0, filter: 'blur(3px)' }], { duration: 300, fill: 'forwards' }).finished.then(() => o.el.remove()); } S.pieces = S.pieces.filter(q => q.id !== e.piece); },
+  shield(e) {
+    csnd('shield-up', 0.9);
+    for (const w of e.walls) { if (!S.walls.find(q => q.id === w.id)) S.walls.push({ ...w }); const o = wls.get(w.id) || makeWall(w); updWall(o, w); o.el.animate([{ clipPath: 'inset(100% 0 0 0)' }, { clipPath: 'inset(0 0 0 0)' }], { duration: 450, easing: 'ease-out' }); }
+  },
+  shield_end(e) { const o = wls.get(e.wall); if (o) { wls.delete(e.wall); o.el.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 300, fill: 'forwards' }).finished.then(() => o.el.remove()); } S.walls = S.walls.filter(w => w.id !== e.wall); },
+  pack(e) {
+    csnd('wolf-howl', 0.9);
+    for (const m of e.wolves) { if (!S.monsters.find(q => q.id === m.id)) S.monsters.push({ ...m }); const o = mns.get(m.id) || makeMonster(m); updMonster(o, m); const fromX = m.x < N / 2 ? -2 : N + 1; o.el.animate([{ transform: T(fromX, m.y), opacity: 0 }, { transform: T(m.x, m.y), opacity: 1 }], { duration: 900, easing: 'ease-out' }); }
+  },
+  wolf_attack(e) { csnd('wolf-attack', 0.9); const o = mns.get(e.monster); if (o) { o.flip = e.to[0] < e.from[0]; updMonster(o, { x: e.to[0], y: e.to[1], kind: 'wolf' }); o.el.animate([{ transform: T(...e.from) }, { transform: T((e.from[0] + e.to[0]) / 2, (e.from[1] + e.to[1]) / 2 - 0.4) }, { transform: T(...e.to) }], { duration: 320 }); } const m = S.monsters.find(q => q.id === e.monster); if (m) { m.x = e.to[0]; m.y = e.to[1]; } },
+  pacman(e) {
+    const W = N, d = document.createElement('div'); d.className = 'pacfx' + (e.ltr ? '' : ' rtl'); d.innerHTML = '<img src="/cards/pacman.png" alt="">';
+    $('layerFloat').appendChild(d);
+    const x0 = e.ltr ? -1 : W, x1 = e.ltr ? W : -1, dur = 1500;
+    d.animate([{ transform: T(x0, e.y) }, { transform: T(x1, e.y) }], { duration: dur, easing: 'linear', fill: 'forwards' }).finished.then(() => d.remove());
+    d.querySelector('img').animate([{ scale: '1 1' }, { scale: '1 .7' }, { scale: '1 1' }], { duration: 240, iterations: Math.ceil(dur / 240) });
+    for (let t = 0; t < dur; t += 600) setTimeout(() => csnd('pacman', 0.6), t);
+    for (const [x, y] of e.eaten) setTimeout(() => burst(...center(x, y), '#ffe27a', 8, 2), Math.abs(x - x0) / (W + 1) * dur);
+  },
+  hole(e) { (S.holes ||= []).push(e.hole); renderChaos(); csnd('blackhole', 0.8); if (!calm) shake(1); },
+  hole_pull(e) { csnd('blackhole', 0.45); for (const p of e.pulls) { if (pcs.get(p.id)) slidePiece(p.id, p.from, p.to, 500); const o = mns.get(p.id); if (o) { updMonster(o, { x: p.to[0], y: p.to[1] }); } } },
+  hole_end(e) { S.holes = (S.holes || []).filter(o => o.id !== e.hole); S.cells[e.y * N + e.x] = 0; const el = sqEl(e.x, e.y); if (el) el.classList.add('void'); renderChaos(); csnd('blackhole-fall', 0.9); burst(...center(e.x, e.y), '#222', 22, 3); if (!calm) shake(1.5); },
+  impostor(e) {
+    csnd('impostor', 0.9);
+    const ov = document.createElement('div'); ov.className = 'impfx'; const p = E.player(S, e.id);
+    ov.innerHTML = `<img src="/cards/impostor.png" alt=""><b>Перебежчик!</b><small>${E.PIECE_NAMES[e.kind]} теперь играет за ${p ? esc(p.name) : '?'}</small>`;
+    document.body.appendChild(ov);
+    ov.animate([{ opacity: 0 }, { opacity: 1, offset: 0.12 }, { opacity: 1, offset: 0.8 }, { opacity: 0 }], { duration: 2200, fill: 'forwards' }).finished.then(() => ov.remove());
+    ov.querySelector('img').animate([{ transform: 'translateX(-60vw) rotate(0)' }, { transform: 'translateX(60vw) rotate(720deg)' }], { duration: 2200, easing: 'linear' });
+    setTimeout(() => { const pc = S.pieces.find(q => q.id === e.piece); if (pc) { pc.owner = e.id; const o = pcs.get(pc.id); if (o) { o.owner = e.id; o.body.innerHTML = pieceSVG(PIECE_KEYS[pc.kind], colorOf(e.id)); updPiece(o, pc); } burst(...center(pc.x, pc.y), colorOf(e.id), 20, 3); } }, 1400);
+  },
+  thor(e) {
+    csnd('thunder-zap', 0.9); setTimeout(() => csnd('thunder', 0.8), 900);
+    const dk = document.createElement('div'); dk.className = 'stormdark'; document.body.appendChild(dk);
+    dk.animate([{ opacity: 0 }, { opacity: 1, offset: 0.2 }, { opacity: 1, offset: 0.7 }, { opacity: 0 }], { duration: 1500, fill: 'forwards' }).finished.then(() => dk.remove());
+    const last = e.line[e.line.length - 1] || e.from, [ax, ay] = center(...e.from), [bx, by] = center(...last);
+    const sv = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); sv.setAttribute('class', 'boltfx'); sv.setAttribute('width', N * s); sv.setAttribute('height', N * s);
+    sv.innerHTML = `<path d="${boltPath(ax, ay, bx, by)}" stroke="#bfe6ff" stroke-width="${s * 0.12}" fill="none" stroke-linejoin="round"/><path d="${boltPath(ax, ay, bx, by)}" stroke="#fff" stroke-width="${s * 0.05}" fill="none"/>`;
+    $('layerFloat').appendChild(sv);
+    sv.animate([{ opacity: 0 }, { opacity: 1, offset: 0.1 }, { opacity: 0.3, offset: 0.25 }, { opacity: 1, offset: 0.4 }, { opacity: 0 }], { duration: 900, fill: 'forwards' }).finished.then(() => sv.remove());
+    flashScreen('rgba(200,230,255,.45)'); if (!calm) shake(2.2);
+    for (const [x, y] of e.line) { burst(...center(x, y), '#bfe6ff', 6, 2); addScorch(x, y); }
+  },
+  timestop(e) {
+    csnd('timestop', 1);
+    document.body.classList.add('timestop');
+    const p = E.player(S, e.id); floatText(N / 2, N / 2, `Время остановлено${p ? ': ' + esc(p.name) + ' ходит ещё раз' : ''}`, '#e8e8e8', 1);
+  },
+  timestop_end(e) { csnd('timestop-end', 0.9); document.body.classList.remove('timestop'); },
+  snap(e) {
+    csnd('snap', 1); flashScreen('rgba(255,215,0,.35)'); if (!calm) shake(1);
+    setTimeout(() => csnd('dust', 0.9), 500);
+    e.pieces.forEach((q, i) => setTimeout(() => {
+      const o = pcs.get(q.id); if (o) { pcs.delete(q.id); o.el.animate([{ opacity: 1, filter: 'none', transform: T(q.x, q.y) }, { opacity: 0, filter: 'blur(4px) sepia(1)', transform: T(q.x + 0.6, q.y - 0.3) }], { duration: 900, fill: 'forwards' }).finished.then(() => o.el.remove()); }
+      for (let k = 0; k < 14; k++) { const d = document.createElement('i'); d.className = 'dustp'; const [cx, cy] = center(q.x, q.y); d.style.transform = `translate(${cx + (Math.random() - 0.5) * s * 0.6}px,${cy + (Math.random() - 0.5) * s * 0.6}px)`; $('layerFloat').appendChild(d); d.animate([{ opacity: 0.9 }, { opacity: 0, transform: d.style.transform + ` translate(${s * (1 + Math.random() * 1.5)}px,${-s * Math.random()}px)` }], { duration: 1200 + Math.random() * 600, fill: 'forwards' }).finished.then(() => d.remove()); }
+      S.pieces = S.pieces.filter(x => x.id !== q.id);
+    }, 500 + i * Math.min(140, 1800 / Math.max(1, e.pieces.length))));
+  },
+  creeper_hiss(e) { csnd('creeper-hiss', 0.9); const o = mns.get(e.monster); if (o) o.el.classList.add('hiss'); },
+  creeper_boom(e) {
+    csnd('creeper-boom', 0.9); if (!calm) shake(2.5);
+    for (const m of S.monsters.filter(q => q.kind === 'creeper' && q.x === e.x && q.y === e.y)) { const o = mns.get(m.id); if (o) { mns.delete(m.id); o.el.remove(); } }
+    S.monsters = S.monsters.filter(q => !(q.kind === 'creeper' && q.x === e.x && q.y === e.y));
+    for (const [x, y] of e.cells) { burst(...center(x, y), '#ff9a3d', 14, 3.2); puff(...center(x, y), 6, 1); addScorch(x, y); }
+    flashScreen('rgba(255,200,120,.3)');
+  },
+  pea_shot(e) {
+    for (const sh of e.shots) {
+      const [ax, ay] = center(e.x, e.y), [bx, by] = center(...sh.to), d = document.createElement('i'); d.className = 'peafx'; $('layerFloat').appendChild(d);
+      d.animate([{ transform: `translate(${ax}px,${ay - s * 0.15}px)` }, { transform: `translate(${bx}px,${by - s * 0.15}px)` }], { duration: 420, easing: 'linear', fill: 'forwards' }).finished.then(() => { d.remove(); if (sh.hit) { csnd('pea-hit', 0.8); burst(bx, by, '#9be37a', 8, 2); } });
+    }
+    const o = mns.get(e.monster); if (o) o.el.querySelector('img')?.animate([{ scale: '1' }, { scale: '1.15 .9' }, { scale: '1' }], { duration: 200 });
+  },
+};
+
+Object.assign(FX, CARD_FX);
 // ---------- птица с монетами ----------
 const coinBirds = new Map();
 function coinBird(e) {
@@ -2731,6 +3029,7 @@ function renderLobby(el) {
       <div class="optrow"><span>ТУРБО <small>(+30 монет, фермы ×3, карта меньше)</small></span><input type="checkbox" id="optTurbo" ${room.settings.turbo ? 'checked' : ''} ${host ? '' : 'disabled'} style="accent-color:#f5a623;width:18px;height:18px"></div>
       <div class="optrow"><span>ЗОМБИ <small>(волны зомби с краёв карты)</small></span><input type="checkbox" id="optZombie" ${room.settings.zombie ? 'checked' : ''} ${host ? '' : 'disabled'} style="accent-color:#7fbf4d;width:18px;height:18px"></div>
       <div class="optrow"><span>МИНИ <small>(карта 8×8, сужение до 6×6, до 6 игроков)</small></span><input type="checkbox" id="optMini" ${room.settings.mini ? 'checked' : ''} ${host ? '' : 'disabled'} style="accent-color:#5aa9e6;width:18px;height:18px"></div>
+      <div class="optrow"><span>КАРТЫ <small>(сколько карт у каждого на старте)</small></span><select id="optCards" ${host ? '' : 'disabled'}>${Array.from({ length: 16 }, (_, k) => `<option value="${k}" ${(room.settings.cards | 0) === k ? 'selected' : ''}>${k}</option>`).join('')}</select></div>
       <div class="optrow"><span>Командный режим <small>две команды, союзников бить нельзя</small></span><input type="checkbox" id="optTeams" ${room.settings.teams ? 'checked' : ''} ${host ? '' : 'disabled'} style="accent-color:var(--green);width:18px;height:18px"></div>
       <div class="optrow"><span>RTS <small>туман войны до ${E.CFG.fogLiftRound} круга, только с командами</small></span><input type="checkbox" id="optRts" ${room.settings.rts ? 'checked' : ''} ${host ? '' : 'disabled'} style="accent-color:var(--green);width:18px;height:18px"></div>
       <div class="optrow"><span>Максимум игроков</span><select id="optMax" ${host ? '' : 'disabled'}>${Array.from({ length: 11 }, (_, i) => i + 2).map(n => `<option ${room.settings.maxPlayers === n ? 'selected' : ''}>${n}</option>`).join('')}</select></div></div>
@@ -2748,6 +3047,7 @@ function renderLobby(el) {
   if ($('optChaos')) $('optChaos').onchange = e => send({ t: 'settings', chaos: e.target.checked });
   if ($('optTurbo')) $('optTurbo').onchange = e => send({ t: 'settings', turbo: e.target.checked });
   if ($('optMini')) $('optMini').onchange = e => send({ t: 'settings', mini: e.target.checked });
+  if ($('optCards')) $('optCards').onchange = e => send({ t: 'settings', cards: +e.target.value });
   if ($('optZombie')) $('optZombie').onchange = e => send({ t: 'settings', zombie: e.target.checked });
   if ($('optTeams')) $('optTeams').onchange = e => send({ t: 'settings', teams: e.target.checked });
   if ($('optRts')) $('optRts').onchange = e => send({ t: 'settings', rts: e.target.checked });
@@ -2858,6 +3158,7 @@ function renderRules() {
     <h3>Дом</h3><p>${cfg.houseCost} монет, до ${cfg.maxHouses} штук (клавиша X). Каждый дом +${cfg.housePawns} к лимиту ферм.</p>
     <h3>ХАОС</h3><p>Если хозяин включил ХАОС, каждые ${cfg.chaosEvery} кругов случается событие:</p><p><b>Метеоритный дождь</b> — ${cfg.meteorCount} клеток помечаются цифрами; каждый круг на одну из них падает метеорит и уничтожает всё, потом клетка ${cfg.meteorBurn} круга горит.<br><b>Улитка-убийца</b> — появляется в центре (через 2 круга после метки), неуязвима, раз в ${cfg.snailEvery} круга ползёт к жертве как король и съедает её, потом выбирает фигуру другого игрока.<br><b>SCP-096</b> — сидит и плачет, пока какая-нибудь фигура не сможет его взять («посмотрит»). Тогда кричит и бежит к ней по 2 клетки за круг, разрывает, потом ${cfg.scpRest} круга сидит. Убить нельзя.<br><b>Лава</b> — через круг вся вода на ${cfg.lavaRounds} круга становится лавой: суда и всё на воде сгорает. Ещё через круг лава один раз выходит из берегов на соседние клетки суши и сжигает всё на них; когда лава остывает, там остаётся гарь.<br><b>Патрульный вертолёт</b> — ${cfg.heliRounds} кругов летает над ареной; заметив ладью или ферзя в ${cfg.heliVision} клетках, наводится и в следующем круге даёт залп из 6 фугасов в 2 ряда, каждый с шансом 50% разрывает то, во что попал. Как только он влетает в зону ПВО, она стреляет: одна пушка сбивает с шансом 50%, две — наверняка. Сбитый вертолёт роняет 4 ящика (по половине аирдропа).<br><b>Хог райдер</b> — отмечает линию и в следующем круге проносится по ней, снося все постройки.<br><b>Заросли</b> — в середине карты вырастает таинственный куст; раз в 2 круга он захватывает 2 соседние клетки (в первую очередь с фигурами и постройками) и уничтожает всё на них. Сквозь куст ходить нельзя; ракеты, миномёт и метеориты его выжигают.<br><b>Дикий кабан</b> — выходит с края арены и бродит по клетке за круг; подошла фигура вплотную — всегда убегает от неё на 2 круга; взявший его получает ${cfg.boarReward} монет.<br><b>Медведь</b> — выходит с края и идёт к самой слабой ближайшей фигуре. Оказавшись вплотную к фигуре, с шансом 50% задирает её, иначе убегает от неё на 2 круга; короля не трогает — убегает. Взявший медведя получает ${cfg.bearReward} монет.<br><b>Торнадо</b> — ${cfg.tornadoRounds} круга бродит по полю и раскидывает фигуры из своей зоны 3×3. Улитка и SCP-096 бывают не больше одного раза за партию.</p>
     <h3>Режим ТУРБО</h3><p>Хозяин комнаты может включить ТУРБО: на старте на 30 монет больше, фермы приносят в 3 раза больше, карта на 20% меньше.</p>
+    <h3>Карты</h3><p>Хозяин комнаты задаёт, сколько карт у каждого на старте (0–15); ещё по карте даёт каждый аирдроп (после фигуры крутится редкость: обычная 45%, редкая 25%, мифическая 15%, легендарная 15%). Карты лежат слева. Сыграть карту можно только в свой ход — ход она не тратит; не больше ${cfg.cardsPerTurn || 2} карт за ход. Нажми на карту, затем на подсвеченную клетку (Esc — отмена).<br>${Object.values(E.CARDS).map(c => `<b style="color:${RCOL[c.r]}">${c.name}</b> — ${c.text}.`).join('<br>')}</p>
     <h3>Режим МИНИ</h3><p>Карта 8×8 сразу и сужается только до 6×6, дальше пожар. Город в центре с зоной 3×3, две шахты, одно-два маленьких озера. До 6 игроков.</p>
     <h3>Режим ЗОМБИ</h3><p>С ${cfg.zombieFirst || 6}-го круга раз в ${cfg.zombieEvery || 4} круга с краёв арены вылезает волна зомби-пешек — минимум ${cfg.zombieMin || 4}, и каждая следующая больше (места появления помечены за круг). Зомби идут к ближайшей фигуре и кусают её; укушенная фигура через круг встаёт зомби той же фигуры и ходит по 2 клетки. Король от укуса погибает. Зомби, взятый любой фигурой, умирает насовсем (+${cfg.zombieReward || 1} монета); ракеты, миномёт и мины тоже их убивают.</p>
     <h3>Бриллиантовый ход !!</h3><p>Если ладья или ферзь берёт фигуру слабее себя и при этом встаёт под удар фигуры слабее себя — это жертва: ход помечается !! и играет особый звук. Просто для красоты.</p>
@@ -2887,7 +3188,7 @@ function renderRules() {
 
 // ======================= ВЕРСИЯ =======================
 // Меняй при каждом обновлении: номер и три слова о главном.
-const VERSION = { n: 33, note: 'стрелы башни, кнопка «i»' };
+const VERSION = { n: 34, note: 'карты!' };
 $('ver').textContent = `version ${VERSION.n}: ${VERSION.note}`;
 
 // ======================= СТАРТ =======================
@@ -2895,4 +3196,4 @@ initTop();
 fillIcons(document.body);
 Promise.all([loadPieces(), initSound()]).then(() => { initHome(); renderRules(); route(); });
 requestAnimationFrame(fxLoop);
-window.__ca = { animateEvents: ev => animateEvents(ev), canAct: () => canAct(), S: () => S, E, act: a => sendAct(a), me: () => me };   // для отладки из консоли
+window.__ca = { send: o => send(o), animateEvents: ev => animateEvents(ev), canAct: () => canAct(), S: () => S, E, act: a => sendAct(a), me: () => me };   // для отладки из консоли

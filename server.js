@@ -27,7 +27,7 @@ class Room {
     this.code = code;
     this.members = new Map();     // id → {id, token, name, color, role, ws, connected, bot}
     this.hostId = null;
-    this.settings = { mode: 'blitz', maxPlayers: 12, shrink: true, teams: false, rts: false, chaos: false, turbo: false, zombie: false, mini: false };
+    this.settings = { mode: 'blitz', maxPlayers: 12, shrink: true, teams: false, rts: false, chaos: false, turbo: false, zombie: false, mini: false, cards: 0 };
     this.phase = 'lobby';
     this.S = null; this.clocks = {}; this.running = false; this.turnStart = 0; this.timer = null; this.botTimer = null;
     this.chat = []; this.lastActive = Date.now();
@@ -134,6 +134,7 @@ class Room {
         if (typeof msg.chaos === 'boolean') this.settings.chaos = msg.chaos;
         if (typeof msg.zombie === 'boolean') this.settings.zombie = msg.zombie;
         if (typeof msg.mini === 'boolean') this.settings.mini = msg.mini;
+        if (msg.cards != null && Number.isFinite(+msg.cards)) this.settings.cards = Math.max(0, Math.min(15, Math.round(+msg.cards)));
         if (typeof msg.turbo === 'boolean') this.settings.turbo = msg.turbo;
         if (typeof msg.teams === 'boolean') { this.settings.teams = msg.teams; if (!msg.teams) this.settings.rts = false; }
         if (typeof msg.rts === 'boolean') { this.settings.rts = msg.rts; if (msg.rts) this.settings.teams = true; }
@@ -158,6 +159,13 @@ class Room {
         if (this.phase !== 'game' || !this.S) return;
         const r = E.grabBird(this.S, m.id, +msg.bird);
         if (!r.ok) return this.send(m, { t: 'error', msg: r.err });
+        return this.emit('events', { clocks: this.liveClocks(), keepRunning: true }, r.events);
+      }
+      case 'card': {
+        if (this.phase !== 'game' || !this.S || !this.running) return this.send(m, { t: 'error', msg: 'Подожди своего хода' });
+        const r = E.playCard(this.S, m.id, msg);
+        if (!r.ok) return this.send(m, { t: 'error', msg: r.err });
+        if (this.S.over) { this.stopClock(); return this.afterEvents(r.events); }
         return this.emit('events', { clocks: this.liveClocks(), keepRunning: true }, r.events);
       }
       case 'research': {
@@ -263,7 +271,7 @@ class Room {
   startGame() {
     clearTimeout(this.timer);
     const list = this.players();
-    this.S = E.newGame(list.map(p => ({ id: p.id, name: p.name, color: p.color, team: p.team | 0 })), { teams: this.settings.teams, rts: this.settings.rts, turbo: this.settings.turbo || !!process.env.CA_TURBO, zombie: this.settings.zombie || !!process.env.CA_ZOMBIE, mini: this.settings.mini || !!process.env.CA_MINI, chaos: this.settings.chaos || !!process.env.CA_CHAOS, chaosOrder: process.env.CA_CHAOS_ORDER ? process.env.CA_CHAOS_ORDER.split(',') : undefined, cfg: { shrink: this.settings.shrink, ...(process.env.CA_SHRINK_START ? { shrinkStartRound: +process.env.CA_SHRINK_START } : {}), ...(process.env.CA_CHAOS_EVERY ? { chaosEvery: +process.env.CA_CHAOS_EVERY } : {}) } }, crypto.randomInt(1e9));
+    this.S = E.newGame(list.map(p => ({ id: p.id, name: p.name, color: p.color, team: p.team | 0 })), { teams: this.settings.teams, rts: this.settings.rts, turbo: this.settings.turbo || !!process.env.CA_TURBO, zombie: this.settings.zombie || !!process.env.CA_ZOMBIE, mini: this.settings.mini || !!process.env.CA_MINI, cards: process.env.CA_CARDS != null ? +process.env.CA_CARDS : this.settings.cards, chaos: this.settings.chaos || !!process.env.CA_CHAOS, chaosOrder: process.env.CA_CHAOS_ORDER ? process.env.CA_CHAOS_ORDER.split(',') : undefined, cfg: { shrink: this.settings.shrink, ...(process.env.CA_SHRINK_START ? { shrinkStartRound: +process.env.CA_SHRINK_START } : {}), ...(process.env.CA_CHAOS_EVERY ? { chaosEvery: +process.env.CA_CHAOS_EVERY } : {}) } }, crypto.randomInt(1e9));
     this.mode = E.MODES[this.settings.mode]; this.S.mode = this.settings.mode;
     this.clocks = Object.fromEntries(list.map(p => [p.id, this.mode.base]));
     this.phase = 'game'; this.running = false; this.marks = []; this.clearPause(); this.pauseDone = false;
@@ -389,6 +397,7 @@ const server = http.createServer((req, res) => {
   if (url.pathname === '/api/new') { const code = newCode(); rooms.set(code, new Room(code)); return json(res, { code }); }
   if (url.pathname === '/api/sounds') {
     let list = []; try { list = fs.readdirSync(path.join(PUB, 'sounds')).filter(f => /\.(mp3|wav|ogg)$/i.test(f)); } catch { /* */ }
+    try { list = list.concat(fs.readdirSync(path.join(PUB, 'sounds', 'cards')).filter(f => /\.(mp3|wav|ogg)$/i.test(f)).map(f => 'cards/' + f)); } catch { /* */ }
     return json(res, list);
   }
   let p = url.pathname;

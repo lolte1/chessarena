@@ -140,6 +140,9 @@ function layout() {
   updateView(true);
 }
 addEventListener('resize', () => { if (code) layout(); });
+// масштаб браузера (Ctrl+колесо) меняет devicePixelRatio — перестраиваем холст частиц
+let lastDpr = devicePixelRatio;
+setInterval(() => { if (devicePixelRatio !== lastDpr) { lastDpr = devicePixelRatio; if (code) layout(); } }, 1000);
 function buildSquares() {
   const files = 'abcdefghijklmnopqrst';
   let html = '';
@@ -337,7 +340,7 @@ function applyState() {
   renderScorch();
   if (sel && !selObj()) sel = null;
   if (mode !== 'move') for (const o of [...pcs.values(), ...pws.values()]) o.el.classList.remove('lift');
-  if (mode && !canAct() && !((mode === 'move' || mode === 'buy') && canPlan())) setMode(null);
+  if (mode && !canAct() && !(['move', 'buy', 'build', 'house', 'silo', 'aa', 'bag'].includes(mode) && canPlan())) setMode(null);
   if (premove && !canPlan() && !canAct()) premove = null;
   refreshTurnMarks();
   updateView();
@@ -383,6 +386,7 @@ function renderHl() {
   if (mode === 'move' && sp) add(sp.x, sp.y, canAct() ? 'sel' : 'premove');
   if (premove && S) {
     if (premove.t === 'buy') { const g = add(premove.x, premove.y, 'premove ghost'); g.innerHTML = pieceSVG(PIECE_KEYS[premove.kind], myP()?.color || '#fff'); }
+    else if (premove.t === 'build') { const g = add(premove.x, premove.y, 'premove ghost'); g.innerHTML = pieceSVG(BUILD_IMG[premove.type], myP()?.color || '#fff'); }
     else {
       const o = S.pieces.find(q => q.id === premove.id);
       if (o) { add(o.x, o.y, 'premove'); const g = add(premove.x, premove.y, 'premove ghost'); g.innerHTML = pieceSVG(PIECE_KEYS[o.kind], myP()?.color || '#fff'); }
@@ -409,10 +413,9 @@ function renderHints() {
     });
   } else if (mode === 'buy') {
     E.buyTargets(S, me).forEach(([x, y], i) => add(x, y, canAct() ? 'spawn' : 'spawn pre', i).onclick = () => canAct() ? sendAct({ type: 'buy', kind: buyKind, x, y }) : planBuy(buyKind, x, y));
-  } else if (mode === 'build') {
-    E.buildTargets(S, me).forEach(([x, y], i) => add(x, y, 'build', i).onclick = () => sendAct({ type: 'build', x, y }));
-  } else if (mode === 'silo' || mode === 'aa' || mode === 'bag' || mode === 'house') {
-    E.buildTargets(S, me).forEach(([x, y], i) => add(x, y, 'build', i).onclick = () => sendAct({ type: mode, x, y }));
+  } else if (mode === 'build' || mode === 'silo' || mode === 'aa' || mode === 'bag' || mode === 'house') {
+    const t = mode;
+    E.buildTargets(S, me).forEach(([x, y], i) => add(x, y, canAct() ? 'build' : 'build pre', i).onclick = () => canAct() ? sendAct({ type: t, x, y }) : planBuild(t, x, y));
   } else if (mode === 'aim') {
     const si = S.structs.find(o => o.id === sel); if (!si) return;
     for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
@@ -623,6 +626,12 @@ function tryPremove() {
   if (!pm) return;
   const k = E.kingOf(S, me);
   if (k && E.kingsInCheck(S).some(q => q.id === k.id)) { play('illegal'); return toast('Премув отменён: твой король под шахом', 'warn'); }
+  if (pm.t === 'build') {
+    const ok = pm.type === 'build' ? E.canBuild(S, me) : E.canStruct(S, me, pm.type);
+    if (!ok) { play('illegal'); return toast(`Премув отменён: поставить ${BUILD_NAME[pm.type]} уже нельзя`, 'warn'); }
+    if (!E.buildTargets(S, me).some(([x, y]) => x === pm.x && y === pm.y)) { play('illegal'); return toast('Премув отменён: клетка занята', 'warn'); }
+    return sendAct({ type: pm.type, x: pm.x, y: pm.y });
+  }
   if (pm.t === 'buy') {
     if (!E.canBuy(S, me, pm.kind)) { play('illegal'); return toast(myP().blocks < S.cfg.buy[pm.kind] ? 'Премув покупки отменён: не хватает монет' : 'Премув покупки отменён: купить нельзя', 'warn'); }
     if (!E.buyTargets(S, me).some(([x, y]) => x === pm.x && y === pm.y)) { play('illegal'); return toast('Премув покупки отменён: клетка занята', 'warn'); }
@@ -637,6 +646,21 @@ function tryPremove() {
 }
 /** Монеты в начале следующего своего хода — для премува покупки. */
 const coinsNextTurn = () => { const p = myP(); return p ? p.blocks + Math.floor(E.incomeOf(S, me) + (p.frac || 0)) : 0; };
+/** Можно ли заранее (премувом) поставить постройку на деньги следующего хода. */
+function canPlanBuild(type) {
+  const p = myP(); if (!p || !p.king || !E.buildTargets(S, me).length) return false;
+  const coins = coinsNextTurn();
+  if (type === 'build') return coins >= S.cfg.pawnCost && E.pawnsOf(S, me).length < E.farmCap(S, me);
+  const d = E.STRUCT[type];
+  return !!d && coins >= S.cfg[d.cost] && E.structsOf(S, me, type).length < S.cfg[d.max] && (type !== 'bag' || E.bagsLeft(S, me) > 0);
+}
+const BUILD_IMG = { build: 'farm', house: 'house', silo: 'silo', aa: 'aa', bag: 'bag' };
+const BUILD_NAME = { build: 'ферму', house: 'дом', silo: 'ракетную станцию', aa: 'пушку ПВО', bag: 'спальный мешок' };
+function planBuild(type, x, y) {
+  if (!canPlanBuild(type)) { play('illegal'); return toast(`К следующему ходу будет ${coinsNextTurn()} монет — не хватит`, 'err'); }
+  premove = { t: 'build', type, x, y }; setMode(null); play('move-self', 0.5); renderHl();
+  toast(`Премув: поставить ${BUILD_NAME[type]} в начале хода`);
+}
 /** Премув покупки: ставим, если на следующем ходу денег хватит. */
 function planBuy(kind, x, y) {
   if (!E.canBuy(S, me, kind, coinsNextTurn())) { play('illegal'); return toast(`К следующему ходу будет ${coinsNextTurn()} монет — на эту фигуру не хватит`, 'err'); }
@@ -672,7 +696,16 @@ document.addEventListener('keydown', e => {
   if (e.target.tagName === 'INPUT') return;
   if (e.key === 'Escape') { if (premove) { premove = null; renderHl(); toast('Премув отменён'); } return setMode(null); }
   const k = e.key.toLowerCase();
-  if (!canAct()) { if (canPlan() && ['1', '2', '3', '4', '5'].includes(k)) toggleBuy(+k); return; }
+  if (!canAct()) {
+    if (!canPlan()) return;
+    if (['1', '2', '3', '4', '5'].includes(k)) toggleBuy(+k);
+    else if (k === 'z' || k === 'я') toggleBuild();
+    else if (k === 'x' || k === 'ч') toggleStruct('house');
+    else if ((k === 'c' || k === 'с') && !E.structsOf(S, me, 'silo').length) toggleStruct('silo');
+    else if (k === 'v' || k === 'м') toggleStruct('aa');
+    else if (k === 'b' || k === 'и') toggleStruct('bag');
+    return;
+  }
   if (['1', '2', '3', '4', '5'].includes(k)) toggleBuy(+k);
   else if (k === 'z' || k === 'я') toggleBuild();
   else if (k === 'x' || k === 'ч') toggleStruct('house');
@@ -686,6 +719,7 @@ function onStructKey(si) {
 }
 function toggleStruct(type) {
   const p = myP(), d = E.STRUCT[type];
+  if (!canAct()) { if (!canPlan() || !canPlanBuild(type)) return play('illegal'), toast(`К следующему ходу будет ${coinsNextTurn()} монет — ${d.name.toLowerCase()} поставить не получится`, 'err'); return setMode(mode === type ? null : type); }
   if (!E.canStruct(S, me, type)) return play('illegal'), toast(!p.king ? 'Без короля строить нельзя' : type === 'bag' && E.bagsLeft(S, me) <= 0 ? `За партию можно поставить только ${S.cfg.bagsPerGame} мешка` : E.structsOf(S, me, type).length >= S.cfg[d.max] ? `${d.name}: не больше ${S.cfg[d.max]}` : p.blocks < S.cfg[d.cost] ? 'Не хватает монет' : 'Некуда поставить', 'err');
   setMode(mode === type ? null : type);
 }
@@ -698,6 +732,7 @@ function toggleBuy(kind) {
   setMode(mode === 'buy' && buyKind === kind ? null : 'buy', kind);
 }
 function toggleBuild() {
+  if (!canAct()) { if (!canPlan() || !canPlanBuild('build')) return play('illegal'), toast(`К следующему ходу будет ${coinsNextTurn()} монет — ферму поставить не получится`, 'err'); return setMode(mode === 'build' ? null : 'build'); }
   if (!E.canBuild(S, me)) return play('illegal'), toast(!myP().king ? 'Без короля строить нельзя' : E.pawnsOf(S, me).length >= E.farmCap(S, me) ? `Не больше ${E.farmCap(S, me)} ферм — построй дом (X), чтобы ставить больше` : 'Не хватает монет или места', 'err');
   setMode(mode === 'build' ? null : 'build');
 }
@@ -1287,7 +1322,7 @@ function confetti() {
 function drawStar(c, x, y, r) { c.beginPath(); for (let i = 0; i < 10; i++) { const a = -Math.PI / 2 + i * Math.PI / 5, rr = i % 2 ? r * 0.45 : r; c.lineTo(x + Math.cos(a) * rr, y + Math.sin(a) * rr); } c.closePath(); c.fill(); }
 function fxLoop() {
   const cv = $('fx'), c = cv.getContext('2d');
-  c.clearRect(0, 0, cv.width, cv.height);
+  c.save(); c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, cv.width, cv.height); c.restore();   // очищаем весь холст при любом масштабе браузера
   for (let i = parts.length - 1; i >= 0; i--) {
     const p = parts[i];
     p.t++; p.vy += p.g; p.x += p.vx; p.y += p.vy; p.vx *= 0.985; p.rot += 0.15;
@@ -1387,7 +1422,7 @@ function renderPanel() {
   else if (!p.alive) coach = `Ты выбыл (${p.place} место). Можно смотреть и писать в чат.`;
   else if (turnCur !== me) {
     const alive = S.order.filter(id => E.player(S, id).alive), dist = (alive.indexOf(me) - alive.indexOf(cur.id) + alive.length) % alive.length;
-    coach = `Ходит <b>${esc(cur.name)}</b>. ${dist === 1 ? 'Ты следующий — готовься!' : `Твой ход через ${dist}.`} Можно поставить премув: выбери фигуру или покупку заранее.`;
+    coach = `Ходит <b>${esc(cur.name)}</b>. ${dist === 1 ? 'Ты следующий — готовься!' : `Твой ход через ${dist}.`} Можно поставить премув: фигуру, покупку или постройку.`;
   } else if (pending) coach = 'Отправляю ход…';
   else if (mode === 'move') { const pc = selObj(); coach = !pc ? '' : pc.kind === 5 ? `Пешка ходит вперёд на 1 клетку${pc.moved ? '' : ' (первый ход — до 2, в любую из 4 сторон; потом она идёт только туда)'} и бьёт по диагонали вперёд.` : `${E.PIECE_NAMES[pc.kind]}: выбери клетку. Серое кольцо — взятие, красное — взятие короля.`; }
   else if (mode === 'buy') coach = `Куда поставить <b>${E.PIECE_ACC[buyKind]}</b>? Зелёные клетки — рядом с королём.`;
@@ -1402,14 +1437,15 @@ function renderPanel() {
   let acts = '';
   if (p && p.alive && !S.over) {
     const dis = c => (!my || c) ? 'disabled' : '';
+    const bdis = (type, cantNow) => my ? (cantNow ? 'disabled' : '') : (canPlan() && canPlanBuild(type) ? '' : 'disabled');
     const shopOk = k => my ? E.canBuy(S, me, k) : canPlan() && E.canBuy(S, me, k, coinsNextTurn());
     acts = `<div class="shop">${[5, 1, 2, 3, 4].map(k => `<button class="shopbtn ${mode === 'buy' && buyKind === k ? 'on' : ''} ${!my ? 'plan' : ''}" data-buy="${k}" ${shopOk(k) ? '' : 'disabled'}><span class="si">${pieceSVG(PIECE_KEYS[k], p.color)}</span><b>${E.PIECE_NAMES[k]}</b><small>${S.cfg.buy[k]} ${ic('brick')}</small><kbd>${k}</kbd></button>`).join('')}</div>
       <div class="acts">
-      <button class="act ${mode === 'build' ? 'on' : ''}" data-a="build" ${dis(!E.canBuild(S, me))}><span class="ai">${pieceSVG('farm', p.color)}</span><span class="at"><b>Ферма</b><small>${S.cfg.pawnCost} ${ic('brick')} · ${E.pawnsOf(S, me).length}/${E.farmCap(S, me)}</small></span><kbd>Z</kbd></button>
-      <button class="act ${mode === 'house' ? 'on' : ''}" data-a="house" ${dis(!E.canStruct(S, me, 'house'))}><span class="ai">${pieceSVG('house', p.color)}</span><span class="at"><b>Дом</b><small>${S.cfg.houseCost} ${ic('brick')} · ${E.structsOf(S, me, 'house').length}/${S.cfg.maxHouses}</small></span><kbd>X</kbd></button>
+      <button class="act ${mode === 'build' ? 'on' : ''}" data-a="build" ${bdis('build', !E.canBuild(S, me))}><span class="ai">${pieceSVG('farm', p.color)}</span><span class="at"><b>Ферма</b><small>${S.cfg.pawnCost} ${ic('brick')} · ${E.pawnsOf(S, me).length}/${E.farmCap(S, me)}</small></span><kbd>Z</kbd></button>
+      <button class="act ${mode === 'house' ? 'on' : ''}" data-a="house" ${bdis('house', !E.canStruct(S, me, 'house'))}><span class="ai">${pieceSVG('house', p.color)}</span><span class="at"><b>Дом</b><small>${S.cfg.houseCost} ${ic('brick')} · ${E.structsOf(S, me, 'house').length}/${S.cfg.maxHouses}</small></span><kbd>X</kbd></button>
       ${siloBtn(p, dis)}
-      <button class="act ${mode === 'aa' ? 'on' : ''}" data-a="aa" ${dis(!E.canStruct(S, me, 'aa'))}><span class="ai">${pieceSVG('aa', p.color)}</span><span class="at"><b>Пушка ПВО</b><small>${S.cfg.aaCost} ${ic('brick')} · ${E.structsOf(S, me, 'aa').length}/${S.cfg.maxAA}</small></span><kbd>V</kbd></button>
-      <button class="act ${mode === 'bag' ? 'on' : ''}" data-a="bag" ${dis(!E.canStruct(S, me, 'bag'))}><span class="ai">${pieceSVG('bag', p.color)}</span><span class="at"><b>Спальный мешок</b><small>${S.cfg.bagCost} ${ic('brick')} · осталось ${E.bagsLeft(S, me)}</small></span><kbd>B</kbd></button>
+      <button class="act ${mode === 'aa' ? 'on' : ''}" data-a="aa" ${bdis('aa', !E.canStruct(S, me, 'aa'))}><span class="ai">${pieceSVG('aa', p.color)}</span><span class="at"><b>Пушка ПВО</b><small>${S.cfg.aaCost} ${ic('brick')} · ${E.structsOf(S, me, 'aa').length}/${S.cfg.maxAA}</small></span><kbd>V</kbd></button>
+      <button class="act ${mode === 'bag' ? 'on' : ''}" data-a="bag" ${bdis('bag', !E.canStruct(S, me, 'bag'))}><span class="ai">${pieceSVG('bag', p.color)}</span><span class="at"><b>Спальный мешок</b><small>${S.cfg.bagCost} ${ic('brick')} · осталось ${E.bagsLeft(S, me)}</small></span><kbd>B</kbd></button>
     </div>`;
   }
   const isMe = turnCur === me && !S.over;
@@ -1489,8 +1525,8 @@ function showTip() {
 }
 showTip(); setInterval(showTip, 15000);
 function siloBtn(p, dis) {
-  const si = E.structsOf(S, me, 'silo')[0];
-  if (!si) return `<button class="act ${mode === 'silo' ? 'on' : ''}" data-a="silo" ${dis(!E.canStruct(S, me, 'silo'))}><span class="ai">${pieceSVG('silo', p.color)}</span><span class="at"><b>Ракетная станция</b><small>${S.cfg.siloCost} ${ic('brick')} · 0/1</small></span><kbd>C</kbd></button>`;
+  const si = E.structsOf(S, me, 'silo')[0], my = canAct();
+  if (!si) return `<button class="act ${mode === 'silo' ? 'on' : ''}" data-a="silo" ${my ? dis(!E.canStruct(S, me, 'silo')) : (canPlan() && canPlanBuild('silo') ? '' : 'disabled')}><span class="ai">${pieceSVG('silo', p.color)}</span><span class="at"><b>Ракетная станция</b><small>${S.cfg.siloCost} ${ic('brick')} · 0/1</small></span><kbd>C</kbd></button>`;
   const w = E.siloWait(S, si);
   return `<button class="act fire ${mode === 'aim' ? 'on' : ''}" data-a="fire" ${dis(w > 0)}><span class="ai">${pieceSVG('silo', p.color)}</span><span class="at"><b>${w ? 'Перезарядка' : 'Залп!'}</b><small>${w ? `ещё ${w} ${ru(w, 'ход', 'хода', 'ходов')}` : `до ${S.cfg.siloRange} клеток · 3×3`}</small></span><kbd>C</kbd></button>`;
 }
@@ -1506,7 +1542,7 @@ const SHOP = {
 function shopDrag(e, btn, kind, k, click) {
   if (e.button !== 0 || btn.disabled) return;
   const spec = SHOP[kind];
-  const planning = !canAct() && kind === 'buy' && canPlan() && E.canBuy(S, me, k, coinsNextTurn());
+  const planning = !canAct() && canPlan() && (kind === 'buy' ? E.canBuy(S, me, k, coinsNextTurn()) : canPlanBuild(kind));
   if (!spec || (!(canAct() && spec.ok(k)) && !planning)) return click();
   e.preventDefault();
   const sx = e.clientX, sy = e.clientY, targets = spec.targets(), key = t => t[0] + ',' + t[1];
@@ -1537,7 +1573,7 @@ function shopDrag(e, btn, kind, k, click) {
     if (ghost) ghost.remove(); if (preview) preview.remove();
     if (!moved) return click();
     if (cell && canAct()) sendAct(spec.act(k, ...cell));
-    else if (cell && planning) planBuy(k, ...cell);
+    else if (cell && planning) { if (kind === 'buy') planBuy(k, ...cell); else planBuild(kind, ...cell); }
     else setMode(null);
   };
   addEventListener('pointermove', move); addEventListener('pointerup', up);
@@ -1689,7 +1725,7 @@ function renderRules() {
 
 // ======================= ВЕРСИЯ =======================
 // Меняй при каждом обновлении: номер и три слова о главном.
-const VERSION = { n: 8, note: 'новые взрывы ракет' };
+const VERSION = { n: 9, note: 'премув построек, фикс' };
 $('ver').textContent = `version ${VERSION.n}: ${VERSION.note}`;
 
 // ======================= СТАРТ =======================

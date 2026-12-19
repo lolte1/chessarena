@@ -1253,7 +1253,7 @@ const FX = {
   hidden_move() { play('move-opponent'); },
   zombie_wave(e) {
     S.zspawns = [...(S.zspawns || []), ...e.marks.map(([x, y]) => ({ x, y, at: S.round + 1 }))]; renderChaos();
-    zsound('wave', 0.9); setTimeout(() => zsound('groan', 0.6), 500);
+    zsound('wave', 0.8);
     bannerChaos(`Волна зомби ${e.wave}`, `С краёв арены лезут ${e.count} зомби. Бей их фигурами!`, 'ЗОМБИ');
   },
   zombie_rise(e) { zombieAppear(e.monster, true); },
@@ -1394,7 +1394,7 @@ const FX = {
       o.el.animate([{ transform: T(...e.from) }, { transform: T((e.from[0] + e.to[0]) / 2, (e.from[1] + e.to[1]) / 2) + ' rotate(' + (o.flip ? 8 : -8) + 'deg)' }, { transform: T(...e.to) }], { duration: 240, easing: 'ease-in-out' });
       o.el.style.transform = T(...e.to); o.el.style.zIndex = 9 + e.to[1] * 2;
       const m = (S.monsters || []).find(q => q.id === e.monster); if (m) { m.x = e.to[0]; m.y = e.to[1]; }
-      if (Math.random() < 0.12) zsound('groan', 0.35);
+      if (performance.now() - zGroanAt > 7000 && Math.random() < 0.1) { zGroanAt = performance.now(); zsound('groan', 0.45); }
       return;
     }
     const dur = e.kind === 'scp' ? 300 : 480;
@@ -1990,7 +1990,8 @@ function brilliantFx(e) {
   floatText(x, y - 1, 'Бриллиантовый ход!', '#26c6be', 0.9);
 }
 // ---------- зомби ----------
-const ZSND = { groan: ['zombie-groan-1', 'zombie-groan-2', 'zombie-groan-3'], bite: ['zombie-bite'], rise: ['zombie-rise'], death: ['zombie-death-1', 'zombie-death-2'], wave: ['zombie-wave'] };
+const ZSND = { groan: ['zombie-groan-1', 'zombie-groan-2'], bite: ['zombie-bite'], rise: ['zombie-groan-1'], death: ['zombie-death-1'], wave: ['zombie-wave'] };
+let zGroanAt = 0;
 function zsound(k, v = 0.8) { const l = ZSND[k]; play(l[Math.floor(Math.random() * l.length)], v); }
 function zombieAppear(m, rise) {
   if (!S.monsters) S.monsters = []; if (!S.monsters.find(q => q.id === m.id)) S.monsters.push({ ...m });
@@ -2785,7 +2786,7 @@ function renderRules() {
 
 // ======================= ВЕРСИЯ =======================
 // Меняй при каждом обновлении: номер и три слова о главном.
-const VERSION = { n: 28, note: 'лава выходит из берегов, рыба ближе к центру' };
+const VERSION = { n: 29, note: 'звуки зомби' };
 $('ver').textContent = `version ${VERSION.n}: ${VERSION.note}`;
 
 // ======================= СТАРТ =======================

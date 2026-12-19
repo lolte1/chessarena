@@ -3,9 +3,9 @@ import { botAction, botResearch } from '../bot.js';
 let games = 0, rounds = 0, bad = 0, causes = {}, acts = {}, draws = 0, maxR = 0, maxPieces = 0;
 const N = +process.argv[2] || 300, MODE = process.argv[3] || 'ffa';
 for (let k = 0; k < N; k++) {
-  const FFA = MODE === 'ffa' || MODE === 'chaos';
+  const FFA = MODE === 'ffa' || MODE === 'chaos' || MODE === 'turbo';
   const n = FFA ? 2 + (k % 11) : 2 + (k % 7);
-  const opts = MODE === 'chaos' ? { chaos: true } : MODE === 'ffa' ? {} : { teams: true, rts: MODE === 'rts', chaos: MODE === 'tchaos' };
+  const opts = MODE === 'turbo' ? { turbo: true, chaos: true } : MODE === 'chaos' ? { chaos: true } : MODE === 'ffa' ? {} : { teams: true, rts: MODE === 'rts', chaos: MODE === 'tchaos' };
   const S = E.newGame(Array.from({ length: n }, (_, i) => ({ id: 'p' + i, name: 'n' + i, color: '#fff', team: i % 2 })), opts, 1000 + k);
   E.beginTurn(S, []);
   let guard = 0;

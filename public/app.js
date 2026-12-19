@@ -17,7 +17,9 @@ let marks = [];
 let mode = null, sel = null, buyKind = 0, pending = false, dropTo = null, popEl = null;
 let calm = localStorage.getItem('ca.calm') === '1';   // «меньше анимаций» — для теста
 let s = 38;
-const N = 20;
+let N = 20;
+/** Размер карты меняется (турбо — меньше): перестраиваем клетки. */
+function syncSize() { const n = (S && S.size) || 20; if (n === N) return; N = n; $('squares').innerHTML = ''; decorKey = null; layout(); }
 const pcs = new Map(), pws = new Map(), lts = new Map(), wls = new Map(), sts = new Map(), cts = new Map(), bts = new Map(), sks = new Map(), crs = new Map();
 let aimAt = null, premove = null;   // премув: { t: 'pc', id, x, y } или { t: 'buy', kind, x, y }
 const canPlan = () => S && !S.over && myP()?.alive && !canAct();
@@ -132,7 +134,7 @@ function onMsg(m) {
 function layout() {
   const h = innerHeight - 48 - 28 - 2 * 56, w = innerWidth - 430 - 210 - 44 - 40;
   s = Math.max(22, Math.floor(Math.min(h, w) / N));
-  $('board').style.setProperty('--s', s + 'px');
+  $('board').style.setProperty('--s', s + 'px'); document.documentElement.style.setProperty('--n', N);
   const cv = $('fx'), dpr = devicePixelRatio || 1;
   cv.width = N * s * dpr; cv.height = N * s * dpr; cv.getContext('2d').setTransform(dpr, 0, 0, dpr, 0, 0);
   if (!$('squares').children.length) buildSquares();
@@ -416,6 +418,7 @@ function clearBoard() {
 function S_view_reset() { const keep = S; S = null; updateView(true); S = keep; }
 function applyState() {
   if (!S) return;
+  if ((S.size || 20) !== N) syncSize();
   const warnRing = new Map(S.warn.map(w => [w.ring, w.dropRound - S.round]));
   const vis = S.fog ? new Set(S.vis) : null;
   $('board').classList.toggle('fogged', !!vis);
@@ -1022,6 +1025,7 @@ async function animateEvents(ev) {
 const center = (x, y) => [(x + 0.5) * s, (y + 0.5) * s];
 const FX = {
   move(e, d) {
+    if (e.brilliant && e.to) setTimeout(() => brilliantFx(e), 260);
     let o = pcs.get(e.piece);
     if (!e.from || !e.to) { play('move-opponent'); return fogMove(o, e, pcs, () => { const pc = { id: e.piece, owner: e.id, kind: e.kind, x: e.to[0], y: e.to[1] }, q = makePiece(pc); updPiece(q, pc); return q; }, updPiece, { id: e.piece, owner: e.id, kind: e.kind }); }
     if (!o) return;
@@ -1240,6 +1244,33 @@ const FX = {
   },
   round(e) { $('phRound').textContent = `Круг ${e.round}`; if (e.fogOff) { toast('Туман войны рассеялся — теперь видно всю доску', 'warn'); play('start'); } },
   hidden_move() { play('move-opponent'); },
+  coinbird(e) { coinBird(e); },
+  coinbird_gone(e) { const el = coinBirds.get(e.bird); if (el) el.classList.add('taken'); },
+  coinbird_taken(e) {
+    const el = coinBirds.get(e.bird), p = E.player(S, e.id);
+    if (el) { el.classList.add('taken'); const r = el.getBoundingClientRect(); const c = document.createElement('div'); c.className = 'birdcoin'; c.innerHTML = `+5 ${ic('brick')}<small>${p ? esc(p.name) : ''}</small>`; c.style.left = r.left + r.width / 2 + 'px'; c.style.top = r.top + 'px'; document.body.appendChild(c); c.animate([{ transform: 'translate(-50%,0) scale(.6)', opacity: 0 }, { transform: 'translate(-50%,-20px) scale(1.1)', opacity: 1, offset: 0.25 }, { transform: 'translate(-50%,-60px)', opacity: 0 }], { duration: 1500 }).finished.then(() => c.remove()); }
+    bumpBlocks(e.id, e.blocks); play(e.id === me ? 'pawn-max' : 'move-opponent', 0.7);
+    if (e.id === me) toast('Ты поймал птицу: +5 монет!'); else if (p) toast(`${p.name} поймал птицу с монетами`);
+  },
+  thicket(e) {
+    S.bush = [e.y * N + e.x]; renderChaos(); renderDecor();
+    const [cx, cy] = center(e.x, e.y); burst(cx, cy, '#3d7a2a', 26, 3); puff(cx, cy, 10, 1); play('build');
+    floatText(e.x, e.y - 0.8, 'Таинственный куст…', '#9be37a', 0.8);
+  },
+  thicket_grow(e) {
+    S.bush = S.bush || [];
+    e.cells.forEach((c, i) => setTimeout(() => {
+      if (!S.bush.includes(c.y * N + c.x)) S.bush.push(c.y * N + c.x);
+      const o = c.piece != null && pcs.get(c.piece);
+      if (o) o.el.animate([{ transform: T(c.x, c.y), opacity: 1 }, { transform: T(c.x, c.y) + ' scale(.4) rotate(25deg)', opacity: 0, filter: 'hue-rotate(80deg) saturate(3)' }], { duration: 500, fill: 'forwards' });
+      renderChaos(); renderDecor();
+      const b = [...$('layerChaos').querySelectorAll('.cmark.bush')].find(q => q.dataset.i == c.y * N + c.x);
+      if (b) b.firstElementChild?.animate([{ transform: 'scale(0) rotate(-40deg)' }, { transform: 'scale(1.15)', offset: 0.7 }, { transform: 'none' }], { duration: 500, easing: 'ease-out' });
+      burst(...center(c.x, c.y), '#4f9a34', 14, 2.4); play('move-opponent', 0.5);
+      if (o && o.owner === me) toast('Заросли поглотили твою фигуру', 'err');
+    }, i * 300));
+  },
+  bush_burn(e) { S.bush = (S.bush || []).filter(i => i !== e.y * N + e.x); renderChaos(); renderDecor(); burst(...center(e.x, e.y), '#ff8a1a', 16, 2.6); puff(...center(e.x, e.y), 8, 0.8); },
   research(e) {
     const k = E.kingOf(S, e.id); if (k) for (let i = 0; i < 5; i++) flyBrick(k.x, k.y, e.x, e.y, i * 60);
     bumpBlocks(e.id, e.blocks); const p = E.player(S, e.id); if (p) p.research = { key: e.key, at: e.at };
@@ -1263,6 +1294,7 @@ const FX = {
       heli: 'Вертолёт ищет ладьи и ферзей и бьёт по ним залпом фугасов',
       hog: 'Хог райдер снесёт все постройки на отмеченной линии',
       tornado: `Торнадо ${S.cfg.tornadoRounds} круга раскидывает фигуры`,
+      thicket: 'В центре вырос куст. Раз в 2 круга он разрастается и поглощает всё рядом',
     }[e.kind];
     bannerChaos(e.title, sub); if (e.kind === 'hog') play('hog-rider', 1); else play('check', 0.8); shake(1);
     if (e.kind === 'meteor') S.meteors = e.meteors;
@@ -1440,13 +1472,17 @@ const FX = {
     burst(cx, cy, '#c9a46a', 22, 3.2); burst(cx, cy, '#ffd34d', 16, 2.6, { star: true });
     const k = E.kingOf(S, e.id); if (k) for (let i = 0; i < 6; i++) flyBrick(e.x, e.y, k.x, k.y, 200 + i * 60);
     floatText(e.x, e.y - 0.7, `+${e.coins}${ic('brick')}`, '#ffd34d', 1);
-    if (e.piece) {
-      const pc = e.piece; if (!S.pieces.find(q => q.id === pc.id)) S.pieces.push({ ...pc });
-      const po = pcs.get(pc.id) || makePiece(pc); updPiece(po, pc);
-      po.el.animate([{ transform: T(e.x, e.y) + ' scale(.3)', opacity: 0 }, { transform: T(e.x, e.y) + ' translateY(-40%) scale(1.1)', opacity: 1, offset: 0.5 }, { transform: T(pc.x, pc.y) }], { duration: 520, delay: 150, easing: 'ease-out', fill: 'backwards' });
-    }
+    const reveal = () => {
+      if (e.piece) {
+        const pc = e.piece; if (!S.pieces.find(q => q.id === pc.id)) S.pieces.push({ ...pc });
+        const po = pcs.get(pc.id) || makePiece(pc); updPiece(po, pc);
+        po.el.animate([{ transform: T(e.x, e.y) + ' scale(.3)', opacity: 0 }, { transform: T(e.x, e.y) + ' translateY(-40%) scale(1.1)', opacity: 1, offset: 0.5 }, { transform: T(pc.x, pc.y) }], { duration: 520, delay: 150, easing: 'ease-out', fill: 'backwards' });
+        burst(...center(pc.x, pc.y), RARITY[e.kind].c, 18, 3, { star: true });
+      }
+      if (e.id === me) toast(`Ящик твой: ${e.piece ? E.PIECE_NAMES[e.kind] + ' и ' : e.extra ? E.PIECE_NAMES[e.kind] + ' (фигур максимум — монетами) и ' : ''}+${e.coins} монет`);
+    };
     bumpBlocks(e.id, e.blocks);
-    if (e.id === me) { play('pawn-max', 0.8); toast(`Ящик твой: ${e.piece ? E.PIECE_NAMES[e.kind] + ' и ' : ''}+${e.coins} монет`); }
+    if (e.roll) caseOpen(e, reveal); else { reveal(); if (e.id === me) play('pawn-max', 0.8); }
   },
   crate_lost(e) { const o = crs.get(e.crate); if (o) { o.dying = true; o.el.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 300 }).finished.then(() => { o.el.remove(); crs.delete(e.crate); }); } S.drops = (S.drops || []).filter(q => q.id !== e.crate); },
   fire_mark(e) {
@@ -1672,6 +1708,7 @@ const SCP_SVG = `<svg viewBox="0 0 120 160" class="scpsvg"><g class="pose crouch
   <path d="M-1 1 C0 9 -2 17 -5 24" stroke="#e8c9c4" stroke-width=".7"/><path d="M1 1 C3 10 2 18 0 26" stroke="#e8c9c4" stroke-width=".7"/><path d="M3 1 C6 10 6 18 5 25" stroke="#e8c9c4" stroke-width=".7"/><path d="M5 0 C9 7 11 14 12 20" stroke="#e8c9c4" stroke-width=".7"/>
   <path d="M-3 -2 C-1 -6 5 -6 7 -2 C7 2 3 4 1 4 C-2 4 -4 1 -3 -2 Z" fill="#dcc4c0" stroke="#1b1918" stroke-width="1.2"/></g></g>
 </g></svg>`;
+const BUSH_SVG = `<svg viewBox="0 0 20 20"><g stroke="#1c3a12" stroke-width=".6"><circle cx="6" cy="12" r="5" fill="#2f6b22"/><circle cx="14" cy="12" r="5" fill="#2a6020"/><circle cx="10" cy="7" r="5.5" fill="#3d8a2c"/><circle cx="10" cy="13" r="4.5" fill="#357a26"/></g><g fill="#5fae45" opacity=".8"><circle cx="8.5" cy="5.5" r="1.6"/><circle cx="4.5" cy="10.5" r="1.2"/><circle cx="13.5" cy="10" r="1.3"/></g><g fill="#7b2aa8" stroke="#3c0f55" stroke-width=".3"><circle cx="7" cy="14" r="1"/><circle cx="13" cy="15" r="1"/><circle cx="11.5" cy="8.5" r="1"/><circle cx="5" cy="9" r=".8"/></g></svg>`;
 const HELI_SVG = `<svg viewBox="0 0 120 170" class="helisvg"><defs><linearGradient id="hgB" x1="0" x2="1"><stop offset="0" stop-color="#353a3f"/><stop offset=".5" stop-color="#5d646b"/><stop offset="1" stop-color="#33383d"/></linearGradient></defs>
 <g class="hbody" stroke="#16191c" stroke-linejoin="round">
   <path d="M45 30 L43 94 M77 30 L79 94" stroke="#202428" stroke-width="2.4" stroke-linecap="round"/>
@@ -1710,6 +1747,7 @@ function updMonster(o, m) {
 function renderChaos() {
   const L = $('layerChaos'); if (!L) return; L.innerHTML = '';
   const mark = (x, y, cls, txt) => { const d = document.createElement('div'); d.className = 'cmark ' + cls; d.style.transform = T(x, y); if (txt != null) d.innerHTML = `<b>${txt}</b>`; L.appendChild(d); return d; };
+  for (const i of S.bush || []) { const b = mark(i % N, (i / N) | 0, 'bush'); b.dataset.i = i; b.innerHTML = BUSH_SVG; }
   for (const m of S.meteors || []) mark(m.x, m.y, 'mtr' + (m.at - S.round <= 1 ? ' soon' : ''), m.at - S.round);
   for (const sp of S.spawns || []) mark(sp.x, sp.y, 'spawn ' + sp.kind, sp.at - S.round);
   if (S.hog) { for (let j = 0; j < N; j++) { const [x, y] = S.hog.axis === 'x' ? [j, S.hog.line] : [S.hog.line, j]; if (S.cells[y * N + x]) mark(x, y, 'hogline'); }
@@ -1836,6 +1874,7 @@ function renderDecor() {
   if (!decorEls.length) return;
   const busy = new Set(), add = o => busy.add(o.y * N + o.x);
   for (const arr of [S.pieces, S.pawns, S.structs, S.walls, S.boats, S.cities, S.drops, S.monsters]) for (const o of arr || []) add(o);
+  for (const i of S.bush || []) busy.add(i);
   const gone = new Set(S.craters || []);
   for (let i = 0; i < decorEls.length; i++) {
     const d = decorEls[i]; if (!d) continue;
@@ -1845,6 +1884,52 @@ function renderDecor() {
   }
 }
 
+// ---------- открытие аирдропа как кейса (видно всем) ----------
+const RARITY = { 1: { c: '#b0c3d9', n: 'Конь' }, 2: { c: '#d32ce6', n: 'Слон' }, 3: { c: '#eb4b4b', n: 'Ладья' }, 4: { c: '#ffd700', n: 'Ферзь' } };
+function caseOpen(e, done) {
+  const p = E.player(S, e.id), W = 104, CNT = 48, WIN = 40;
+  const roll = () => { const r = Math.random(); return r < 0.45 ? 1 : r < 0.8 ? 2 : r < 0.97 ? 3 : 4; };
+  const items = Array.from({ length: CNT }, (_, i) => i === WIN ? e.kind : roll());
+  document.querySelectorAll('.caseopen').forEach(x => x.remove());
+  const ov = document.createElement('div'); ov.className = 'caseopen';
+  ov.innerHTML = `<div class="ctitle"><b style="color:${p ? p.color : '#fff'}">${p ? esc(p.name) : '?'}</b> открывает аирдроп</div><div class="cwin"><div class="cstrip">${items.map(k => `<div class="ccard" style="--rc:${RARITY[k].c}"><div class="cimg">${pieceSVG(PIECE_KEYS[k], '#f2f2f2')}</div><div class="cname">${RARITY[k].n}</div></div>`).join('')}</div><div class="cmark"></div></div>`;
+  document.body.appendChild(ov);
+  const strip = ov.querySelector('.cstrip'), win = ov.querySelector('.cwin');
+  const off = (Math.random() - 0.5) * W * 0.7, target = -(WIN * W + W / 2 - win.clientWidth / 2 + off);
+  ov.animate([{ opacity: 0, transform: 'translate(-50%,-12px)' }, { opacity: 1, transform: 'translate(-50%,0)' }], { duration: 250, fill: 'both' });
+  const an = strip.animate([{ transform: 'translateX(0)' }, { transform: `translateX(${target}px)` }], { duration: 4500, easing: 'cubic-bezier(.08,.6,.12,1)', fill: 'forwards' });
+  let last = -1; const t0 = performance.now();
+  const tick = () => { if (!ov.isConnected) return; const m = new DOMMatrixReadOnly(getComputedStyle(strip).transform); const idx = Math.floor((-m.m41 + win.clientWidth / 2) / W); if (idx !== last) { last = idx; play('tick', 0.3); } if (performance.now() - t0 < 4450) requestAnimationFrame(tick); };
+  requestAnimationFrame(tick);
+  an.finished.then(() => {
+    strip.children[WIN].classList.add('won');
+    play(e.kind >= 3 ? 'pawn-max' : 'build', 1); if (e.kind === 4) flashScreen('rgba(255,215,0,.3)');
+    done();
+    setTimeout(() => ov.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 300, fill: 'forwards' }).finished.then(() => ov.remove()), 900);
+  }).catch(() => { ov.remove(); done(); });
+}
+function brilliantFx(e) {
+  play('sacrifice', 1);
+  const [x, y] = e.to, d = document.createElement('div'); d.className = 'brillfx'; d.innerHTML = '<b>!!</b>';
+  d.style.transform = T(x, y); d.style.width = d.style.height = s + 'px'; d.style.fontSize = s * 0.3 + 'px'; $('layerFloat').appendChild(d);
+  d.animate([{ opacity: 0, scale: '0.3' }, { opacity: 1, scale: '1.25', offset: 0.15 }, { opacity: 1, scale: '1', offset: 0.85 }, { opacity: 0 }], { duration: 2400 }).finished.then(() => d.remove());
+  burst(...center(x, y), '#1baca6', 26, 3.4, { star: true }); flashScreen('rgba(27,172,166,.2)');
+  floatText(x, y - 1, 'Бриллиантовый ход!', '#26c6be', 0.9);
+}
+// ---------- птица с монетами ----------
+const coinBirds = new Map();
+function coinBird(e) {
+  const el = document.createElement('div'); el.className = 'coinbird';
+  el.innerHTML = `<div class="cbsprite">${BIRD}</div><div class="cbag">${ic('brick')}<b>5</b></div>`;
+  document.body.appendChild(el);
+  const W = innerWidth, H = innerHeight, ltr = e.a < 0.5, y = H * (0.15 + e.y * 0.55), dur = 7000;
+  const kf = []; for (let k = 0; k <= 12; k++) { const t = k / 12; kf.push({ transform: `translate(${ltr ? -120 + (W + 240) * t : W + 120 - (W + 240) * t}px,${y + Math.sin(t * Math.PI * 3) * 26}px)` }); }
+  el.classList.toggle('rtl', !ltr);
+  el.animate(kf, { duration: dur, easing: 'linear', fill: 'both' }).finished.then(() => { el.remove(); coinBirds.delete(e.bird); });
+  el.onpointerdown = ev => { ev.preventDefault(); ev.stopPropagation(); if (el.classList.contains('taken')) return; send({ t: 'grabbird', bird: e.bird }); };
+  coinBirds.set(e.bird, el);
+  try { gullCry(); } catch {}
+}
 // ---------- вода: всплеск и круги ----------
 function splash(x, y, k = 1) {
   const [cx, cy] = center(x, y);
@@ -2446,6 +2531,7 @@ function renderLobby(el) {
     <div class="sect"><h4>Контроль времени</h4><div class="modes">${Object.entries(E.MODES).map(([k, v]) => `<button class="mode ${room.settings.mode === k ? 'on' : ''}" data-mode="${k}" ${host ? '' : 'disabled'}><div class="mi">${modeIcon[k]}</div><b>${v.name}</b><span>${v.label}</span></button>`).join('')}</div>
       <div class="optrow"><span>Сжатие доски${room.settings.rts ? ' <small>(в RTS выключено)</small>' : ''}</span><input type="checkbox" id="optShrink" ${room.settings.shrink && !room.settings.rts ? 'checked' : ''} ${host && !room.settings.rts ? '' : 'disabled'} style="accent-color:var(--green);width:18px;height:18px"></div>
       <div class="optrow"><span>ХАОС <small>(событие каждые 5 кругов)</small></span><input type="checkbox" id="optChaos" ${room.settings.chaos ? 'checked' : ''} ${host ? '' : 'disabled'} style="accent-color:#e5484d;width:18px;height:18px"></div>
+      <div class="optrow"><span>ТУРБО <small>(+30 монет, фермы ×3, карта меньше)</small></span><input type="checkbox" id="optTurbo" ${room.settings.turbo ? 'checked' : ''} ${host ? '' : 'disabled'} style="accent-color:#f5a623;width:18px;height:18px"></div>
       <div class="optrow"><span>Командный режим <small>две команды, союзников бить нельзя</small></span><input type="checkbox" id="optTeams" ${room.settings.teams ? 'checked' : ''} ${host ? '' : 'disabled'} style="accent-color:var(--green);width:18px;height:18px"></div>
       <div class="optrow"><span>RTS <small>туман войны до ${E.CFG.fogLiftRound} круга, только с командами</small></span><input type="checkbox" id="optRts" ${room.settings.rts ? 'checked' : ''} ${host ? '' : 'disabled'} style="accent-color:var(--green);width:18px;height:18px"></div>
       <div class="optrow"><span>Максимум игроков</span><select id="optMax" ${host ? '' : 'disabled'}>${Array.from({ length: 11 }, (_, i) => i + 2).map(n => `<option ${room.settings.maxPlayers === n ? 'selected' : ''}>${n}</option>`).join('')}</select></div></div>
@@ -2461,6 +2547,7 @@ function renderLobby(el) {
   el.querySelectorAll('[data-mode]').forEach(b => b.onclick = () => send({ t: 'settings', mode: b.dataset.mode }));
   if ($('optShrink')) $('optShrink').onchange = e => send({ t: 'settings', shrink: e.target.checked });
   if ($('optChaos')) $('optChaos').onchange = e => send({ t: 'settings', chaos: e.target.checked });
+  if ($('optTurbo')) $('optTurbo').onchange = e => send({ t: 'settings', turbo: e.target.checked });
   if ($('optTeams')) $('optTeams').onchange = e => send({ t: 'settings', teams: e.target.checked });
   if ($('optRts')) $('optRts').onchange = e => send({ t: 'settings', rts: e.target.checked });
   if ($('btnShuffle')) $('btnShuffle').onclick = () => send({ t: 'shuffle_teams' });
@@ -2552,8 +2639,11 @@ function renderRules() {
     <h3>Фермы</h3><p>${cfg.pawnCost} монет, ставится только рядом с королём (клавиша Z). Не ходит, приносит монеты каждый ход. Нажми на ферму — откроется улучшение. Без домов можно ${cfg.maxPawns} ферм${cfg.rtsMaxPawns !== cfg.maxPawns ? ` (в RTS — ${cfg.rtsMaxPawns})` : ''}, каждый дом добавляет ещё ${cfg.housePawns}.</p>
     <table>${BADGES.map((b, i) => `<tr><td><span class="bdg">${badgeSVG(i + 1)}</span></td><td>Уровень ${i + 1}</td><td>+${cfg.pawnIncome[i]} за ход</td><td>${i === 0 ? cfg.pawnCost + ' (постройка)' : cfg.pawnUp[i - 1]}</td></tr>`).join('')}</table>
     <h3>Дом</h3><p>${cfg.houseCost} монет, до ${cfg.maxHouses} штук (клавиша X). Каждый дом +${cfg.housePawns} к лимиту ферм.</p>
-    <h3>ХАОС</h3><p>Если хозяин включил ХАОС, каждые ${cfg.chaosEvery} кругов случается событие:</p><p><b>Метеоритный дождь</b> — ${cfg.meteorCount} клеток помечаются цифрами; каждый круг на одну из них падает метеорит и уничтожает всё, потом клетка ${cfg.meteorBurn} круга горит.<br><b>Улитка-убийца</b> — появляется в центре (через 2 круга после метки), неуязвима, раз в ${cfg.snailEvery} круга ползёт к жертве как король и съедает её, потом выбирает фигуру другого игрока.<br><b>SCP-096</b> — сидит и плачет, пока какая-нибудь фигура не сможет его взять («посмотрит»). Тогда кричит и бежит к ней по 2 клетки за круг, разрывает, потом ${cfg.scpRest} круга сидит. Убить нельзя.<br><b>Лава</b> — через круг вся вода на ${cfg.lavaRounds} круга становится лавой: суда и всё на воде сгорает.<br><b>Патрульный вертолёт</b> — ${cfg.heliRounds} кругов летает над ареной; заметив ладью или ферзя в ${cfg.heliVision} клетках, наводится и в следующем круге даёт залп из 6 фугасов в 2 ряда, каждый с шансом 50% разрывает то, во что попал. ПВО может его сбить — тогда падают 4 ящика (по половине аирдропа).<br><b>Хог райдер</b> — отмечает линию и в следующем круге проносится по ней, снося все постройки.<br><b>Торнадо</b> — ${cfg.tornadoRounds} круга бродит по полю и раскидывает фигуры из своей зоны 3×3. Улитка и SCP-096 бывают не больше одного раза за партию.</p>
-    <h3>Аирдроп</h3><p>Город всегда стоит в центре арены. С ${cfg.dropFirst}-го круга примерно раз в ${cfg.dropEvery} кругов над ареной пролетает грузовой самолёт и сбрасывает ящик в зону города. Ящик спускается на парашюте ${cfg.dropFall} круга — цифра рядом показывает, сколько осталось. Встань на приземлившийся ящик любой фигурой (или стой под ним, когда он падает) — получишь ${cfg.dropCoins} монет и случайную фигуру: коня, слона или ладью. Если фигур уже максимум, вместо неё дадут её стоимость монетами.</p>
+    <h3>ХАОС</h3><p>Если хозяин включил ХАОС, каждые ${cfg.chaosEvery} кругов случается событие:</p><p><b>Метеоритный дождь</b> — ${cfg.meteorCount} клеток помечаются цифрами; каждый круг на одну из них падает метеорит и уничтожает всё, потом клетка ${cfg.meteorBurn} круга горит.<br><b>Улитка-убийца</b> — появляется в центре (через 2 круга после метки), неуязвима, раз в ${cfg.snailEvery} круга ползёт к жертве как король и съедает её, потом выбирает фигуру другого игрока.<br><b>SCP-096</b> — сидит и плачет, пока какая-нибудь фигура не сможет его взять («посмотрит»). Тогда кричит и бежит к ней по 2 клетки за круг, разрывает, потом ${cfg.scpRest} круга сидит. Убить нельзя.<br><b>Лава</b> — через круг вся вода на ${cfg.lavaRounds} круга становится лавой: суда и всё на воде сгорает.<br><b>Патрульный вертолёт</b> — ${cfg.heliRounds} кругов летает над ареной; заметив ладью или ферзя в ${cfg.heliVision} клетках, наводится и в следующем круге даёт залп из 6 фугасов в 2 ряда, каждый с шансом 50% разрывает то, во что попал. ПВО может его сбить — тогда падают 4 ящика (по половине аирдропа).<br><b>Хог райдер</b> — отмечает линию и в следующем круге проносится по ней, снося все постройки.<br><b>Заросли</b> — в середине карты вырастает таинственный куст; раз в 2 круга он захватывает 2 соседние клетки (в первую очередь с фигурами и постройками) и уничтожает всё на них. Сквозь куст ходить нельзя; ракеты, миномёт и метеориты его выжигают.<br><b>Торнадо</b> — ${cfg.tornadoRounds} круга бродит по полю и раскидывает фигуры из своей зоны 3×3. Улитка и SCP-096 бывают не больше одного раза за партию.</p>
+    <h3>Режим ТУРБО</h3><p>Хозяин комнаты может включить ТУРБО: на старте на 30 монет больше, фермы приносят в 3 раза больше, карта на 20% меньше.</p>
+    <h3>Бриллиантовый ход !!</h3><p>Если ладья или ферзь берёт фигуру слабее себя и при этом встаёт под удар фигуры слабее себя — это жертва: ход помечается !! и играет особый звук. Просто для красоты.</p>
+    <h3>Птицы с монетами</h3><p>Дважды за игру над экраном пролетает птица с мешочком монет. Кто первым по ней кликнет — получает 5 монет.</p>
+    <h3>Аирдроп</h3><p>Город всегда стоит в центре арены. С ${cfg.dropFirst}-го круга примерно раз в ${cfg.dropEvery} кругов над ареной пролетает грузовой самолёт и сбрасывает ящик в зону города. Ящик спускается на парашюте ${cfg.dropFall} круга — цифра рядом показывает, сколько осталось. Встань на приземлившийся ящик любой фигурой (или стой под ним, когда он падает) — получишь ${cfg.dropCoins} монет и случайную фигуру — её выбор крутится как кейс: конь (серый), слон (розовый), ладья (красная) или очень редко ферзь (жёлтый). Если фигур уже максимум, вместо неё дадут её стоимость монетами.</p>
     <h3>Пожар</h3><p>Арена сужается до 6×6 и дальше не уменьшается. Вместо этого начинается пожар: каждый второй круг случайная клетка помечается огоньком, а в следующем круге вспыхивает — всё, что на ней стоит (фигуры, фермы, постройки), сгорает. Клетка горит два круга, на неё нельзя встать; когда она догорает, помечается следующая.</p>
     <h3>Город и шахты</h3><p>На карте один город — далеко от королей. Зона захвата 5×5, как у ПВО. У кого в зоне больше фигур, тот захватывает город и получает +${cfg.cityIncome} монет каждый ход. Ракетная станция может разбомбить город или шахту: если целиться прямо в него, одна ракета точно попадёт. Разбомблённый город или шахта горит и дымится, зоны и дохода у него больше нет; руины можно снести взятием (монет не дают). Шахт минимум ${cfg.quarries}: ближе к центру, не ближе 3 клеток к королям и не вплотную к зоне города; в командном режиме их 4, поровну на половинах обеих команд. Зона шахты 3×3, она даёт +${cfg.quarryIncome} монеты за ход. На клетку города или шахты встать нельзя. Владелец сохраняется, пока кто-то не соберёт в зоне больше фигур.</p>
     <h3>Вода</h3><p>Озёра каждый раз разные. На воду нельзя встать, ладья, слон и ферзь через неё не скользят, конь перепрыгивает. В центре доски воды не бывает.</p>
@@ -2577,7 +2667,7 @@ function renderRules() {
 
 // ======================= ВЕРСИЯ =======================
 // Меняй при каждом обновлении: номер и три слова о главном.
-const VERSION = { n: 25, note: 'звуки ПВО и артиллерии' };
+const VERSION = { n: 26, note: 'турбо, кейсы, заросли, птицы' };
 $('ver').textContent = `version ${VERSION.n}: ${VERSION.note}`;
 
 // ======================= СТАРТ =======================

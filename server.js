@@ -27,7 +27,7 @@ class Room {
     this.code = code;
     this.members = new Map();     // id → {id, token, name, color, role, ws, connected, bot}
     this.hostId = null;
-    this.settings = { mode: 'blitz', maxPlayers: 12, shrink: true, teams: false, rts: false, chaos: false };
+    this.settings = { mode: 'blitz', maxPlayers: 12, shrink: true, teams: false, rts: false, chaos: false, turbo: false };
     this.phase = 'lobby';
     this.S = null; this.clocks = {}; this.running = false; this.turnStart = 0; this.timer = null; this.botTimer = null;
     this.chat = []; this.lastActive = Date.now();
@@ -132,6 +132,7 @@ class Room {
         if (msg.maxPlayers) this.settings.maxPlayers = Math.max(2, Math.min(12, +msg.maxPlayers | 0));
         if (typeof msg.shrink === 'boolean') this.settings.shrink = msg.shrink;
         if (typeof msg.chaos === 'boolean') this.settings.chaos = msg.chaos;
+        if (typeof msg.turbo === 'boolean') this.settings.turbo = msg.turbo;
         if (typeof msg.teams === 'boolean') { this.settings.teams = msg.teams; if (!msg.teams) this.settings.rts = false; }
         if (typeof msg.rts === 'boolean') { this.settings.rts = msg.rts; if (msg.rts) this.settings.teams = true; }
         return this.sync();
@@ -147,6 +148,12 @@ class Room {
         const list = this.players().sort(() => Math.random() - 0.5);
         list.forEach((p, i) => { p.team = i % 2; });
         return this.sync();
+      }
+      case 'grabbird': {
+        if (this.phase !== 'game' || !this.S) return;
+        const r = E.grabBird(this.S, m.id, +msg.bird);
+        if (!r.ok) return this.send(m, { t: 'error', msg: r.err });
+        return this.emit('events', { clocks: this.liveClocks(), keepRunning: true }, r.events);
       }
       case 'research': {
         if (this.phase !== 'game' || !this.S || !this.running) return;
@@ -250,7 +257,7 @@ class Room {
   startGame() {
     clearTimeout(this.timer);
     const list = this.players();
-    this.S = E.newGame(list.map(p => ({ id: p.id, name: p.name, color: p.color, team: p.team | 0 })), { teams: this.settings.teams, rts: this.settings.rts, chaos: this.settings.chaos || !!process.env.CA_CHAOS, chaosOrder: process.env.CA_CHAOS_ORDER ? process.env.CA_CHAOS_ORDER.split(',') : undefined, cfg: { shrink: this.settings.shrink, ...(process.env.CA_SHRINK_START ? { shrinkStartRound: +process.env.CA_SHRINK_START } : {}), ...(process.env.CA_CHAOS_EVERY ? { chaosEvery: +process.env.CA_CHAOS_EVERY } : {}) } }, crypto.randomInt(1e9));
+    this.S = E.newGame(list.map(p => ({ id: p.id, name: p.name, color: p.color, team: p.team | 0 })), { teams: this.settings.teams, rts: this.settings.rts, turbo: this.settings.turbo || !!process.env.CA_TURBO, chaos: this.settings.chaos || !!process.env.CA_CHAOS, chaosOrder: process.env.CA_CHAOS_ORDER ? process.env.CA_CHAOS_ORDER.split(',') : undefined, cfg: { shrink: this.settings.shrink, ...(process.env.CA_SHRINK_START ? { shrinkStartRound: +process.env.CA_SHRINK_START } : {}), ...(process.env.CA_CHAOS_EVERY ? { chaosEvery: +process.env.CA_CHAOS_EVERY } : {}) } }, crypto.randomInt(1e9));
     this.mode = E.MODES[this.settings.mode]; this.S.mode = this.settings.mode;
     this.clocks = Object.fromEntries(list.map(p => [p.id, this.mode.base]));
     this.phase = 'game'; this.running = false; this.marks = [];
@@ -258,7 +265,7 @@ class Room {
     this.sync();
     for (const m of this.members.values()) m.lastVis = null;
     this.emit('start', { clocks: this.clocks, mode: this.settings.mode });
-    this.sysChat(`Партия началась · ${this.mode.name} ${this.mode.label}${this.settings.rts ? ' · RTS' : this.settings.teams ? ' · команды' : ''}${this.settings.chaos ? ' · ХАОС' : ''}`);
+    this.sysChat(`Партия началась · ${this.mode.name} ${this.mode.label}${this.settings.rts ? ' · RTS' : this.settings.teams ? ' · команды' : ''}${this.settings.chaos ? ' · ХАОС' : ''}${this.settings.turbo ? ' · ТУРБО' : ''}`);
     setTimeout(() => {
       if (this.phase !== 'game') return;
       const ev = []; E.beginTurn(this.S, ev);

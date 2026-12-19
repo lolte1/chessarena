@@ -682,8 +682,8 @@ body.calm.lowtime #turnGlow::after{animation:none}
 .city.quarry .zone{left:-100%;top:-100%;width:300%;height:300%}
 .city.quarry .body{inset:2%}
 /* пожар на арене 6×6 */
-.sq.firemark{box-shadow:inset 0 0 0 3px rgba(255,140,40,.9);animation:firewarn 1s ease-in-out infinite}
-.sq.firemark::after{content:"🔥";position:absolute;right:4%;top:2%;font-size:calc(var(--s)*.28);filter:drop-shadow(0 1px 1px #000);opacity:.9}
+.sq.firemark::after{content:"";position:absolute;inset:0;background:repeating-linear-gradient(45deg,rgba(229,72,77,.42) 0 5px,rgba(229,72,77,.18) 5px 10px);animation:warnblink .6s ease-in-out infinite;pointer-events:none}
+.sq.firemark::before{content:"";position:absolute;inset:13%;background:url(/pieces/fire-mark.png) center/contain no-repeat;opacity:.34;z-index:1;pointer-events:none}
 @keyframes firewarn{50%{box-shadow:inset 0 0 0 3px rgba(255,140,40,.35),inset 0 0 calc(var(--s)*.3) rgba(255,120,30,.35)}}
 .sq.burning{background:radial-gradient(circle at 50% 75%,#ffd34d 0 12%,#ff7a1a 30%,#c2361b 55%,#4a1d10 85%)!important;overflow:hidden}
 .sq.burning::before{content:"";position:absolute;inset:8% 14% 4%;background:radial-gradient(ellipse at 50% 100%,#fff3b0 0 15%,#ffb02e 35%,rgba(255,80,20,.8) 60%,transparent 72%);border-radius:50% 50% 40% 40%/70% 70% 30% 30%;animation:flame .45s ease-in-out infinite alternate;transform-origin:50% 100%}
@@ -853,7 +853,7 @@ body.calm.lowtime #turnGlow::after{animation:none}
 @keyframes drip{0%{stroke-dasharray:0 20}60%{stroke-dasharray:8 20}100%{stroke-dasharray:8 20;opacity:0}}
 
 /* рыбная точка */
-.sq.fishspot::after{content:"🐟";position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:calc(var(--s)*.42);opacity:1!important;background:radial-gradient(circle,rgba(255,255,255,.35) 0 18%,transparent 19% 30%,rgba(255,255,255,.25) 31% 34%,transparent 35%);animation:fishb 2.2s ease-in-out infinite;pointer-events:none;z-index:1}
+.sq.fishspot::after{content:"";position:absolute;inset:0;opacity:1!important;background:url(/pieces/fish.png) center/62% no-repeat,radial-gradient(circle,rgba(255,255,255,.35) 0 18%,transparent 19% 30%,rgba(255,255,255,.25) 31% 34%,transparent 35%);animation:fishb 2.2s ease-in-out infinite;pointer-events:none;z-index:1;filter:drop-shadow(0 1px 1.5px rgba(10,40,70,.55))}
 @keyframes fishb{0%,100%{transform:translateY(0) scale(1)}50%{transform:translateY(-6%) scale(1.06)}}
 .sq.lava.fishspot::after{display:none}
 

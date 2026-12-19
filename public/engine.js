@@ -184,14 +184,18 @@ function makeCities(S, rnd) {
     put(x, y, 'city'); }
   const city = S.cities[0];
   // шахты: не ближе 3 клеток к королям и минимум на клетку дальше зоны города
-  const want = cfg.quarries + (rnd() < 0.4 ? 1 : 0);
-  for (let minD = 4; minD >= 2; minD--) for (let tries = 0; tries < 600 && S.cities.length - 1 < want; tries++) {
-    const x = 1 + Math.floor(rnd() * (n - 2)), y = 1 + Math.floor(rnd() * (n - 2));
-    if (kings.some(k => cheb([k.x, k.y], [x, y]) < cfg.quarryKingDist)) continue;
-    if (city && cheb([city.x, city.y], [x, y]) < cfg.cityRadius + 2) continue;
-    if (S.cities.some(c => c.kind === 'quarry' && cheb([c.x, c.y], [x, y]) < minD)) continue;
-    if (!landAround(x, y, 1)) continue;
-    put(x, y, 'quarry');
+  // ближе к центру; в командном режиме — парами, симметрично относительно центра (команды стоят на противоположных сторонах)
+  const teams = S.players.some(p => p.team != null);
+  const want = teams ? 4 : cfg.quarries + (rnd() < 0.4 ? 1 : 0);
+  const cx = (n - 1) / 2, cy = (n - 1) / 2, nq = () => S.cities.filter(c => c.kind === 'quarry').length;
+  const ok = (x, y, minD, maxR) => x >= 1 && y >= 1 && x < n - 1 && y < n - 1 && Math.max(Math.abs(x - cx), Math.abs(y - cy)) <= maxR
+    && !kings.some(k => cheb([k.x, k.y], [x, y]) < cfg.quarryKingDist) && !(city && cheb([city.x, city.y], [x, y]) < cfg.cityRadius + 2)
+    && !S.cities.some(c => c.kind === 'quarry' && cheb([c.x, c.y], [x, y]) < minD) && landAround(x, y, 1);
+  for (let maxR = Math.ceil(n * 0.26); maxR <= n && nq() < want; maxR += 2) for (let minD = 4; minD >= 2 && nq() < want; minD--) for (let tries = 0; tries < 500 && nq() < want; tries++) {
+    const x = Math.round(cx + (rnd() * 2 - 1) * maxR), y = Math.round(cy + (rnd() * 2 - 1) * maxR);
+    if (!ok(x, y, minD, maxR)) continue;
+    if (teams) { const mx = n - 1 - x, my = n - 1 - y; if (cheb([x, y], [mx, my]) < minD) continue; put(x, y, 'quarry'); if (!ok(mx, my, minD, maxR)) { S.cities.pop(); S.cells[y * n + x] = 1; continue; } put(mx, my, 'quarry'); }
+    else put(x, y, 'quarry');
   }
 }
 export const cityZone = (S, c) => { const r = siteRadius(S, c), out = []; for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) if ((dx || dy) && inGrid(S, c.x + dx, c.y + dy)) out.push([c.x + dx, c.y + dy]); return out; };
@@ -1217,7 +1221,7 @@ function barracksTurn(S, p, ev) {
     const spot = DIR8.map(([dx, dy]) => [b.x + dx, b.y + dy]).find(([x, y]) => empty(S, x, y, p.id));
     if (!spot) continue;
     b.ready = p.turns + S.cfg.barracksEvery;
-    const pc = { id: S.nid++, owner: p.id, kind: 5, x: spot[0], y: spot[1] };
+    const pc = { id: S.nid++, owner: p.id, kind: rand(S) < 0.5 ? 1 : 2, x: spot[0], y: spot[1] };   // лёгкая фигура: конь или слон
     S.pieces.push(pc);
     ev.push({ type: 'barracks_spawn', id: p.id, barracks: b.id, from: [b.x, b.y], piece: { ...pc } });
     tripMine(S, spot[0], spot[1], ev);

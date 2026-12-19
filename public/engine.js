@@ -926,7 +926,7 @@ export const CARDS = {
   banana: { r: 1, name: 'Банановая кожура', img: 'banana', t: 'nearOwn', text: 'Враг, вставший на кожуру, скользит ещё на 2 клетки' },
   flash: { r: 1, name: 'Флешка', img: 'flashbang', t: 'none', text: 'Враги в радиусе 2 от короля ослеплены: пропускают ход' },
   smoke: { r: 1, name: 'Дымовая граната', img: 'smoke', t: 'any', text: 'Дым 3×3 на 2 круга: внутри врагам не видно и не прицелиться' },
-  creeper: { r: 1, name: 'Крипер', img: 'creeper', t: 'kingAdj', text: 'Идёт к ближайшему врагу и взрывается крестом. Взяли — взрывается' },
+  creeper: { r: 1, name: 'Крипер', img: 'creeper', t: 'kingAdj', text: 'Идёт к ближайшему врагу и взрывает его и 3 случайные клетки вокруг. Взяли — взрывается' },
   qblock: { r: 1, name: 'Блок «?»', img: 'qblock', t: 'none', text: 'Монеты, гриб-пешка или… ничего' },
   hook: { r: 1, name: 'Мясной крюк', img: 'hook', t: 'enemyLine', text: 'Притягивает врага на прямой (до 5 клеток) вплотную к своей фигуре' },
   coin: { r: 1, name: 'Подбрось монетку', img: 'coin', t: 'none', text: 'Орёл — монеты ×2 (до +20), решка — −10' },
@@ -1011,8 +1011,11 @@ function knock(S, pc, dx, dy, d, ev, why) {
   if (!tripMine(S, x, y, ev)) openCrate(S, x, y, ev);
 }
 function kingFell(S, pc, ev) { const pl = player(S, pc.owner); if (pl && pl.king) { pl.king = false; ev.push({ type: 'king_down', id: pl.id, by: null }); eliminate(S, pl.id, 'fall', ev); } }
-function creeperBoom(S, x, y, ev) {
-  const cells = [[x, y], ...DIR4.map(([dx, dy]) => [x + dx, y + dy])].filter(([a, b]) => inGrid(S, a, b));
+/** Взрыв крипера в (x,y): цель t (клетка фигуры, на которую он шёл) и 3 случайные клетки вокруг него. */
+function creeperBoom(S, x, y, ev, t) {
+  const around = DIR8.map(([dx, dy]) => [x + dx, y + dy]).filter(([a, b]) => inGrid(S, a, b) && S.cells[b * S.size + a] && !(t && a === t[0] && b === t[1]));
+  const cells = [[x, y]]; if (t) cells.push([...t]);
+  for (let i = 0; i < 3 && around.length; i++) cells.push(around.splice(Math.floor(rand(S) * around.length), 1)[0]);
   ev.push({ type: 'creeper_boom', x, y, cells });
   for (const [a, b] of cells) destroyAt(S, a, b, ev);
   afterKills(S, ev);
@@ -1179,9 +1182,10 @@ function cardRound(S, ev) {
         const to = monsterStep(S, m, t);
         if (to && !(to[0] === t.x && to[1] === t.y)) { ev.push({ type: 'monster_move', monster: m.id, kind: 'creeper', from: [m.x, m.y], to, state: 'hunt' }); m.x = to[0]; m.y = to[1]; }
       }
-      if (S.pieces.some(o => hostile(S, o.owner, m.owner) && cheb([o.x, o.y], [m.x, m.y]) <= 1)) {
+      const near = S.pieces.includes(t) && cheb([t.x, t.y], [m.x, m.y]) <= 1 ? t : S.pieces.find(o => hostile(S, o.owner, m.owner) && cheb([o.x, o.y], [m.x, m.y]) <= 1);
+      if (near) {
         ev.push({ type: 'creeper_hiss', monster: m.id, x: m.x, y: m.y });
-        S.monsters = S.monsters.filter(o => o !== m); creeperBoom(S, m.x, m.y, ev); if (S.over) return;
+        S.monsters = S.monsters.filter(o => o !== m); creeperBoom(S, m.x, m.y, ev, [near.x, near.y]); if (S.over) return;
       }
     } else if (m.kind === 'wolf') {
       const k = kingPc(S, m.owner); if (!k) continue;

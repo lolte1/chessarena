@@ -665,7 +665,7 @@ function infoFor(x, y) {
     pc.kind ? `Цена ${c.buy[pc.kind]}, за взятие — половина` : 'За взятие — половина монет хозяина'] };
   const m = (S.monsters || []).find(o => o.x === x && o.y === y);
   if (m && m.kind === 'pea') return { t: 'Горохострел', o: own(m.owner), l: ['Каждый круг стреляет по горизонтали: первый враг оглушён и отброшен', `Взять — +${c.peaReward}`] };
-  if (m && m.kind === 'creeper') return { t: 'Крипер', o: own(m.owner), l: ['Идёт к ближайшему врагу и взрывается крестом. Возьмёшь — взорвётся вместе со взявшим'] };
+  if (m && m.kind === 'creeper') return { t: 'Крипер', o: own(m.owner), l: ['Идёт к ближайшему врагу и взрывает его и 3 случайные клетки вокруг. Возьмёшь — взорвётся вместе со взявшим'] };
   if (m && m.kind === 'wolf') return { t: 'Волк', o: own(m.owner), l: ['Охраняет короля, кусает врагов рядом. Король может поменяться с ним местами', `Взять — +${c.wolfReward}`] };
   if (m) return { t: { zombie: 'Зомби', boar: 'Дикий кабан', bear: 'Медведь', snail: 'Улитка-убийца', scp: 'SCP-096' }[m.kind] || 'Чудовище', l: [
     { zombie: `Идёт к ближайшей фигуре и кусает; укушенная встаёт зомби. Взять фигурой — +${c.zombieReward}`, boar: `Бродит, от фигур убегает. Взять — +${c.boarReward}`, bear: `Идёт к слабейшей фигуре: 50% задерёт, иначе убежит. Короля не трогает. Взять — +${c.bearReward}`, snail: 'Ползёт к жертве и съедает её. Неуязвима', scp: 'Кто на него «посмотрит» — за тем бежит и разрывает. Неуязвим' }[m.kind] || ''] };
@@ -2198,11 +2198,11 @@ function flyCard(e) {
   const w = document.createElement('div'); w.className = 'flycard'; w.innerHTML = gameCardHTML(e.card);
   const sh = document.createElement('div'); sh.className = 'flyshadow';
   document.body.append(sh, w);
-  const D = c.r >= 3 ? 700 : 520, sc0 = from ? from.width / 200 : 0.5, sc1 = 0.42, arc = Math.min(220, Math.hypot(tx - fx, ty - fy) * 0.35);
+  const D = c.r >= 3 ? 750 : 580, sc0 = from ? from.width / 200 : 0.7, sc1 = 0.85, arc = Math.min(220, Math.hypot(tx - fx, ty - fy) * 0.35);
   const kf = [], ks = [];
   for (let i = 0; i <= 10; i++) {
     const t = i / 10, ez = 1 - Math.pow(1 - t, 2.2), x = fx + (tx - fx) * ez, y = fy + (ty - fy) * ez - Math.sin(Math.PI * t) * arc;
-    const sc = sc0 + (sc1 - sc0) * ez + Math.sin(Math.PI * t) * 0.18;
+    const sc = sc0 + (sc1 - sc0) * ez + Math.sin(Math.PI * t) * 0.3;
     kf.push({ transform: `translate(${x}px,${y}px) translate(-50%,-50%) rotate(${(1 - ez) * -200 + 0}deg) scale(${sc})` });
     ks.push({ transform: `translate(${fx + (tx - fx) * ez + 18}px,${fy + (ty - fy) * ez + 26}px) translate(-50%,-50%) scale(${(sc0 + (sc1 - sc0) * ez) * (1 - Math.sin(Math.PI * t) * 0.35)})`, opacity: 0.25 + 0.25 * (1 - Math.sin(Math.PI * t)) });
   }
@@ -3188,7 +3188,7 @@ function renderRules() {
 
 // ======================= ВЕРСИЯ =======================
 // Меняй при каждом обновлении: номер и три слова о главном.
-const VERSION = { n: 34, note: 'карты!' };
+const VERSION = { n: 35, note: 'крипер, крупнее карта в полёте' };
 $('ver').textContent = `version ${VERSION.n}: ${VERSION.note}`;
 
 // ======================= СТАРТ =======================

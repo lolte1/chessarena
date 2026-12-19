@@ -557,6 +557,7 @@ function renderHints() {
 function setMode(m, opt) {
   closePop();
   mode = m;
+  document.body.classList.toggle('aiming', m === 'aim');
   if (m !== 'move') { sel = null; for (const o of [...pcs.values(), ...pws.values()]) o.el.classList.remove('lift'); }
   void 0;
   aimAt = null;
@@ -748,6 +749,7 @@ function showGivePop(to) {
 }
 /** Выбрана своя фигура и кликнули по цели (вражеской фигуре/постройке) — ходим туда. */
 function clickTarget(x, y) {
+  if (mode === 'aim') { const si = S.structs.find(o => o.id === sel); if (si && S.cells[y * N + x] && E.inRange(S, si, x, y)) { aimAt = null; sendAct({ type: 'launch', silo: si.id, x, y }); return true; } return false; }
   if (mode !== 'move' || !sel || !selMoves().some(m => m[0] === x && m[1] === y)) return false;
   doMove(sel, x, y); return true;
 }
@@ -836,7 +838,7 @@ function planBuy(kind, x, y) {
 function sendAct(a) {
   if (!canAct()) return;
   pending = true; closePop();
-  mode = null; sel = null;
+  mode = null; sel = null; document.body.classList.remove('aiming');
   for (const o of [...pcs.values(), ...pws.values()]) o.el.classList.remove('lift');
   $('layerHint').innerHTML = '';
   send({ t: 'act', action: a });
@@ -911,7 +913,7 @@ function toggleBuild() {
 
 // ======================= ХОД ПАРТИИ =======================
 async function onStart(m) {
-  S = m.state; clocks = m.clocks; running = false; turnCur = null; pending = false; mode = null; sel = null;
+  S = m.state; clocks = m.clocks; running = false; turnCur = null; pending = false; mode = null; sel = null; document.body.classList.remove('aiming');
   closeModal(); clearBoard(); menuMusic(false); ambient(true);
   applyState();
   play('start');
@@ -1645,7 +1647,7 @@ function updMonster(o, m) {
 function renderChaos() {
   const L = $('layerChaos'); if (!L) return; L.innerHTML = '';
   const mark = (x, y, cls, txt) => { const d = document.createElement('div'); d.className = 'cmark ' + cls; d.style.transform = T(x, y); if (txt != null) d.innerHTML = `<b>${txt}</b>`; L.appendChild(d); return d; };
-  for (const m of S.meteors || []) mark(m.x, m.y, 'meteor' + (m.at - S.round <= 1 ? ' soon' : ''), m.at - S.round);
+  for (const m of S.meteors || []) mark(m.x, m.y, 'mtr' + (m.at - S.round <= 1 ? ' soon' : ''), m.at - S.round);
   for (const sp of S.spawns || []) mark(sp.x, sp.y, 'spawn ' + sp.kind, sp.at - S.round);
   if (S.hog) { for (let j = 0; j < N; j++) { const [x, y] = S.hog.axis === 'x' ? [j, S.hog.line] : [S.hog.line, j]; if (S.cells[y * N + x]) mark(x, y, 'hogline'); }
     const st = S.hog.dir > 0 ? 0 : N - 1, [ax, ay] = S.hog.axis === 'x' ? [st, S.hog.line] : [S.hog.line, st];
@@ -2468,7 +2470,7 @@ function renderRules() {
 
 // ======================= ВЕРСИЯ =======================
 // Меняй при каждом обновлении: номер и три слова о главном.
-const VERSION = { n: 18, note: 'стройка: К, Л, Ф' };
+const VERSION = { n: 19, note: 'прицел и метеориты' };
 $('ver').textContent = `version ${VERSION.n}: ${VERSION.note}`;
 
 // ======================= СТАРТ =======================

@@ -731,12 +731,12 @@ body.calm.lowtime #turnGlow::after{animation:none}
 #layerChaos{position:absolute;inset:0;pointer-events:none;z-index:4}
 .cmark{position:absolute;left:0;top:0;width:var(--s);height:var(--s);display:flex;align-items:center;justify-content:center}
 .cmark b{font-weight:900;font-size:calc(var(--s)*.32);color:#fff;text-shadow:0 1px 3px #000,0 0 6px #000}
-.cmark.meteor{background:radial-gradient(circle,rgba(255,110,30,.35) 0 30%,transparent 60%);box-shadow:inset 0 0 0 2px rgba(255,120,40,.75);border-radius:6px}
-.cmark.meteor.soon{animation:mpulse .6s ease-in-out infinite alternate;background:radial-gradient(circle,rgba(255,60,20,.65) 0 35%,transparent 70%)}
+.cmark.mtr{background:radial-gradient(circle,rgba(255,110,30,.35) 0 30%,transparent 60%);box-shadow:inset 0 0 0 2px rgba(255,120,40,.75);border-radius:6px}
+.cmark.mtr.soon{animation:mpulse .6s ease-in-out infinite alternate;background:radial-gradient(circle,rgba(255,60,20,.65) 0 35%,transparent 70%)}
 @keyframes mpulse{to{box-shadow:inset 0 0 0 3px rgba(255,60,20,1),0 0 12px rgba(255,80,20,.8)}}
-.cmark.spawn{border-radius:50%;background:radial-gradient(circle,rgba(120,40,160,.7) 0 25%,rgba(60,0,90,.4) 50%,transparent 70%);animation:spin 2s linear infinite}
-.cmark.spawn.scp{background:radial-gradient(circle,rgba(0,0,0,.8) 0 30%,rgba(60,0,0,.5) 55%,transparent 72%)}
-.cmark.spawn b{animation:spin 2s linear infinite reverse}
+.cmark.spawn::before{content:"";position:absolute;inset:0;border-radius:50%;background:radial-gradient(circle,rgba(120,40,160,.7) 0 25%,rgba(60,0,90,.4) 50%,transparent 70%),conic-gradient(from 0deg,transparent,rgba(190,120,255,.5),transparent 40%);animation:spin 2s linear infinite}
+.cmark.spawn b{position:relative}
+.cmark.spawn.scp::before{background:radial-gradient(circle,rgba(0,0,0,.8) 0 30%,rgba(60,0,0,.5) 55%,transparent 72%),conic-gradient(from 0deg,transparent,rgba(255,40,40,.45),transparent 40%)}
 @keyframes spin{to{transform:rotate(360deg)}}
 .cmark.hogline{background:repeating-linear-gradient(45deg,rgba(255,190,40,.28) 0 8px,rgba(255,190,40,.08) 8px 16px)}
 .cmark.hogarrow::after{content:"➤";font-size:calc(var(--s)*.7);color:#ffcf3d;text-shadow:0 0 6px #000;transform:rotate(var(--rot));animation:harr .5s ease-in-out infinite alternate}
@@ -856,3 +856,6 @@ body.calm.lowtime #turnGlow::after{animation:none}
 .sq.fishspot::after{content:"🐟";position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:calc(var(--s)*.42);opacity:1!important;background:radial-gradient(circle,rgba(255,255,255,.35) 0 18%,transparent 19% 30%,rgba(255,255,255,.25) 31% 34%,transparent 35%);animation:fishb 2.2s ease-in-out infinite;pointer-events:none;z-index:1}
 @keyframes fishb{0%,100%{transform:translateY(0) scale(1)}50%{transform:translateY(-6%) scale(1.06)}}
 .sq.lava.fishspot::after{display:none}
+
+/* прицел ракет/миномёта: клики и наведение проходят сквозь фигуры и постройки к клеткам */
+body.aiming #layerObj *,body.aiming #layerObj{pointer-events:none!important}

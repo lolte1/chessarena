@@ -1,6 +1,6 @@
 // Фигуры нарисовал admin451 (public/pieces/*.png). Белые части перекрашиваются в цвет игрока.
 export const PIECE_KEYS = ['king', 'knight', 'bishop', 'rook', 'queen', 'pawn'];
-const ALL = ['king', 'queen', 'rook', 'bishop', 'knight', 'pawn', 'silo', 'aa', 'bag', 'farm', 'house', 'city', 'tower', 'bank', 'barracks', 'mine', 'boat', 'quarry', 'crate'];
+const ALL = ['king', 'queen', 'rook', 'bishop', 'knight', 'pawn', 'silo', 'aa', 'bag', 'farm', 'house', 'city', 'tower', 'bank', 'barracks', 'mine', 'boat', 'quarry', 'crate', 'mortar'];
 const IMG = {}, cache = new Map();
 export function loadPieces() {
   return Promise.all(ALL.map(k => new Promise(r => { const i = new Image(); i.onload = () => { IMG[k] = i; r(); }; i.onerror = r; i.src = '/pieces/' + k + '.png'; })));

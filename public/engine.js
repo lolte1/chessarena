@@ -16,6 +16,7 @@ export const CFG = {
   doomTurns: 2,                      // сколько ходов живут фигуры после гибели короля
   shrink: true, shrinkStartRound: 8, shrinkEvery: 2, warnRounds: 3, minSize: 6,   // доска сужается до 6×6, дальше — пожар
   siloCost: 30, maxSilos: 1, siloRange: 12, siloCooldown: 3, salvo: 4,   // ракетная станция
+  mortarCost: 15, maxMortars: 2, mortarCooldown: 1, mortarMiss: 0.2,        // миномёт: 1 снаряд, крест, любая дальность
   aaCost: 20, maxAA: 2, aaRadius: 2, aaTwoChance: 0.8,                           // пушка ПВО
   bagCost: 50, maxBags: 1, bagsPerGame: 2,                              // спальный мешок
   towerCost: 35, maxTowers: 3, towerRadius: 2,                         // сторожевая башня
@@ -27,7 +28,7 @@ export const CFG = {
   scorchRounds: 3, maxRounds: 150,   // без сужения партия не может длиться бесконечно
   fogLiftRound: 10, rtsMaxPawns: 10, rtsIncomeMul: 1,                  // режим RTS
 };
-export const STRUCT = { silo: { name: 'Ракетная станция', cost: 'siloCost', max: 'maxSilos' }, aa: { name: 'Пушка ПВО', cost: 'aaCost', max: 'maxAA' }, bag: { name: 'Спальный мешок', cost: 'bagCost', max: 'maxBags' }, house: { name: 'Дом', cost: 'houseCost', max: 'maxHouses' },
+export const STRUCT = { silo: { name: 'Ракетная станция', cost: 'siloCost', max: 'maxSilos' }, mortar: { name: 'Миномёт', cost: 'mortarCost', max: 'maxMortars' }, aa: { name: 'Пушка ПВО', cost: 'aaCost', max: 'maxAA' }, bag: { name: 'Спальный мешок', cost: 'bagCost', max: 'maxBags' }, house: { name: 'Дом', cost: 'houseCost', max: 'maxHouses' },
   tower: { name: 'Сторожевая башня', cost: 'towerCost', max: 'maxTowers' }, bank: { name: 'Банк', cost: 'bankCost', max: 'maxBanks' },
   barracks: { name: 'Казарма', cost: 'barracksCost', max: 'maxBarracks' }, mine: { name: 'Мина', cost: 'mineCost', max: 'maxMines' },
   boat: { name: 'Рыбацкое судно', cost: 'boatCost', max: 'maxBoats' } };
@@ -290,15 +291,15 @@ export function attackedBy(S, target, by) {
   return false;
 }
 /** Клетки 3×3 вокруг точки удара. */
-export const strikeArea = (S, x, y) => { const out = []; for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) if (inGrid(S, x + dx, y + dy)) out.push([x + dx, y + dy]); return out; };
-export const inStrike = (S, x, y, by) => (S.strikes || []).some(st => (!by || st.owner === by) && Math.abs(st.x - x) <= 1 && Math.abs(st.y - y) <= 1);
+export const strikeArea = (S, x, y, mortar) => { const out = []; for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) if ((!mortar || !dx || !dy) && inGrid(S, x + dx, y + dy)) out.push([x + dx, y + dy]); return out; };
+export const inStrike = (S, x, y, by) => (S.strikes || []).some(st => (!by || st.owner === by) && Math.abs(st.x - x) <= 1 && Math.abs(st.y - y) <= 1 && (!st.mortar || st.x === x || st.y === y));
 /** Короли под шахом прямо сейчас (атака фигурой или красная зона ракетного удара). */
 export const kingsInCheck = S => S.pieces.filter(o => o.kind === 0 && player(S, o.owner)?.king && (attackedBy(S, o) || inStrike(S, o.x, o.y)));
 /** Зона ПВО: квадрат 5×5 вокруг пушки. */
 export const aaCovers = (S, aa, x, y) => Math.abs(aa.x - x) <= S.cfg.aaRadius && Math.abs(aa.y - y) <= S.cfg.aaRadius;
 export const siloReady = (S, silo) => { const p = player(S, silo.owner); return !!p && p.turns >= silo.ready; };
 export const siloWait = (S, silo) => Math.max(0, silo.ready - (player(S, silo.owner)?.turns ?? 0));
-export const inRange = (S, silo, x, y) => cheb([silo.x, silo.y], [x, y]) <= S.cfg.siloRange && inGrid(S, x, y);
+export const inRange = (S, silo, x, y) => inGrid(S, x, y) && (silo.type === 'mortar' || cheb([silo.x, silo.y], [x, y]) <= S.cfg.siloRange);
 export const countOf = (S, pid, type) => type === 'boat' ? boatsOf(S, pid).length : structsOf(S, pid, type).length;
 export function canStruct(S, pid, type, coins) {
   const p = player(S, pid), d = STRUCT[type];
@@ -426,7 +427,7 @@ export function act(S, id, a) {
       san = `ферма ${sq(w.x, w.y, n)} ↑${w.level}`; sqs = [[w.x, w.y]];
       break;
     }
-    case 'silo': case 'aa': case 'bag': case 'house': case 'tower': case 'bank': case 'barracks': case 'mine': case 'boat': {
+    case 'silo': case 'mortar': case 'aa': case 'bag': case 'house': case 'tower': case 'bank': case 'barracks': case 'mine': case 'boat': {
       const d = STRUCT[a.type];
       if (a.type === 'bag' && bagsLeft(S, id) <= 0) return { ok: false, err: `За партию можно поставить только ${cfg.bagsPerGame} мешка` };
       if (!p.king) return { ok: false, err: 'Без короля строить нельзя' };
@@ -445,7 +446,7 @@ export function act(S, id, a) {
       if (a.type === 'bag') p.bags = (p.bags || 0) + 1;
       S.structs.push(st);
       ev.push({ type: 'struct', id, struct: { ...st }, blocks: p.blocks });
-      san = `${{ silo: '🚀', aa: 'ПВО', bag: 'мешок', house: 'дом', tower: 'башня', bank: 'банк', barracks: 'казарма', mine: 'мина' }[a.type]} ${sq(a.x, a.y, n)}`; sqs = [[a.x, a.y]];
+      san = `${{ silo: '🚀', mortar: 'миномёт', aa: 'ПВО', bag: 'мешок', house: 'дом', tower: 'башня', bank: 'банк', barracks: 'казарма', mine: 'мина' }[a.type]} ${sq(a.x, a.y, n)}`; sqs = [[a.x, a.y]];
       tripMine(S, a.x, a.y, ev);
       break;
     }
@@ -472,15 +473,17 @@ export function act(S, id, a) {
       break;
     }
     case 'launch': {
-      const silo = S.structs.find(o => o.id === a.silo && o.owner === id && o.type === 'silo');
+      const silo = S.structs.find(o => o.id === a.silo && o.owner === id && (o.type === 'silo' || o.type === 'mortar'));
       if (!silo) return { ok: false, err: 'Нет ракетной станции' };
-      if (!siloReady(S, silo)) return { ok: false, err: `Станция перезаряжается: ещё ${siloWait(S, silo)} ${siloWait(S, silo) === 1 ? 'ход' : 'хода'}` };
+      const mortar = silo.type === 'mortar';
+      if (!siloReady(S, silo)) return { ok: false, err: `${mortar ? 'Миномёт' : 'Станция'} перезаряжается: ещё ${siloWait(S, silo)} ${siloWait(S, silo) === 1 ? 'ход' : 'хода'}` };
       if (!inRange(S, silo, a.x, a.y)) return { ok: false, err: `Ракеты летят не дальше ${cfg.siloRange} клеток` };
-      silo.ready = p.turns + cfg.siloCooldown;
-      const st = { id: S.nid++, owner: id, from: [silo.x, silo.y], x: a.x, y: a.y, round: S.round };
+      if (mortar && S.strikes.some(o => o.owner === id && o.silo === silo.id)) return { ok: false, err: 'Миномёт уже навёл удар' };
+      silo.ready = p.turns + (mortar ? cfg.mortarCooldown : cfg.siloCooldown);
+      const st = { id: S.nid++, owner: id, from: [silo.x, silo.y], x: a.x, y: a.y, round: S.round, silo: silo.id, ...(mortar ? { mortar: true } : {}) };
       S.strikes.push(st); p.stats.launched++;
-      ev.push({ type: 'launch', id, silo: silo.id, from: [silo.x, silo.y], x: a.x, y: a.y, strike: st.id, n: cfg.salvo });
-      san = `🚀 ${sq(a.x, a.y, n)}`; sqs = [[silo.x, silo.y], [a.x, a.y]];
+      ev.push({ type: 'launch', id, silo: silo.id, from: [silo.x, silo.y], x: a.x, y: a.y, strike: st.id, n: mortar ? 1 : cfg.salvo, mortar });
+      san = `${mortar ? '💣' : '🚀'} ${sq(a.x, a.y, n)}`; sqs = [[silo.x, silo.y], [a.x, a.y]];
       break;
     }
     case 'pass': { const k = kingOf(S, id) || piecesOf(S, id)[0]; ev.push({ type: 'pass', id, x: k ? k.x : 0, y: k ? k.y : 0 }); san = 'пропуск'; break; }
@@ -888,8 +891,51 @@ function pathPoints(from, to, step = 0.25) {
   for (let i = 0; i <= k; i++) out.push([from[0] + (to[0] - from[0]) * i / k, from[1] + (to[1] - from[1]) * i / k, i / k]);
   return out;
 }
+/** Миномёт: один снаряд; 80% — в центр, иначе в одну из 4 соседних клеток (без углов). ПВО врага сбивает его всегда. */
+function resolveMortar(S, st, ev, area) {
+  const cfg = S.cfg, owner = player(S, st.owner);
+  const side = area.filter(([x, y]) => x !== st.x || y !== st.y);
+  const to = rand(S) < cfg.mortarMiss && side.length ? side[Math.floor(rand(S) * side.length)] : [st.x, st.y];
+  const pts = pathPoints(st.from, to);
+  let shot = null;
+  for (const g of (S.structs || []).filter(o => o.type === 'aa' && !ally(S, o.owner, st.owner))) {
+    const hit = pts.find(([x, y]) => Math.abs(x - g.x) <= cfg.aaRadius + 0.5 && Math.abs(y - g.y) <= cfg.aaRadius + 0.5 && Math.hypot(x - st.from[0], y - st.from[1]) > 0.6);
+    if (hit && (!shot || hit[2] < shot.pt[2])) shot = { g, pt: hit };
+  }
+  let m;
+  if (shot) {
+    const o2 = player(S, shot.g.owner); if (o2) o2.stats.shot++;
+    const crash = [Math.round(shot.pt[0]), Math.round(shot.pt[1])].map((v, i) => Math.max(0, Math.min(S.size - 1, v)));
+    m = { to, hit: false, aa: shot.g.id, aaOwner: shot.g.owner, aaPos: [shot.g.x, shot.g.y], at: [+shot.pt[0].toFixed(2), +shot.pt[1].toFixed(2)], t: +shot.pt[2].toFixed(3), crash };
+  } else m = { to, hit: true };
+  ev.push({ type: 'strike', id: st.owner, strike: st.id, from: st.from, x: st.x, y: st.y, missiles: [m], rolls: [], mortar: true, miss: to[0] !== st.x || to[1] !== st.y });
+  const until = S.round + cfg.scorchRounds;
+  const burn = (x, y) => { if (!S.cells[y * S.size + x]) return; S.scorch = (S.scorch || []).filter(o => o.x !== x || o.y !== y); S.scorch.push({ x, y, until }); };
+  if (!m.hit) burn(...m.crash);
+  else {
+    const [x, y] = to; burn(x, y);
+    hitCell(S, st, x, y, owner && owner.alive ? owner : null, ev);
+  }
+  S.log.push({ round: S.round, id: st.owner, san: `💣 ${sq(to[0], to[1], S.size)} · ${m.hit ? 'попал' : 'сбит'}`, kind: 'strike', sqs: [to] });
+}
+/** Попадание снаряда в клетку: судно/фигура в воде, город/шахта (руины), стена, всё остальное — уничтожается. */
+function hitCell(S, st, x, y, by, ev) {
+  if (isWater(S, x, y)) { if (pieceAt(S, x, y) || boatAt(S, x, y)) capture(S, x, y, by, ev, false); return; }
+  const site = siteAt(S, x, y);
+  if (site && !site.ruined) {
+    const prev = site.owner; site.ruined = true; site.owner = null;
+    ev.push({ type: 'site_ruined', id: st.owner, city: site.id, kind: site.kind, x, y, prev });
+    S.log.push({ round: S.round, id: st.owner, san: `💥 ${site.kind === 'quarry' ? '⛏' : '🏙'} ${sq(x, y, S.size)}`, kind: 'kill', sqs: [[x, y]] });
+    return;
+  }
+  if (!cellOn(S, x, y)) return;
+  const wl = wallAt(S, x, y);
+  if (wl && wl.hp > 1) { wl.hp--; ev.push({ type: 'wall_hit', id: st.owner, wall: wl.id, x, y, hp: wl.hp, from: null, rocket: true }); return; }
+  if (ownerAt(S, x, y) !== undefined) capture(S, x, y, by, ev, false);
+}
 function resolveStrike(S, st, ev) {
-  const cfg = S.cfg, owner = player(S, st.owner), area = strikeArea(S, st.x, st.y);
+  const cfg = S.cfg, owner = player(S, st.owner), area = strikeArea(S, st.x, st.y, st.mortar);
+  if (st.mortar) return resolveMortar(S, st, ev, area);
   const cells = []; const pool = [...area];
   const tgt = siteAt(S, st.x, st.y); if (tgt && !tgt.ruined) { cells.push([st.x, st.y]); pool.splice(pool.findIndex(([x, y]) => x === st.x && y === st.y), 1); }   // прицел по городу/шахте — одна ракета точно в него
   for (let i = cells.length; i < cfg.salvo; i++) { if (!pool.length) pool.push(...area); cells.push(pool.splice(Math.floor(rand(S) * pool.length), 1)[0]); }
@@ -924,19 +970,7 @@ function resolveStrike(S, st, ev) {
     if (!m.hit) continue;
     const [x, y] = m.to; burn(x, y);
     const key = x + ',' + y; if (done.has(key)) continue; done.add(key);
-    const by = owner && owner.alive ? owner : null;
-    if (isWater(S, x, y)) { if (pieceAt(S, x, y) || boatAt(S, x, y)) capture(S, x, y, by, ev, false); continue; }
-    const site = siteAt(S, x, y);
-    if (site && !site.ruined) {
-      const prev = site.owner; site.ruined = true; site.owner = null;
-      ev.push({ type: 'site_ruined', id: st.owner, city: site.id, kind: site.kind, x, y, prev });
-      S.log.push({ round: S.round, id: st.owner, san: `💥 ${site.kind === 'quarry' ? '⛏' : '🏙'} ${sq(x, y, S.size)}`, kind: 'kill', sqs: [[x, y]] });
-      continue;
-    }
-    if (!cellOn(S, x, y)) continue;
-    const wl = wallAt(S, x, y);
-    if (wl && wl.hp > 1) { wl.hp--; ev.push({ type: 'wall_hit', id: st.owner, wall: wl.id, x, y, hp: wl.hp, from: null, rocket: true }); continue; }
-    if (ownerAt(S, x, y) !== undefined) capture(S, x, y, by, ev, false);
+    hitCell(S, st, x, y, owner && owner.alive ? owner : null, ev);
   }
   const lines = missiles.filter(m => m.hit).length;
   S.log.push({ round: S.round, id: st.owner, san: `💥 ${sq(st.x, st.y, S.size)} · ${lines}/${missiles.length}`, kind: 'strike', sqs: [[st.x, st.y]] });
@@ -1079,7 +1113,7 @@ export function eventDuration(e) {
     case 'pass': case 'hidden_move': return 250;
     case 'struct': return 450;
     case 'launch': return 550;
-    case 'strike': return (e.rolls && e.rolls.length ? 1100 : 0) + 2400;
+    case 'strike': return e.mortar ? 1700 : (e.rolls && e.rolls.length ? 1100 : 0) + 2400;
     case 'give': return 700;
     case 'respawn': return 950;
     case 'mine_boom': return 700;

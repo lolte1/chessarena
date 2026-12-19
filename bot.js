@@ -82,20 +82,23 @@ export function botAction(S, id, rnd = Math.random) {
     if (up.length && S.round < 14) consider({ type: 'upgrade_pawn', pawn: up[0].id }, 18);
   }
   // ракеты: залп по видимому вражескому королю
-  for (const silo of E.structsOf(S, id, 'silo')) {
+  for (const silo of [...E.structsOf(S, id, 'silo'), ...E.structsOf(S, id, 'mortar')]) {
     if (!E.siloReady(S, silo)) continue;
+    if (silo.type === 'mortar' && (S.strikes || []).some(o => o.silo === silo.id)) continue;
     for (const k of enemyKings) {
       if (!E.inRange(S, silo, k.x, k.y)) continue;
       const own = S.pieces.filter(o => E.ally(S, o.owner, id) && Math.abs(o.x - k.x) <= 1 && Math.abs(o.y - k.y) <= 1).length;
-      consider({ type: 'launch', silo: silo.id, x: k.x, y: k.y }, 70 - own * 40);
+      const ownC = silo.type === 'mortar' ? S.pieces.filter(o => E.ally(S, o.owner, id) && Math.abs(o.x - k.x) + Math.abs(o.y - k.y) <= 1).length : own;
+      consider({ type: 'launch', silo: silo.id, x: k.x, y: k.y }, (silo.type === 'mortar' ? 60 : 70) - ownC * 40);
     }
   }
   if (p.king && S.round >= 4) {
     const spots = E.buildTargets(S, id).filter(([x, y]) => !attacked.has(x + ',' + y) && !danger(x, y));
     const pick = () => spots[Math.floor(rnd() * spots.length)];
     if (spots.length && E.canStruct(S, id, 'silo') && mine.length >= 3) { const [x, y] = pick(); consider({ type: 'silo', x, y }, 34); }
+    if (spots.length && E.canStruct(S, id, 'mortar') && mine.length >= 3 && S.round >= 6) { const [x, y] = pick(); consider({ type: 'mortar', x, y }, 22); }
     if (spots.length && E.canStruct(S, id, 'bag') && p.blocks >= S.cfg.bagCost + 25 && S.round >= 6) { const [x, y] = pick(); consider({ type: 'bag', x, y }, 30); }
-    const enemySilo = (S.structs || []).some(o => o.type === 'silo' && foe(o.owner));
+    const enemySilo = (S.structs || []).some(o => (o.type === 'silo' || o.type === 'mortar') && foe(o.owner));
     if (spots.length && E.canStruct(S, id, 'aa') && (enemySilo || (S.strikes || []).length) && E.structsOf(S, id, 'aa').length < 1) { const [x, y] = pick(); consider({ type: 'aa', x, y }, 72); }
   }
   // новые постройки: судно, банк и вклад, башня, мина, казарма

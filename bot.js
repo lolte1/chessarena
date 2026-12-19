@@ -20,6 +20,8 @@ export function botAction(S, id, rnd = Math.random) {
   let best = { type: 'pass' }, bs = -5;
   const consider = (a, s) => { s += rnd() * 3; if (s > bs) { bs = s; best = a; } };
 
+  const zs = (S.monsters || []).filter(m => m.kind === 'zombie' || m.kind === 'bear');
+  const zombieNear = (x, y) => zs.filter(z => Math.max(Math.abs(z.x - x), Math.abs(z.y - y)) <= (z.kind === 'bear' || z.z === 5 ? 1 : 2) && !(z.x === x && z.y === y)).length;
   for (const pc of mine) {
     const val = E.VALUE[pc.kind];
     const hereAtt = attacked.has(pc.x + ',' + pc.y);
@@ -30,7 +32,11 @@ export function botAction(S, id, rnd = Math.random) {
         if (st) s += st.type === 'silo' ? 30 : 16;
         if (t) s += t.kind === 0 ? (E.player(S, t.owner).king ? 1000 : 20) : E.VALUE[t.kind] * 12;
         if (w) s += 8 + w.level * 3;
+        { const zm = E.zombieAt(S, x, y); if (zm) s += (zm.kind === 'bear' ? 45 : zm.kind === 'boar' ? 35 : 28) + (pc.kind === 0 ? 10 : 0); }   // зомби бить выгодно и безопасно
       }
+      // зомби рядом — укусят: особенно бережём короля
+      const zr = zombieNear(x, y); if (zr && !(cap && E.zombieAt(S, x, y) && zr === 1)) s -= (pc.kind === 0 ? 60 : val * 6) * zr;
+      const zh = zombieNear(pc.x, pc.y); if (zh && !zr) s += (pc.kind === 0 ? 50 : val * 5);
       if (attacked.has(x + ',' + y)) s -= val * 10;
       if (hereAtt && !attacked.has(x + ',' + y)) s += val * 9;
       if (danger(x, y)) s -= 400;

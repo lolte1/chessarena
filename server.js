@@ -27,7 +27,7 @@ class Room {
     this.code = code;
     this.members = new Map();     // id → {id, token, name, color, role, ws, connected, bot}
     this.hostId = null;
-    this.settings = { mode: 'blitz', maxPlayers: 12, shrink: true, teams: false, rts: false, chaos: false, turbo: false };
+    this.settings = { mode: 'blitz', maxPlayers: 12, shrink: true, teams: false, rts: false, chaos: false, turbo: false, zombie: false };
     this.phase = 'lobby';
     this.S = null; this.clocks = {}; this.running = false; this.turnStart = 0; this.timer = null; this.botTimer = null;
     this.chat = []; this.lastActive = Date.now();
@@ -101,7 +101,7 @@ class Room {
     this.send(m, { t: 'chatlog', items: this.chat });
     this.sync();
     this.send(m, { t: 'marks', marks: this.marks });
-    if (this.S) this.send(m, { t: 'state', state: E.viewFor(this.S, m.id), clocks: this.liveClocks(), running: this.running, phase: this.phase });
+    if (this.S) this.send(m, { t: 'state', state: E.viewFor(this.S, m.id), clocks: this.liveClocks(), running: this.running, phase: this.phase, paused: this.paused ? { by: this.paused.by, name: E.player(this.S, this.paused.by)?.name, at: this.paused.at, max: this.paused.max } : null });
   }
   leave(m) {
     m.connected = false; m.ws = null;
@@ -132,6 +132,7 @@ class Room {
         if (msg.maxPlayers) this.settings.maxPlayers = Math.max(2, Math.min(12, +msg.maxPlayers | 0));
         if (typeof msg.shrink === 'boolean') this.settings.shrink = msg.shrink;
         if (typeof msg.chaos === 'boolean') this.settings.chaos = msg.chaos;
+        if (typeof msg.zombie === 'boolean') this.settings.zombie = msg.zombie;
         if (typeof msg.turbo === 'boolean') this.settings.turbo = msg.turbo;
         if (typeof msg.teams === 'boolean') { this.settings.teams = msg.teams; if (!msg.teams) this.settings.rts = false; }
         if (typeof msg.rts === 'boolean') { this.settings.rts = msg.rts; if (msg.rts) this.settings.teams = true; }
@@ -149,6 +150,9 @@ class Room {
         list.forEach((p, i) => { p.team = i % 2; });
         return this.sync();
       }
+      case 'pause_req': return this.pauseRequest(m);
+      case 'pause_vote': return this.pauseVote(m, !!msg.yes);
+      case 'pause_resume': return this.pauseResume(m);
       case 'grabbird': {
         if (this.phase !== 'game' || !this.S) return;
         const r = E.grabBird(this.S, m.id, +msg.bird);
@@ -257,15 +261,15 @@ class Room {
   startGame() {
     clearTimeout(this.timer);
     const list = this.players();
-    this.S = E.newGame(list.map(p => ({ id: p.id, name: p.name, color: p.color, team: p.team | 0 })), { teams: this.settings.teams, rts: this.settings.rts, turbo: this.settings.turbo || !!process.env.CA_TURBO, chaos: this.settings.chaos || !!process.env.CA_CHAOS, chaosOrder: process.env.CA_CHAOS_ORDER ? process.env.CA_CHAOS_ORDER.split(',') : undefined, cfg: { shrink: this.settings.shrink, ...(process.env.CA_SHRINK_START ? { shrinkStartRound: +process.env.CA_SHRINK_START } : {}), ...(process.env.CA_CHAOS_EVERY ? { chaosEvery: +process.env.CA_CHAOS_EVERY } : {}) } }, crypto.randomInt(1e9));
+    this.S = E.newGame(list.map(p => ({ id: p.id, name: p.name, color: p.color, team: p.team | 0 })), { teams: this.settings.teams, rts: this.settings.rts, turbo: this.settings.turbo || !!process.env.CA_TURBO, zombie: this.settings.zombie || !!process.env.CA_ZOMBIE, chaos: this.settings.chaos || !!process.env.CA_CHAOS, chaosOrder: process.env.CA_CHAOS_ORDER ? process.env.CA_CHAOS_ORDER.split(',') : undefined, cfg: { shrink: this.settings.shrink, ...(process.env.CA_SHRINK_START ? { shrinkStartRound: +process.env.CA_SHRINK_START } : {}), ...(process.env.CA_CHAOS_EVERY ? { chaosEvery: +process.env.CA_CHAOS_EVERY } : {}) } }, crypto.randomInt(1e9));
     this.mode = E.MODES[this.settings.mode]; this.S.mode = this.settings.mode;
     this.clocks = Object.fromEntries(list.map(p => [p.id, this.mode.base]));
-    this.phase = 'game'; this.running = false; this.marks = [];
+    this.phase = 'game'; this.running = false; this.marks = []; this.clearPause(); this.pauseDone = false;
     this.broadcast({ t: 'marks', marks: [] });
     this.sync();
     for (const m of this.members.values()) m.lastVis = null;
     this.emit('start', { clocks: this.clocks, mode: this.settings.mode });
-    this.sysChat(`Партия началась · ${this.mode.name} ${this.mode.label}${this.settings.rts ? ' · RTS' : this.settings.teams ? ' · команды' : ''}${this.settings.chaos ? ' · ХАОС' : ''}${this.settings.turbo ? ' · ТУРБО' : ''}`);
+    this.sysChat(`Партия началась · ${this.mode.name} ${this.mode.label}${this.settings.rts ? ' · RTS' : this.settings.teams ? ' · команды' : ''}${this.settings.chaos ? ' · ХАОС' : ''}${this.settings.turbo ? ' · ТУРБО' : ''}${this.settings.zombie ? ' · ЗОМБИ' : ''}`);
     setTimeout(() => {
       if (this.phase !== 'game') return;
       const ev = []; E.beginTurn(this.S, ev);
@@ -274,7 +278,7 @@ class Room {
   }
   act(m, action) {
     if (this.phase !== 'game' || !this.S) return;
-    if (!this.running) return this.send(m, { t: 'error', msg: 'Подожди, идёт анимация' });
+    if (!this.running) return this.send(m, { t: 'error', msg: this.paused ? 'Сейчас перерыв' : 'Подожди, идёт анимация' });
     const cur = E.currentId(this.S);
     if (cur !== m.id) return this.send(m, { t: 'error', msg: 'Сейчас не твой ход' });
     const el = Date.now() - this.turnStart;
@@ -286,6 +290,43 @@ class Room {
     this.afterEvents(r.events);
   }
   stopClock() { this.running = false; clearTimeout(this.timer); clearTimeout(this.botTimer); }
+  // ---------- перерыв: один на партию; просит игрок, одобрить должны двое (можно и зрителям) ----------
+  voters(except) { return [...this.members.values()].filter(m => !m.bot && m.connected && m.id !== except).map(m => m.id); }
+  pauseRequest(m) {
+    if (this.phase !== 'game' || !this.S || this.S.over) return;
+    const p = E.player(this.S, m.id); if (!p || !p.alive) return this.send(m, { t: 'error', msg: 'Перерыв могут просить только игроки' });
+    if (this.paused) return this.send(m, { t: 'error', msg: 'Уже перерыв' });
+    if (this.pauseReq) return this.send(m, { t: 'error', msg: 'Перерыв уже запрошен — ждём одобрения' });
+    if (this.pauseDone) return this.send(m, { t: 'error', msg: 'Перерыв в этой партии уже был' });
+    const pool = this.voters(m.id), need = Math.min(2, pool.length);
+    if (!need) { this.pauseDone = true; return this.doPause(m.id); }
+    this.pauseReq = { by: m.id, need, yes: new Set(), timer: setTimeout(() => this.pauseFail('не набралось двух одобрений'), 15000) };
+    this.broadcast({ t: 'pause_req', by: m.id, name: p.name, need, ms: 15000 });
+  }
+  pauseVote(m, yes) {
+    const r = this.pauseReq; if (!r || m.id === r.by || r.yes.has(m.id) || !yes) return;
+    r.yes.add(m.id);
+    this.broadcast({ t: 'pause_vote', id: m.id, yes: [...r.yes], need: r.need });
+    if (r.yes.size >= r.need) { clearTimeout(r.timer); const by = r.by; this.pauseReq = null; this.pauseDone = true; this.doPause(by); }
+  }
+  pauseFail(why) { const r = this.pauseReq; if (!r) return; clearTimeout(r.timer); this.pauseReq = null; this.broadcast({ t: 'pause_no', by: r.by, why }); }
+  doPause(by) {
+    if (this.phase !== 'game' || !this.S || this.S.over) return;
+    if (this.running) { const cur = E.currentId(this.S); this.clocks[cur] = Math.max(1000, this.clocks[cur] - (Date.now() - this.turnStart)); }
+    this.stopClock();
+    const max = 45000;
+    this.paused = { by, at: Date.now(), max, timer: setTimeout(() => this.pauseResume(null), max - 3000) };
+    this.broadcast({ t: 'pause', by, name: E.player(this.S, by)?.name, clocks: this.clocks, at: this.paused.at, max });
+    this.sysChat(`⏸ Перерыв 45 секунд (попросил ${E.player(this.S, by)?.name})`);
+  }
+  pauseResume(m) {
+    if (!this.paused || this.paused.resuming) return;
+    if (m && !E.player(this.S, m.id)?.alive) return this.send(m, { t: 'error', msg: 'Продолжить могут только игроки' });
+    clearTimeout(this.paused.timer); this.paused.resuming = true;
+    this.broadcast({ t: 'resume', by: m ? m.id : null, ms: 3000 });
+    setTimeout(() => { this.paused = null; if (this.phase === 'game' && this.S && !this.S.over) this.startClock(); }, 3000);
+  }
+  clearPause() { if (this.paused) clearTimeout(this.paused.timer); if (this.pauseReq) clearTimeout(this.pauseReq.timer); this.paused = null; this.pauseReq = null; }
   onFlag() {
     if (this.phase !== 'game') return;
     const cur = E.currentId(this.S);
@@ -307,7 +348,7 @@ class Room {
     this.timer = setTimeout(() => this.startClock(), ms);
   }
   startClock() {
-    if (this.phase !== 'game' || this.S.over) return;
+    if (this.phase !== 'game' || this.S.over || this.paused) return;
     const cur = E.currentId(this.S);
     this.running = true; this.turnStart = Date.now();
     this.timer = setTimeout(() => this.onFlag(), this.clocks[cur]);
@@ -322,7 +363,7 @@ class Room {
     }
   }
   finish(ms) {
-    this.stopClock();
+    this.stopClock(); this.clearPause();
     this.phase = 'over';
     setTimeout(() => { this.emit('over', { clocks: this.clocks }); this.sync(); }, ms);
     const w = this.S.winner ? E.player(this.S, this.S.winner) : null;
@@ -330,7 +371,7 @@ class Room {
     setTimeout(() => this.sysChat(txt), ms);
   }
   toLobby() {
-    this.stopClock();
+    this.stopClock(); this.clearPause();
     this.phase = 'lobby'; this.S = null; this.clocks = {}; this.marks = [];
     for (const m of this.members.values()) if (!m.connected) this.members.delete(m.id);
     let n = 0;

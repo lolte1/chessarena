@@ -931,3 +931,43 @@ body.aiming #layerObj *,body.aiming #layerObj{pointer-events:none!important}
 .birdcoin{position:fixed;z-index:850;pointer-events:none;color:#ffd34d;font:800 22px system-ui;text-shadow:0 2px 4px #000;display:flex;flex-direction:column;align-items:center}
 .birdcoin svg,.birdcoin img{width:18px;height:18px;vertical-align:middle}
 .birdcoin small{font-size:12px;color:#fff}
+/* v27: зомби */
+.monster.zombie .mfig{left:0;right:0;height:100%;filter:drop-shadow(0 2px 2px rgba(0,0,0,.45))}
+.monster.zombie .zb{position:absolute;inset:0;animation:zshamble 1.3s ease-in-out infinite alternate;transform-origin:50% 100%}
+.monster.zombie .zb svg{width:100%;height:100%;filter:drop-shadow(0 0 3px rgba(140,230,60,.7))}
+.monster.zombie .eye{position:absolute;width:8%;height:8%;border-radius:50%;background:#ff3020;box-shadow:0 0 5px 2px #ff3020;top:30%;animation:zblink 3s infinite}
+.monster.zombie .e1{left:40%}.monster.zombie .e2{left:53%;top:31%}
+.monster.zombie .mshadow{position:absolute;left:18%;right:18%;bottom:2%;height:12%;border-radius:50%;background:rgba(60,90,30,.45);filter:blur(2px)}
+.monster.zombie:nth-child(3n) .zb{animation-duration:1.1s;animation-delay:-.4s}
+@keyframes zshamble{from{rotate:-6deg;translate:-3% 0}to{rotate:5deg;translate:3% 0}}
+@keyframes zblink{0%,92%,100%{opacity:1}95%{opacity:.1}}
+.cmark.zspawn{background:radial-gradient(circle,rgba(90,60,30,.55) 0 30%,transparent 65%);box-shadow:inset 0 0 0 2px rgba(130,190,70,.7);border-radius:6px;animation:mpulse .7s ease-in-out infinite alternate}
+.cmark.zspawn::after{content:'🧟';position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:calc(var(--s)*.5);opacity:.85}
+/* v27: перерыв */
+.pauseask{position:fixed;left:50%;top:70px;transform:translateX(-50%);z-index:950;background:#262421;border:1px solid #4a4744;border-radius:10px;padding:10px 16px 14px;display:flex;flex-direction:column;align-items:center;gap:6px;box-shadow:0 10px 30px rgba(0,0,0,.5);min-width:280px;overflow:hidden;color:#eee}
+.pauseask .pv{color:#bbb;font-size:13px}
+.pauseask .pb{display:flex;gap:8px}
+.pauseask .pt{position:absolute;left:0;right:0;bottom:0;height:3px;background:#81b64c;transform-origin:0 50%}
+.pauseov{position:fixed;inset:0;z-index:940;background:rgba(10,12,10,.55);pointer-events:none;display:flex;align-items:center;justify-content:center}
+.pauseov .pbox{background:#262421;border:1px solid #4a4744;border-radius:14px;padding:22px 34px;display:flex;flex-direction:column;align-items:center;gap:8px;color:#eee;box-shadow:0 18px 50px rgba(0,0,0,.6);min-width:260px}
+.pauseov .pic{font-size:42px;line-height:1}
+.pauseov b{font-size:28px;letter-spacing:.08em}
+.pauseov small{color:#aaa}
+.pauseov .ptime{font:700 34px/1 system-ui;font-variant-numeric:tabular-nums;color:#fff}
+.pauseov .pnote{font-size:12px;max-width:240px;text-align:center}
+.pauseov .pcount{font:900 72px/1 system-ui;color:#81b64c;animation:pcount 1s ease-out}
+@keyframes pcount{from{transform:scale(1.6);opacity:0}to{transform:none;opacity:1}}
+
+.pauseov .pbox{pointer-events:auto}
+body.paused #world,body.paused #fx{visibility:hidden}
+body.paused #board{background:#262421}
+/* v27: кабан и медведь */
+.monster.boar .mfig,.monster.bear .mfig{left:-12%;right:-12%;height:100%;display:flex;align-items:flex-end;justify-content:center;filter:drop-shadow(0 2px 2px rgba(0,0,0,.45))}
+.monster.boar .mfig img,.monster.bear .mfig img{width:100%;height:auto;display:block;animation:beastb .5s ease-in-out infinite alternate;transform-origin:50% 100%}
+.monster.bear .mfig{left:-20%;right:-20%}
+.monster.boar .mfig img,.monster.bear .mfig img{scale:-1 1}
+.monster.boar .mshadow,.monster.bear .mshadow{position:absolute;left:10%;right:10%;bottom:4%;height:12%;border-radius:50%;background:rgba(0,0,0,.3);filter:blur(2px)}
+.monster.fleeing .mfig img{animation-duration:.18s}
+@keyframes beastb{from{translate:0 0}to{translate:0 -4%}}
+.pc.hunted.bybear::before{content:"🐻";position:absolute;right:-8%;top:-12%;font-size:calc(var(--s)*.3);z-index:4;filter:drop-shadow(0 0 3px #f80)}
+.cmark.bush img{width:112%;height:auto;margin:-6%;display:block;transform-origin:50% 85%;animation:bushsway 2.6s ease-in-out infinite alternate;filter:drop-shadow(0 3px 2px rgba(0,0,0,.35))}

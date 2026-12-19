@@ -914,8 +914,10 @@ const FX = {
   },
   ring_drop(e) {
     shake(3); toast('Край доски обвалился!', 'warn');
-    const c = (N - 1) / 2;
-    for (const [x, y] of e.cells) {
+    const c = (N - 1) / 2, left = N - 2 * (e.ring + 1);
+    // пока арена больше 8×8, клетки исчезают без поблочной анимации (оптимизация)
+    if (left > 8) for (const [x, y] of e.cells) { const el = sqEl(x, y); el.classList.remove('warn', 'soon'); el.classList.add('void'); el.querySelector('.cnt')?.remove(); }
+    else for (const [x, y] of e.cells) {
       const el = sqEl(x, y), ang = Math.atan2(y - c, x - c), delay = ((ang + Math.PI) / (Math.PI * 2)) * 650, rot = (Math.random() - 0.5) * 50;
       el.classList.remove('warn', 'soon'); el.style.zIndex = 2;
       el.animate([{ transform: 'none', opacity: 1 }, { transform: `translateY(-8%) rotate(${rot * 0.2}deg)`, offset: 0.25 }, { transform: `translateY(60%) scale(.55) rotate(${rot}deg)`, opacity: 0 }], { duration: 488, delay, easing: 'ease-in', fill: 'forwards' })
@@ -1161,15 +1163,38 @@ function zoneFlash(x, y, own) {
     d.animate([{ opacity: 0, transform: T(X, Y) + ' scale(.4)' }, { opacity: 1, transform: T(X, Y) }], { duration: 285, delay: (Math.abs(X - x) + Math.abs(Y - y)) * 70, easing: 'ease-out', fill: 'backwards' });
   }
 }
+function fxEl(cls, x, y, size) {
+  const d = document.createElement('div'); d.className = cls; d.style.left = x + 'px'; d.style.top = y + 'px'; d.style.width = d.style.height = size + 'px';
+  $('layerFloat').appendChild(d); return d;
+}
+/** Взрыв ракеты: вспышка, огненный шар, ударная волна, искры, обломки и столб дыма. */
 function explode(x, y) {
-  const [cx, cy] = center(x, y);
-  const ring = document.createElement('div'); ring.className = 'boom'; ring.style.left = cx + 'px'; ring.style.top = cy + 'px'; ring.style.width = ring.style.height = s * 1.6 + 'px';
-  $('layerFloat').appendChild(ring); ring.animate([{ transform: 'translate(-50%,-50%) scale(.2)', opacity: 1 }, { transform: 'translate(-50%,-50%) scale(1.15)', opacity: 0 }], { duration: 390, easing: 'ease-out' }).finished.then(() => ring.remove());
-  burst(cx, cy, '#ffcf4d', 26, 5, { size: 5, life: 30 }); burst(cx, cy, '#ff6a2b', 22, 4, { size: 6, life: 26 }); burst(cx, cy, '#3b3631', 14, 3.5, { size: 4 });
-  puff(cx, cy, 16, 1.4, 1.3);
-  if (S.cells[y * N + x] === 2) burst(cx, cy, '#cfe9ff', 26, 4.5, { size: 4 });
-  else addScorch(x, y).animate([{ opacity: 0 }, { opacity: 1 }], { duration: 225 });
-  shake(2.4); playAny(['explosion', 'boom']) || play('hurt');
+  const [cx, cy] = center(x, y), water = S.cells[y * N + x] === 2;
+  const fl = fxEl('gflash', cx, cy, s * 3.2);
+  fl.animate([{ opacity: 0, transform: 'translate(-50%,-50%) scale(.3)' }, { opacity: 1, transform: 'translate(-50%,-50%) scale(1)', offset: 0.15 }, { opacity: 0, transform: 'translate(-50%,-50%) scale(1.1)' }], { duration: 420, easing: 'ease-out' }).finished.then(() => fl.remove());
+  const sh = fxEl('shock', cx, cy, s * 2.6);
+  sh.animate([{ opacity: 1, transform: 'translate(-50%,-50%) scale(.15)', borderWidth: '6px' }, { opacity: 0, transform: 'translate(-50%,-50%) scale(1.25)', borderWidth: '1px' }], { duration: 480, easing: 'cubic-bezier(.2,.6,.3,1)' }).finished.then(() => sh.remove());
+  if (!calm) {
+    // огненный шар из нескольких клубов
+    for (let k = 0; k < 4; k++) {
+      const ox = (Math.random() - 0.5) * s * 0.7, oy = (Math.random() - 0.5) * s * 0.5 - k * s * 0.08, size = s * (1.1 + Math.random() * 0.7);
+      const fb = fxEl('fireball', cx + ox, cy + oy, size);
+      fb.animate([{ opacity: 0, transform: 'translate(-50%,-50%) scale(.2)' }, { opacity: 1, transform: 'translate(-50%,-50%) scale(1)', offset: 0.25 }, { opacity: 0, transform: `translate(-50%,calc(-50% - ${s * 0.4}px)) scale(1.35)`, filter: 'brightness(.6)' }], { duration: 520 + k * 70, delay: k * 45, easing: 'ease-out', fill: 'backwards' }).finished.then(() => fb.remove());
+    }
+    // тёмный дым поднимается следом
+    for (let k = 0; k < 3; k++) {
+      const db = fxEl('fireball dark', cx + (Math.random() - 0.5) * s * 0.6, cy, s * (1 + Math.random() * 0.5));
+      db.animate([{ opacity: 0, transform: 'translate(-50%,-50%) scale(.5)' }, { opacity: 0.8, transform: `translate(-50%,calc(-50% - ${s * 0.3}px)) scale(1)`, offset: 0.3 }, { opacity: 0, transform: `translate(-50%,calc(-50% - ${s * 1.3}px)) scale(1.7)` }], { duration: 1500 + k * 200, delay: 200 + k * 90, easing: 'ease-out', fill: 'backwards' }).finished.then(() => db.remove());
+    }
+  }
+  // искры с хвостами
+  for (let i = 0; i < (calm ? 6 : 22); i++) { const a = Math.random() * Math.PI * 2, v = 3 + Math.random() * 5; parts.push({ x: cx, y: cy, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 2, g: 0.18, life: 22 + Math.random() * 18, t: 0, size: 2 + Math.random() * 1.5, color: Math.random() < 0.5 ? '#ffe08a' : '#ff9a3c', spark: true }); }
+  // обломки земли
+  if (!water) for (let i = 0; i < (calm ? 4 : 12); i++) { const a = -Math.PI / 2 + (Math.random() - 0.5) * 2.4, v = 2.5 + Math.random() * 3.5; parts.push({ x: cx, y: cy, vx: Math.cos(a) * v, vy: Math.sin(a) * v, g: 0.22, life: 34 + Math.random() * 14, t: 0, size: 3 + Math.random() * 3, color: Math.random() < 0.5 ? '#4a3d2e' : '#6b5a42', conf: true, rot: Math.random() * 6 }); }
+  else burst(cx, cy, '#cfe9ff', 30, 5, { size: 4, life: 34 });
+  puff(cx, cy, calm ? 4 : 12, 1.2, 1.2);
+  if (!water) addScorch(x, y).animate([{ opacity: 0 }, { opacity: 1 }], { duration: 225 });
+  shake(2.8); playAny(['explosion', 'boom']) || play('hurt');
 }
 function aaFire(aa, pt) {
   const [ax, ay] = center(...aa), tx = pt.gx, ty = pt.gy - pt.h;
@@ -1269,6 +1294,7 @@ function fxLoop() {
     if (p.t > p.life) { parts.splice(i, 1); continue; }
     c.globalAlpha = Math.min(1, (p.life - p.t) / 15); c.fillStyle = p.color;
     if (p.smoke) { c.globalAlpha = 0.42 * (1 - p.t / p.life); c.beginPath(); c.arc(p.x, p.y, p.size * (0.5 + p.t / p.life * 1.4), 0, 7); c.fill(); continue; }
+    if (p.spark) { c.strokeStyle = p.color; c.lineWidth = p.size; c.lineCap = 'round'; c.beginPath(); c.moveTo(p.x, p.y); c.lineTo(p.x - p.vx * 2.2, p.y - p.vy * 2.2); c.stroke(); continue; }
     if (p.star) drawStar(c, p.x, p.y, p.size * 1.3);
     else if (p.conf) { c.save(); c.translate(p.x, p.y); c.rotate(p.rot); c.fillRect(-p.size / 2, -p.size / 4, p.size, p.size / 2); c.restore(); }
     else { c.beginPath(); c.arc(p.x, p.y, p.size / 2, 0, 7); c.fill(); }
@@ -1342,7 +1368,7 @@ function cardHTML(p, cur) {
   const tag = !p.alive ? `<span class="tag-next">${p.place} место</span>` : !p.king ? '<span class="tag-next kingdead">король пал</span>' : p.id === cur && !S.over ? '<span class="tag-turn">ХОДИТ</span>' : p.id === nx && !S.over ? '<span class="tag-next">ДАЛЕЕ</span>' : '';
   return `<div class="av" style="background:#3a3835">${pieceSVG('king', p.king ? p.color : '#777')}</div>
     <div class="who"><div class="nm">${esc(p.name)}${p.id === me ? ' <small>(ты)</small>' : ''} ${S.teams ? teamChip(p.team) : ''} ${tag}</div>
-    <div class="meta">${p.hidden ? '<span class="fogtxt">скрыто туманом</span>' : p.id === me ? `${armyHTML(p.id)}<span class="mutedtxt">казна — слева</span>` : `${armyHTML(p.id)}<span class="bk"><i>${ICON.brick}</i><span data-blocks="${p.id}">${coins(p)}</span></span><span>+${fmtInc(E.incomeOf(S, p.id))}/ход</span><span>ферм ${E.pawnsOf(S, p.id).length}/${E.farmCap(S, p.id)}</span>`}</div></div>
+    <div class="meta">${p.hidden ? '<span class="fogtxt">скрыто туманом</span>' : p.id === me ? `${armyHTML(p.id)}<span class="mutedtxt">казна — справа</span>` : `${armyHTML(p.id)}<span class="bk"><i>${ICON.brick}</i><span data-blocks="${p.id}">${coins(p)}</span></span><span>+${fmtInc(E.incomeOf(S, p.id))}/ход</span><span>ферм ${E.pawnsOf(S, p.id).length}/${E.farmCap(S, p.id)}</span>`}</div></div>
     <div class="clock" data-clock="${p.id}"><span class="ci">${ICON.clock}</span><span class="ct">${fmtClock(clockMs(p.id))}</span></div>`;
 }
 

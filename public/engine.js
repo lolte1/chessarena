@@ -71,6 +71,8 @@ export const structAt = (S, x, y) => (S.structs || []).find(o => o.x === x && o.
 export const structsOf = (S, id, type) => (S.structs || []).filter(o => o.owner === id && (!type || o.type === type));
 const empty = (S, x, y) => cellOn(S, x, y) && !pieceAt(S, x, y) && !pawnAt(S, x, y) && !wallAt(S, x, y) && !structAt(S, x, y);
 const ownerAt = (S, x, y) => (pieceAt(S, x, y) || pawnAt(S, x, y) || wallAt(S, x, y) || structAt(S, x, y))?.owner;
+/** Можно ли бить то, что принадлежит o: враг, или постройки выбывшего игрока (их могут ломать все). */
+const hostile = (S, o, me) => o !== undefined && (!ally(S, o, me) || (o !== me && !player(S, o)?.alive));
 /** Свои или союзники по команде. */
 export const ally = (S, a, b) => a === b || (!!S.teams && a != null && b != null && player(S, a)?.team === player(S, b)?.team);
 const cheb = (a, b) => Math.max(Math.abs(a[0] - b[0]), Math.abs(a[1] - b[1]));
@@ -189,7 +191,7 @@ export function legalMoves(S, pc) {
   const tryAt = (x, y) => {
     if (!cellOn(S, x, y)) return 'stop';
     const o = ownerAt(S, x, y);
-    if (o !== undefined && ally(S, o, me)) return 'stop';
+    if (o !== undefined && !hostile(S, o, me)) return 'stop';
     if (o !== undefined) { out.push([x, y, true]); return 'stop'; }
     out.push([x, y, false]); return 'go';
   };
@@ -213,7 +215,7 @@ function pawnPieceMoves(S, pc) {
     for (const [dx, dy] of fx === 0 ? [[-1, fy], [1, fy]] : [[fx, -1], [fx, 1]]) {
       const x = pc.x + dx, y = pc.y + dy, k = x + ',' + y;
       if (seen.has(k) || !cellOn(S, x, y)) continue; seen.add(k);
-      const o = ownerAt(S, x, y); if (o !== undefined && !ally(S, o, pc.owner)) out.push([x, y, true]);
+      const o = ownerAt(S, x, y); if (hostile(S, o, pc.owner)) out.push([x, y, true]);
     }
   }
   return out;
@@ -553,7 +555,7 @@ function processRound(S, ev) {
     S.pieces = S.pieces.filter(o => cellOn(S, o.x, o.y)); S.pawns = S.pawns.filter(o => cellOn(S, o.x, o.y));
     const lostWalls = S.walls.filter(o => !cellOn(S, o.x, o.y)).map(o => o.id); S.walls = S.walls.filter(o => cellOn(S, o.x, o.y));
     const lostStructs = S.structs.filter(o => !cellOn(S, o.x, o.y)).map(o => o.id); S.structs = S.structs.filter(o => cellOn(S, o.x, o.y));
-    ev.push({ type: 'ring_drop', ring: w.ring, cells, pieces: lostPieces.map(o => o.id), pawns: lostPawns.map(o => o.id), walls: lostWalls, structs: lostStructs });
+    ev.push({ type: 'ring_drop', ring: w.ring, left: S.size - 2 * (w.ring + 1), cells, pieces: lostPieces.map(o => o.id), pawns: lostPawns.map(o => o.id), walls: lostWalls, structs: lostStructs });
     for (const o of lostPieces) { const v = player(S, o.owner); v.stats.lost++; if (o.kind === 0) kingDown(S, v, null, ev, 'void'); }
     for (const p of living(S)) if (!piecesOf(S, p.id).length) eliminate(S, p.id, p.cause || 'void', ev);
     checkWin(S, ev);
@@ -757,7 +759,7 @@ export function eventDuration(e) {
     case 'income': return 420;
     case 'city': return 550;
     case 'ring_warn': return 700;
-    case 'ring_drop': return 1400;
+    case 'ring_drop': return e.left > 8 ? 600 : 1400;
     case 'pass': case 'hidden_move': return 250;
     case 'struct': return 450;
     case 'launch': return 550;

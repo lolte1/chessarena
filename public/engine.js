@@ -73,7 +73,9 @@ export const pawnsOf = (S, id) => S.pawns.filter(w => w.owner === id);
 export const ringOf = (S, x, y) => Math.min(x, y, S.size - 1 - x, S.size - 1 - y);
 export const pawnIncomeOf = (S, w) => S.cfg.pawnIncome[w.level - 1] * (S.rts ? S.cfg.rtsIncomeMul : 1);
 export const farmIncome = (S, id) => pawnsOf(S, id).reduce((a, w) => a + pawnIncomeOf(S, w), 0);
-export const citiesOf = (S, id) => (S.cities || []).filter(c => c.owner === id);
+export const citiesOf = (S, id) => (S.cities || []).filter(c => c.owner === id && !c.ruined);
+export const ruinAt = (S, x, y) => (S.cities || []).find(c => c.ruined && c.x === x && c.y === y);
+export const siteAt = (S, x, y) => (S.cities || []).find(c => c.x === x && c.y === y);
 /** Доход от ферм выбывших союзников (50%), который получает этот игрок. */
 export const inheritOf = (S, id) => S.teams ? S.players.filter(q => !q.alive && q.heir === id).reduce((a, q) => a + farmIncome(S, q.id) * 0.5, 0) : 0;
 export const boatsIncome = (S, id) => (S.boats || []).filter(b => b.owner === id).reduce((a, b) => a + boatIncome(S, b), 0);
@@ -175,6 +177,7 @@ export const cityZone = (S, c) => { const r = siteRadius(S, c), out = []; for (l
 /** Кто держит город: у кого в зоне 3×3 больше фигур. При равенстве или пустой зоне владелец не меняется. */
 function updateCities(S, ev) {
   for (const c of S.cities || []) {
+    if (c.ruined) continue;
     if (!S.cells[c.y * S.size + c.x]) { if (c.owner) c.owner = null; continue; }
     const cnt = {};
     const r = siteRadius(S, c);
@@ -230,6 +233,7 @@ export function legalMoves(S, pc) {
     if (!cellOn(S, x, y)) {
       // в воде можно только взять судно (или фигуру на тонущем судне)
       if (isWater(S, x, y)) { const t = pieceAt(S, x, y) || boatAt(S, x, y); if (t && hostile(S, t.owner, me)) out.push([x, y, true]); }
+      else if (ruinAt(S, x, y)) out.push([x, y, true]);   // разбомбленный город/шахту можно снести взятием
       return 'stop';
     }
     const o = ownerAt(S, x, y, me);
@@ -257,7 +261,7 @@ function pawnPieceMoves(S, pc) {
     for (const [dx, dy] of fx === 0 ? [[-1, fy], [1, fy]] : [[fx, -1], [fx, 1]]) {
       const x = pc.x + dx, y = pc.y + dy, k = x + ',' + y;
       if (seen.has(k) || !cellOn(S, x, y)) continue; seen.add(k);
-      const o = ownerAt(S, x, y, pc.owner); if (hostile(S, o, pc.owner)) out.push([x, y, true]);
+      const o = ownerAt(S, x, y, pc.owner); if (hostile(S, o, pc.owner) || ruinAt(S, x, y)) out.push([x, y, true]);
     }
   }
   return out;
@@ -504,6 +508,13 @@ function hitWall(S, x, y, by, ev, who) {
 /** Взятие на клетке (x, y). Возвращает описание и число добавленных событий. */
 function capture(S, x, y, by, ev, fromMove) {
   const before = ev.length;
+  const ru = ruinAt(S, x, y);
+  if (ru) {   // руины сносятся, клетка снова обычная; монет не дают
+    S.cities = S.cities.filter(o => o !== ru); S.cells[y * S.size + x] = 1;
+    const info = { what: 'ruin', id: ru.id, kind: ru.kind, owner: null, x, y, reward: 0, by: by ? by.id : null, blocks: by ? by.blocks : 0 };
+    ev.push({ type: 'captured', ...info });
+    return { info, events: ev.length - before };
+  }
   const pc = pieceAt(S, x, y), w = pc ? null : pawnAt(S, x, y), wl = pc || w ? null : wallAt(S, x, y), st = pc || w || wl ? null : structAt(S, x, y);
   const bt = pc || w || wl || st ? null : boatAt(S, x, y);
   let info;
@@ -736,7 +747,7 @@ function airdropRound(S, ev) {
   }
 }
 function dropSpots(S) {
-  const c = (S.cities || []).find(o => o.kind !== 'quarry'); if (!c) return [];
+  const c = (S.cities || []).find(o => o.kind !== 'quarry') || { x: Math.floor(S.size / 2), y: Math.floor(S.size / 2), kind: 'city' };
   const r = siteRadius(S, c), out = [];
   for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) {
     const x = c.x + dx, y = c.y + dy;
@@ -880,7 +891,8 @@ function pathPoints(from, to, step = 0.25) {
 function resolveStrike(S, st, ev) {
   const cfg = S.cfg, owner = player(S, st.owner), area = strikeArea(S, st.x, st.y);
   const cells = []; const pool = [...area];
-  for (let i = 0; i < cfg.salvo; i++) { if (!pool.length) pool.push(...area); cells.push(pool.splice(Math.floor(rand(S) * pool.length), 1)[0]); }
+  const tgt = siteAt(S, st.x, st.y); if (tgt && !tgt.ruined) { cells.push([st.x, st.y]); pool.splice(pool.findIndex(([x, y]) => x === st.x && y === st.y), 1); }   // прицел по городу/шахте — одна ракета точно в него
+  for (let i = cells.length; i < cfg.salvo; i++) { if (!pool.length) pool.push(...area); cells.push(pool.splice(Math.floor(rand(S) * pool.length), 1)[0]); }
   // ПВО врагов: пушка, над зоной которой летят ракеты, бросает кубик: «1» — собьёт одну ракету, «6» — все, иначе две
   const inZone = (g, x, y) => Math.abs(x - g.x) <= cfg.aaRadius + 0.5 && Math.abs(y - g.y) <= cfg.aaRadius + 0.5 && Math.hypot(x - st.from[0], y - st.from[1]) > 0.6;
   const rolls = [];
@@ -914,6 +926,13 @@ function resolveStrike(S, st, ev) {
     const key = x + ',' + y; if (done.has(key)) continue; done.add(key);
     const by = owner && owner.alive ? owner : null;
     if (isWater(S, x, y)) { if (pieceAt(S, x, y) || boatAt(S, x, y)) capture(S, x, y, by, ev, false); continue; }
+    const site = siteAt(S, x, y);
+    if (site && !site.ruined) {
+      const prev = site.owner; site.ruined = true; site.owner = null;
+      ev.push({ type: 'site_ruined', id: st.owner, city: site.id, kind: site.kind, x, y, prev });
+      S.log.push({ round: S.round, id: st.owner, san: `💥 ${site.kind === 'quarry' ? '⛏' : '🏙'} ${sq(x, y, S.size)}`, kind: 'kill', sqs: [[x, y]] });
+      continue;
+    }
     if (!cellOn(S, x, y)) continue;
     const wl = wallAt(S, x, y);
     if (wl && wl.hp > 1) { wl.hp--; ev.push({ type: 'wall_hit', id: st.owner, wall: wl.id, x, y, hp: wl.hp, from: null, rocket: true }); continue; }
@@ -1053,6 +1072,7 @@ export function eventDuration(e) {
     case 'fire': return 1200;
     case 'fire_out': return 400;
     case 'airdrop': return 1800;
+    case 'site_ruined': return 900;
     case 'crate_land': return 700;
     case 'crate_open': return 800;
     case 'crate_lost': return 300;

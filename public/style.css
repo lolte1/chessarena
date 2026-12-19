@@ -716,3 +716,14 @@ body.calm.lowtime #turnGlow::after{animation:none}
 .crate .ctarget{position:absolute;inset:6%;border:2px dashed rgba(255,211,77,.9);border-radius:50%;animation:ctg 4s linear infinite}
 .crate.landed .ctarget{display:none}
 @keyframes ctg{to{transform:rotate(360deg)}}
+/* разбомблённый город / шахта: огонь, лёгкий дым, гарь */
+.city .ruinfx{display:none;position:absolute;inset:0;pointer-events:none;z-index:3}
+.city.ruined .ruinfx{display:block}
+.city.ruined .zone,.city.ruined .flag{display:none!important}
+.city.ruined .body{filter:grayscale(.85) brightness(.45) sepia(.4) contrast(1.1);transform:rotate(-4deg) translateY(4%)}
+.city.ruined::before{content:"";position:absolute;inset:-12%;border-radius:50%;background:radial-gradient(circle,rgba(20,14,10,.75) 0 35%,rgba(40,28,18,.4) 55%,transparent 72%);z-index:-1}
+.ruinfx .fl{position:absolute;bottom:18%;width:26%;height:38%;border-radius:50% 50% 40% 40%/70% 70% 30% 30%;background:radial-gradient(ellipse at 50% 100%,#fff2b0 0 15%,#ffb02e 38%,rgba(255,70,20,.85) 62%,transparent 74%);transform-origin:50% 100%;animation:flame .4s ease-in-out infinite alternate;z-index:2;filter:drop-shadow(0 0 3px rgba(255,120,30,.8))}
+.ruinfx .f1{left:16%;height:30%}.ruinfx .f2{left:40%;height:44%;animation-duration:.33s}.ruinfx .f3{left:62%;height:28%;animation-duration:.47s}
+.ruinfx .sm{position:absolute;left:38%;bottom:45%;width:30%;height:30%;border-radius:50%;background:radial-gradient(circle,rgba(70,70,70,.55),rgba(70,70,70,0) 70%);animation:rsmoke 2.6s ease-out infinite}
+.ruinfx .s2{left:28%;animation-delay:.9s}.ruinfx .s3{left:50%;animation-delay:1.7s}
+@keyframes rsmoke{0%{transform:translateY(0) scale(.5);opacity:0}20%{opacity:.8}100%{transform:translate(20%,-170%) scale(1.8);opacity:0}}

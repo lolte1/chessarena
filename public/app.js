@@ -237,7 +237,7 @@ function updPawn(o, w) {
 function makeCity(c) {
   const el = document.createElement('div');
   el.className = 'obj city'; el.dataset.cid = c.id;
-  el.innerHTML = '<div class="zone"></div><div class="body"></div><div class="flag"></div>';
+  el.innerHTML = '<div class="zone"></div><div class="body"></div><div class="flag"></div><div class="ruinfx"><i class="fl f1"></i><i class="fl f2"></i><i class="fl f3"></i><i class="sm s1"></i><i class="sm s2"></i><i class="sm s3"></i></div>';
   $('layerObj').appendChild(el);
   const o = { el, owner: undefined, x: c.x, y: c.y };
   cts.set(c.id, o);
@@ -245,14 +245,15 @@ function makeCity(c) {
 }
 function updCity(o, c) {
   o.el.style.transform = T(c.x, c.y); o.el.style.zIndex = 8 + c.y * 2;
-  if (o.owner !== c.owner) {
-    o.owner = c.owner;
+  if (o.owner !== c.owner || o.ruined !== !!c.ruined) {
+    o.owner = c.owner; o.ruined = !!c.ruined;
+    o.el.classList.toggle('ruined', o.ruined);
     const col = c.owner ? colorOf(c.owner) : '#e9e6df';
     o.el.querySelector('.body').innerHTML = pieceSVG(c.kind === 'quarry' ? 'quarry' : 'city', col);
     o.el.classList.toggle('quarry', c.kind === 'quarry');
     o.el.style.setProperty('--c', c.owner ? col : 'rgba(255,255,255,.55)');
     o.el.classList.toggle('owned', !!c.owner); o.el.classList.toggle('mine', c.owner === me);
-    o.el.querySelector('.flag').textContent = c.owner ? `+${E.siteIncome(S, c)}` : '';
+    o.el.querySelector('.flag').textContent = c.owner && !c.ruined ? `+${E.siteIncome(S, c)}` : '';
   }
   o.el.classList.toggle('gone', !S.cells[c.y * N + c.x]);
 }
@@ -452,6 +453,7 @@ function applyState() {
   for (const w of S.structs || []) updStruct(sts.get(w.id) || makeStruct(w), w);
   for (const [id, o] of sts) if (!sids.has(id)) { o.el.remove(); sts.delete(id); }
   for (const c of S.cities || []) updCity(cts.get(c.id) || makeCity(c), c);
+  for (const [id, o] of cts) if (!(S.cities || []).some(c => c.id === id) && !o.dying) { o.el.remove(); cts.delete(id); }
   const bids = new Set((S.boats || []).map(b => b.id));
   for (const b of S.boats || []) updBoat(bts.get(b.id) || makeBoat(b), b);
   for (const [id, o] of bts) if (!bids.has(id)) { o.el.remove(); bts.delete(id); }
@@ -1015,6 +1017,15 @@ const FX = {
     shake(1);
   },
   captured(e) {
+    if (e.what === 'ruin') {
+      const o = cts.get(e.id);
+      if (o) { o.dying = true; const tr = T(e.x, e.y); o.el.animate([{ transform: tr, opacity: 1 }, { transform: tr + ' scale(1.1,.6) translateY(25%)', opacity: 0.7, offset: 0.5 }, { transform: tr + ' scale(1.2,.1) translateY(60%)', opacity: 0 }], { duration: 500, easing: 'ease-in' }).finished.then(() => { o.el.remove(); cts.delete(e.id); }); }
+      S.cities = (S.cities || []).filter(c => c.id !== e.id); S.cells[e.y * N + e.x] = 1; sqEl(e.x, e.y).classList.remove('citycell');
+      puff(...center(e.x, e.y), 12, 1.1); burst(...center(e.x, e.y), '#6b5a42', 22, 3);
+      floatText(e.x, e.y - 0.6, e.kind === 'quarry' ? 'Руины шахты снесены' : 'Руины города снесены', '#ddd', 0.6);
+      play('hurt', 0.6); shake(0.8);
+      return;
+    }
     const col = e.what === 'wall' ? '#a8a39a' : colorOf(e.owner);
     const MAP = { piece: pcs, wall: wls, pawn: pws, struct: sts, boat: bts }[e.what];
     const o = MAP.get(e.id);
@@ -1174,6 +1185,15 @@ const FX = {
   },
   round(e) { $('phRound').textContent = `Круг ${e.round}`; if (e.fogOff) { toast('Туман войны рассеялся — теперь видно всю доску', 'warn'); play('start'); } },
   hidden_move() { play('move-opponent'); },
+  site_ruined(e) {
+    const c = (S.cities || []).find(q => q.id === e.city); if (c) { c.ruined = true; c.owner = null; }
+    const o = cts.get(e.city); if (o && c) updCity(o, c);
+    addScorch(e.x, e.y); puff(...center(e.x, e.y), 16, 1.3);
+    floatText(e.x, e.y - 0.8, e.kind === 'quarry' ? 'Шахта разбомблена!' : 'Город разбомблен!', '#ff6b4a', 0.85);
+    if (e.prev === me) toast(`Твоя ${e.kind === 'quarry' ? 'шахта разбомблена' : 'город разбомблен'} — доход пропал`.replace('Твоя город', 'Твой город'), 'err');
+    else if (e.id === me) toast(e.kind === 'quarry' ? 'Шахта разбомблена: больше никому не даёт дохода' : 'Город разбомблен: больше никому не даёт дохода');
+    renderEco();
+  },
   airdrop(e) { flyPlane(e); if (!calm) toast(`Аирдроп! Ящик упадёт в центр через ${e.land - S.round} круга: фигура и ${S.cfg.dropCoins} монет тому, кто его заберёт`); },
   crate_land(e) {
     const d = (S.drops || []).find(o => o.id === e.crate); if (d) { d.landed = true; d.x = e.x; d.y = e.y; }
@@ -2068,7 +2088,7 @@ function renderRules() {
     <h3>Дом</h3><p>${cfg.houseCost} монет, до ${cfg.maxHouses} штук (клавиша X). Каждый дом +${cfg.housePawns} к лимиту ферм.</p>
     <h3>Аирдроп</h3><p>Город всегда стоит в центре арены. С ${cfg.dropFirst}-го круга примерно раз в ${cfg.dropEvery} кругов над ареной пролетает грузовой самолёт и сбрасывает ящик в зону города. Ящик спускается на парашюте ${cfg.dropFall} круга — цифра рядом показывает, сколько осталось. Встань на приземлившийся ящик любой фигурой (или стой под ним, когда он падает) — получишь ${cfg.dropCoins} монет и случайную фигуру: коня, слона или ладью. Если фигур уже максимум, вместо неё дадут её стоимость монетами.</p>
     <h3>Пожар</h3><p>Арена сужается до 6×6 и дальше не уменьшается. Вместо этого начинается пожар: каждый второй круг случайная клетка помечается огоньком, а в следующем круге вспыхивает — всё, что на ней стоит (фигуры, фермы, постройки), сгорает. Клетка горит два круга, на неё нельзя встать; когда она догорает, помечается следующая.</p>
-    <h3>Город и шахты</h3><p>На карте один город — далеко от королей. Зона захвата 5×5, как у ПВО. У кого в зоне больше фигур, тот захватывает город и получает +${cfg.cityIncome} монет каждый ход. Шахт минимум ${cfg.quarries}: не ближе 3 клеток к королям и не вплотную к зоне города. Зона шахты 3×3, она даёт +${cfg.quarryIncome} монеты за ход. На клетку города или шахты встать нельзя. Владелец сохраняется, пока кто-то не соберёт в зоне больше фигур.</p>
+    <h3>Город и шахты</h3><p>На карте один город — далеко от королей. Зона захвата 5×5, как у ПВО. У кого в зоне больше фигур, тот захватывает город и получает +${cfg.cityIncome} монет каждый ход. Ракетная станция может разбомбить город или шахту: если целиться прямо в него, одна ракета точно попадёт. Разбомблённый город или шахта горит и дымится, зоны и дохода у него больше нет; руины можно снести взятием (монет не дают). Шахт минимум ${cfg.quarries}: не ближе 3 клеток к королям и не вплотную к зоне города. Зона шахты 3×3, она даёт +${cfg.quarryIncome} монеты за ход. На клетку города или шахты встать нельзя. Владелец сохраняется, пока кто-то не соберёт в зоне больше фигур.</p>
     <h3>Вода</h3><p>Озёра каждый раз разные. На воду нельзя встать, ладья, слон и ферзь через неё не скользят, конь перепрыгивает. В центре доски воды не бывает.</p>
     <h3>Шах</h3><p>Король под ударом подсвечивается красным. Пока король под шахом, премув не сыграется.</p>
     <h3>Ракетная станция</h3><p>${cfg.siloCost} монет, одна на игрока (клавиша C, или нажми на станцию). Раз в ${cfg.siloCooldown} хода: выбираешь квадрат 3×3 на расстоянии до ${cfg.siloRange} клеток — он краснеет для всех, король в нём получает шах. В начале твоего следующего хода ${cfg.salvo} ракеты взлетают и падают в случайные клетки зоны, уничтожая всё, даже своих. Остаётся гарь на ${cfg.scorchRounds} круга.</p>
@@ -2088,7 +2108,7 @@ function renderRules() {
 
 // ======================= ВЕРСИЯ =======================
 // Меняй при каждом обновлении: номер и три слова о главном.
-const VERSION = { n: 13, note: 'аирдроп в центр' };
+const VERSION = { n: 14, note: 'бомбёжка городов' };
 $('ver').textContent = `version ${VERSION.n}: ${VERSION.note}`;
 
 // ======================= СТАРТ =======================

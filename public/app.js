@@ -737,7 +737,7 @@ function showBankPop(bank) {
   $('boardWrap').appendChild(pop); popEl = pop;
   pop.querySelectorAll('[data-k]').forEach(b => b.onclick = () => sendAct({ type: 'deposit', bank: bank.id, kind: b.dataset.k }));
 }
-const TECH_ICON = { amph: '🌊', art: '🎯', fert: '🌾', acad: '🎖' };
+const TECH_ICON = Object.fromEntries(['amph', 'art', 'fert', 'acad'].map(k => [k, `<img class="techi" src="/pieces/tech-${k}.png" alt="">`]));
 function showLabPop(lab) {
   const p = myP(); closePop();
   const pop = document.createElement('div'); pop.className = 'pop labpop';
@@ -2506,7 +2506,7 @@ function renderRules() {
 
 // ======================= ВЕРСИЯ =======================
 // Меняй при каждом обновлении: номер и три слова о главном.
-const VERSION = { n: 21, note: 'лаборатория' };
+const VERSION = { n: 22, note: 'иконки лаборатории' };
 $('ver').textContent = `version ${VERSION.n}: ${VERSION.note}`;
 
 // ======================= СТАРТ =======================

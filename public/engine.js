@@ -7,19 +7,30 @@ export const CFG = {
   maxPieces: 6,                      // вместе с королём
   pawnCost: 10, pawnUp: [10, 16, 24], pawnIncome: [2, 3, 4, 5], maxPawns: 4,   // «pawns» в состоянии — это фермы
   houseCost: 25, maxHouses: 3, housePawns: 2,                                    // дом: +2 к лимиту ферм
-  cityIncome: 3, cityKingDist: 6,                                                // города
+  cityIncome: 5, cityRadius: 2, cityKingDist: 6,                                 // город (один на карте), зона 5×5
+  quarryIncome: 3, quarryRadius: 1, quarryKingDist: 3, quarries: 3,              // шахты (минимум 3), зона 3×3
   pawnReward: 5, kingLootShare: 0.5,
   wallCost: 8, maxWalls: 4, wallHp: 2,  // стены
   lakes: true,                          // озёра, каждый раз разные // награда за взятие
   doomTurns: 2,                      // сколько ходов живут фигуры после гибели короля
-  shrink: true, shrinkStartRound: 8, shrinkEvery: 2, warnRounds: 3, minSize: 0,   // доска обваливается до конца
+  shrink: true, shrinkStartRound: 8, shrinkEvery: 2, warnRounds: 3, minSize: 6,   // доска сужается до 6×6, дальше — пожар
   siloCost: 30, maxSilos: 1, siloRange: 12, siloCooldown: 3, salvo: 4,   // ракетная станция
   aaCost: 20, maxAA: 2, aaRadius: 2, aaTwoChance: 0.8,                           // пушка ПВО
   bagCost: 50, maxBags: 1, bagsPerGame: 2,                              // спальный мешок
-  scorchRounds: 3,
+  towerCost: 35, maxTowers: 3, towerRadius: 2,                         // сторожевая башня
+  bankCost: 25, maxBanks: 1, depositTurns: 2,                            // банк
+  deposits: { wood: [15, 25], metal: [30, 42], sulfur: [50, 65] },
+  mineCost: 15, maxMines: 5,                                             // мина
+  barracksCost: 40, maxBarracks: 1, barracksEvery: 3,                    // казарма
+  boatCost: 25, maxBoats: 2, boatIncome: [0, 2, 4],                      // рыбацкое судно: 1 / 2 / 3+ клетки от берега
+  scorchRounds: 3, maxRounds: 150,   // без сужения партия не может длиться бесконечно
   fogLiftRound: 10, rtsMaxPawns: 10, rtsIncomeMul: 1,                  // режим RTS
 };
-export const STRUCT = { silo: { name: 'Ракетная станция', cost: 'siloCost', max: 'maxSilos' }, aa: { name: 'Пушка ПВО', cost: 'aaCost', max: 'maxAA' }, bag: { name: 'Спальный мешок', cost: 'bagCost', max: 'maxBags' }, house: { name: 'Дом', cost: 'houseCost', max: 'maxHouses' } };
+export const STRUCT = { silo: { name: 'Ракетная станция', cost: 'siloCost', max: 'maxSilos' }, aa: { name: 'Пушка ПВО', cost: 'aaCost', max: 'maxAA' }, bag: { name: 'Спальный мешок', cost: 'bagCost', max: 'maxBags' }, house: { name: 'Дом', cost: 'houseCost', max: 'maxHouses' },
+  tower: { name: 'Сторожевая башня', cost: 'towerCost', max: 'maxTowers' }, bank: { name: 'Банк', cost: 'bankCost', max: 'maxBanks' },
+  barracks: { name: 'Казарма', cost: 'barracksCost', max: 'maxBarracks' }, mine: { name: 'Мина', cost: 'mineCost', max: 'maxMines' },
+  boat: { name: 'Рыбацкое судно', cost: 'boatCost', max: 'maxBoats' } };
+export const DEPOSIT_NAMES = { wood: 'Дерево', metal: 'Металл', sulfur: 'Сера' };
 export const TEAM_NAMES = ['Синие', 'Красные'];
 export const TEAM_COLORS = ['#3e8ed0', '#e5484d'];
 export const MODES = {
@@ -49,7 +60,8 @@ export const withKing = S => S.players.filter(p => p.alive && p.king);
 export const currentId = S => S.order[S.cur];
 export const current = S => player(S, currentId(S));
 const inGrid = (S, x, y) => x >= 0 && y >= 0 && x < S.size && y < S.size;
-export const cellOn = (S, x, y) => inGrid(S, x, y) && S.cells[y * S.size + x] === 1;
+export const burningAt = (S, x, y) => !!(S.fire && S.fire.burn && S.fire.burn.x === x && S.fire.burn.y === y);
+export const cellOn = (S, x, y) => inGrid(S, x, y) && S.cells[y * S.size + x] === 1 && !burningAt(S, x, y);
 export const pieceAt = (S, x, y) => S.pieces.find(o => o.x === x && o.y === y);
 export const pawnAt = (S, x, y) => S.pawns.find(w => w.x === x && w.y === y);
 export const piecesOf = (S, id) => S.pieces.filter(o => o.owner === id);
@@ -61,7 +73,11 @@ export const farmIncome = (S, id) => pawnsOf(S, id).reduce((a, w) => a + pawnInc
 export const citiesOf = (S, id) => (S.cities || []).filter(c => c.owner === id);
 /** Доход от ферм выбывших союзников (50%), который получает этот игрок. */
 export const inheritOf = (S, id) => S.teams ? S.players.filter(q => !q.alive && q.heir === id).reduce((a, q) => a + farmIncome(S, q.id) * 0.5, 0) : 0;
-export const incomeOf = (S, id) => S.cfg.turnIncome + farmIncome(S, id) + citiesOf(S, id).length * S.cfg.cityIncome + inheritOf(S, id);
+export const boatsIncome = (S, id) => (S.boats || []).filter(b => b.owner === id).reduce((a, b) => a + boatIncome(S, b), 0);
+export const siteIncome = (S, c) => c.kind === 'quarry' ? S.cfg.quarryIncome : S.cfg.cityIncome;
+export const siteRadius = (S, c) => c.kind === 'quarry' ? S.cfg.quarryRadius : S.cfg.cityRadius;
+export const sitesIncome = (S, id) => citiesOf(S, id).reduce((a, c) => a + siteIncome(S, c), 0);
+export const incomeOf = (S, id) => S.cfg.turnIncome + farmIncome(S, id) + sitesIncome(S, id) + inheritOf(S, id) + boatsIncome(S, id);
 /** Сколько ферм можно поставить: база + 2 за каждый дом. */
 export const farmCap = (S, id) => S.cfg.maxPawns + structsOf(S, id, 'house').length * S.cfg.housePawns;
 export const wallAt = (S, x, y) => (S.walls || []).find(w => w.x === x && w.y === y);
@@ -69,8 +85,21 @@ export const wallsOf = (S, id) => (S.walls || []).filter(w => w.owner === id);
 export const isWater = (S, x, y) => inGrid(S, x, y) && S.cells[y * S.size + x] === 2;
 export const structAt = (S, x, y) => (S.structs || []).find(o => o.x === x && o.y === y);
 export const structsOf = (S, id, type) => (S.structs || []).filter(o => o.owner === id && (!type || o.type === type));
-const empty = (S, x, y) => cellOn(S, x, y) && !pieceAt(S, x, y) && !pawnAt(S, x, y) && !wallAt(S, x, y) && !structAt(S, x, y);
-const ownerAt = (S, x, y) => (pieceAt(S, x, y) || pawnAt(S, x, y) || wallAt(S, x, y) || structAt(S, x, y))?.owner;
+/** Постройка на клетке, которую видит игрок me: чужие мины ему не видны. */
+const structSeen = (S, x, y, me) => { const o = structAt(S, x, y); return o && o.type === 'mine' && me != null && !ally(S, o.owner, me) ? null : o; };
+const empty = (S, x, y, me) => cellOn(S, x, y) && !pieceAt(S, x, y) && !pawnAt(S, x, y) && !wallAt(S, x, y) && !structSeen(S, x, y, me);
+const ownerAt = (S, x, y, me) => (pieceAt(S, x, y) || pawnAt(S, x, y) || wallAt(S, x, y) || structSeen(S, x, y, me))?.owner;
+export const boatAt = (S, x, y) => (S.boats || []).find(b => b.x === x && b.y === y);
+export const boatsOf = (S, id) => (S.boats || []).filter(b => b.owner === id);
+/** Сколько клеток от судна до ближайшей суши (1 — вплотную к берегу). */
+export function shoreDist(S, x, y) {
+  for (let r = 1; r < S.size; r++) for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) {
+    if (Math.max(Math.abs(dx), Math.abs(dy)) !== r) continue;
+    const X = x + dx, Y = y + dy; if (inGrid(S, X, Y) && (S.cells[Y * S.size + X] === 1 || S.cells[Y * S.size + X] === 3)) return r;
+  }
+  return S.size;
+}
+export const boatIncome = (S, b) => { const d = shoreDist(S, b.x, b.y), t = S.cfg.boatIncome; return d <= 1 ? t[0] : d === 2 ? t[1] : t[2]; };
 /** Можно ли бить то, что принадлежит o: враг, или постройки выбывшего игрока (их могут ломать все). */
 const hostile = (S, o, me) => o !== undefined && (!ally(S, o, me) || (o !== me && !player(S, o)?.alive));
 /** Свои или союзники по команде. */
@@ -94,7 +123,7 @@ export function newGame(infos, opts = {}, seed = Date.now()) {
   }
   const S = {
     cfg, size: n, round: 1, cur: 0, order, turnNo: 0, teams, rts,
-    cells: new Array(n * n).fill(1), players: [], pieces: [], pawns: [], walls: [], structs: [], strikes: [], scorch: [], warn: [],
+    cells: new Array(n * n).fill(1), players: [], pieces: [], pawns: [], walls: [], structs: [], strikes: [], scorch: [], warn: [], boats: [], sinking: [],
     nextRing: 0, ringsTotal: Math.floor((n - cfg.minSize) / 2),
     over: false, winner: null, winTeam: null, log: [], nid: 1, rng: (seed * 7919) | 0, mem: {},
   };
@@ -119,28 +148,36 @@ export function newGame(infos, opts = {}, seed = Date.now()) {
 
 /** Города: 3–4 штуки, не ближе 6 клеток к королям и 5 клеток друг к другу, вокруг суша. Клетка города — 3 (по ней не ходят). */
 function makeCities(S, rnd) {
-  const n = S.size, kings = S.pieces.filter(o => o.kind === 0), want = 3 + (rnd() < 0.5 ? 1 : 0);
+  const n = S.size, cfg = S.cfg, kings = S.pieces.filter(o => o.kind === 0);
   S.cities = [];
-  for (let minD = 5; minD >= 3 && S.cities.length < want; minD--) {
-    for (let tries = 0; tries < 400 && S.cities.length < want; tries++) {
-      const x = 2 + Math.floor(rnd() * (n - 4)), y = 2 + Math.floor(rnd() * (n - 4));
-      if (kings.some(k => cheb([k.x, k.y], [x, y]) < S.cfg.cityKingDist)) continue;
-      if (S.cities.some(c => cheb([c.x, c.y], [x, y]) < minD)) continue;
-      let ok = true;
-      for (let dy = -1; dy <= 1 && ok; dy++) for (let dx = -1; dx <= 1; dx++) if (S.cells[(y + dy) * n + x + dx] !== 1) { ok = false; break; }
-      if (!ok) continue;
-      S.cells[y * n + x] = 3;
-      S.cities.push({ id: S.nid++, x, y, owner: null });
-    }
+  const landAround = (x, y, r) => { for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) if (S.cells[(y + dy) * n + x + dx] !== 1) return false; return true; };
+  const put = (x, y, kind) => { S.cells[y * n + x] = 3; S.cities.push({ id: S.nid++, x, y, owner: null, kind }); };
+  // один город: подальше от королей, ближе к центру
+  for (let kd = cfg.cityKingDist; kd >= 3 && !S.cities.length; kd--) for (let tries = 0; tries < 500 && !S.cities.length; tries++) {
+    const x = 3 + Math.floor(rnd() * (n - 6)), y = 3 + Math.floor(rnd() * (n - 6));
+    if (kings.some(k => cheb([k.x, k.y], [x, y]) < kd) || !landAround(x, y, 1)) continue;
+    put(x, y, 'city');
+  }
+  const city = S.cities[0];
+  // шахты: не ближе 3 клеток к королям и минимум на клетку дальше зоны города
+  const want = cfg.quarries + (rnd() < 0.4 ? 1 : 0);
+  for (let minD = 4; minD >= 2; minD--) for (let tries = 0; tries < 600 && S.cities.length - 1 < want; tries++) {
+    const x = 1 + Math.floor(rnd() * (n - 2)), y = 1 + Math.floor(rnd() * (n - 2));
+    if (kings.some(k => cheb([k.x, k.y], [x, y]) < cfg.quarryKingDist)) continue;
+    if (city && cheb([city.x, city.y], [x, y]) < cfg.cityRadius + 2) continue;
+    if (S.cities.some(c => c.kind === 'quarry' && cheb([c.x, c.y], [x, y]) < minD)) continue;
+    if (!landAround(x, y, 1)) continue;
+    put(x, y, 'quarry');
   }
 }
-export const cityZone = (S, c) => { const out = []; for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) if ((dx || dy) && inGrid(S, c.x + dx, c.y + dy)) out.push([c.x + dx, c.y + dy]); return out; };
+export const cityZone = (S, c) => { const r = siteRadius(S, c), out = []; for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) if ((dx || dy) && inGrid(S, c.x + dx, c.y + dy)) out.push([c.x + dx, c.y + dy]); return out; };
 /** Кто держит город: у кого в зоне 3×3 больше фигур. При равенстве или пустой зоне владелец не меняется. */
 function updateCities(S, ev) {
   for (const c of S.cities || []) {
     if (!S.cells[c.y * S.size + c.x]) { if (c.owner) c.owner = null; continue; }
     const cnt = {};
-    for (const o of S.pieces) if (Math.abs(o.x - c.x) <= 1 && Math.abs(o.y - c.y) <= 1) cnt[o.owner] = (cnt[o.owner] || 0) + 1;
+    const r = siteRadius(S, c);
+    for (const o of S.pieces) if (Math.abs(o.x - c.x) <= r && Math.abs(o.y - c.y) <= r) cnt[o.owner] = (cnt[o.owner] || 0) + 1;
     const ranked = Object.entries(cnt).sort((a, b) => b[1] - a[1]);
     if (!ranked.length) continue;
     const [best, bn] = ranked[0];
@@ -148,8 +185,8 @@ function updateCities(S, ev) {
     if (best === c.owner) continue;
     if (c.owner && (cnt[c.owner] || 0) >= bn) continue;
     const prev = c.owner; c.owner = best;
-    ev.push({ type: 'city', city: c.id, x: c.x, y: c.y, owner: best, prev });
-    S.log.push({ round: S.round, id: best, san: `🏙 ${sq(c.x, c.y, S.size)}`, kind: 'city', sqs: [[c.x, c.y]] });
+    ev.push({ type: 'city', city: c.id, x: c.x, y: c.y, owner: best, prev, kind: c.kind, income: siteIncome(S, c) });
+    S.log.push({ round: S.round, id: best, san: `${c.kind === 'quarry' ? '⛏' : '🏙'} ${sq(c.x, c.y, S.size)}`, kind: 'city', sqs: [[c.x, c.y]] });
   }
 }
 
@@ -189,8 +226,12 @@ function makeLakes(S, rnd) {
 export function legalMoves(S, pc) {
   const out = [], me = pc.owner;
   const tryAt = (x, y) => {
-    if (!cellOn(S, x, y)) return 'stop';
-    const o = ownerAt(S, x, y);
+    if (!cellOn(S, x, y)) {
+      // в воде можно только взять судно (или фигуру на тонущем судне)
+      if (isWater(S, x, y)) { const t = pieceAt(S, x, y) || boatAt(S, x, y); if (t && hostile(S, t.owner, me)) out.push([x, y, true]); }
+      return 'stop';
+    }
+    const o = ownerAt(S, x, y, me);
     if (o !== undefined && !hostile(S, o, me)) return 'stop';
     if (o !== undefined) { out.push([x, y, true]); return 'stop'; }
     out.push([x, y, false]); return 'go';
@@ -208,14 +249,14 @@ export const pawnDirs = pc => pc.dir == null ? DIR4 : [DIR4[pc.dir]];
 function pawnPieceMoves(S, pc) {
   const out = [], seen = new Set();
   for (const [fx, fy] of pawnDirs(pc)) {
-    if (empty(S, pc.x + fx, pc.y + fy)) {
+    if (empty(S, pc.x + fx, pc.y + fy, pc.owner)) {
       out.push([pc.x + fx, pc.y + fy, false]);
-      if (!pc.moved && empty(S, pc.x + 2 * fx, pc.y + 2 * fy)) out.push([pc.x + 2 * fx, pc.y + 2 * fy, false]);
+      if (empty(S, pc.x + 2 * fx, pc.y + 2 * fy, pc.owner)) out.push([pc.x + 2 * fx, pc.y + 2 * fy, false]);   // пешка всегда может пойти на 1 или 2 клетки
     }
     for (const [dx, dy] of fx === 0 ? [[-1, fy], [1, fy]] : [[fx, -1], [fx, 1]]) {
       const x = pc.x + dx, y = pc.y + dy, k = x + ',' + y;
       if (seen.has(k) || !cellOn(S, x, y)) continue; seen.add(k);
-      const o = ownerAt(S, x, y); if (hostile(S, o, pc.owner)) out.push([x, y, true]);
+      const o = ownerAt(S, x, y, pc.owner); if (hostile(S, o, pc.owner)) out.push([x, y, true]);
     }
   }
   return out;
@@ -253,9 +294,32 @@ export const aaCovers = (S, aa, x, y) => Math.abs(aa.x - x) <= S.cfg.aaRadius &&
 export const siloReady = (S, silo) => { const p = player(S, silo.owner); return !!p && p.turns >= silo.ready; };
 export const siloWait = (S, silo) => Math.max(0, silo.ready - (player(S, silo.owner)?.turns ?? 0));
 export const inRange = (S, silo, x, y) => cheb([silo.x, silo.y], [x, y]) <= S.cfg.siloRange && inGrid(S, x, y);
-export function canStruct(S, pid, type) {
+export const countOf = (S, pid, type) => type === 'boat' ? boatsOf(S, pid).length : structsOf(S, pid, type).length;
+export function canStruct(S, pid, type, coins) {
   const p = player(S, pid), d = STRUCT[type];
-  return !!p && !!d && p.king && p.blocks >= S.cfg[d.cost] && structsOf(S, pid, type).length < S.cfg[d.max] && (type !== 'bag' || bagsLeft(S, pid) > 0) && buildTargets(S, pid).length > 0;
+  return !!p && !!d && p.king && (coins ?? p.blocks) >= S.cfg[d.cost] && countOf(S, pid, type) < S.cfg[d.max] && (type !== 'bag' || bagsLeft(S, pid) > 0) && targetsFor(S, pid, type).length > 0;
+}
+/** Куда можно поставить постройку этого типа. */
+export function targetsFor(S, pid, type) {
+  if (type === 'build') return buyTargets(S, pid);   // фермы — только рядом с королём
+  if (type === 'mine') {
+    const set = new Map();
+    for (const pc of piecesOf(S, pid)) if (pc.kind === 0 || pc.kind === 3) for (const [dx, dy] of DIR8) { const x = pc.x + dx, y = pc.y + dy; if (empty(S, x, y, pid)) set.set(x + ',' + y, [x, y]); }
+    return [...set.values()];
+  }
+  if (type === 'boat') {
+    const set = new Map();
+    for (const pc of piecesOf(S, pid)) if (pc.kind !== 5) for (const [dx, dy] of DIR8) { const x = pc.x + dx, y = pc.y + dy; if (isWater(S, x, y) && !boatAt(S, x, y) && !pieceAt(S, x, y)) set.set(x + ',' + y, [x, y]); }
+    return [...set.values()];
+  }
+  const t = buildTargets(S, pid);
+  if (type === 'tower') return t.filter(([x, y]) => !(S.structs || []).some(o => o.type === 'tower' && cheb([o.x, o.y], [x, y]) <= S.cfg.towerRadius));
+  return t;
+}
+export const inTower = (S, t, x, y) => cheb([t.x, t.y], [x, y]) <= S.cfg.towerRadius;
+/** Ходы судна: на 1 клетку по свободной воде. */
+export function boatMoves(S, b) {
+  return DIR8.map(([dx, dy]) => [b.x + dx, b.y + dy]).filter(([x, y]) => isWater(S, x, y) && !boatAt(S, x, y) && !pieceAt(S, x, y));
 }
 export const bagsLeft = (S, pid) => S.cfg.bagsPerGame - (player(S, pid)?.bags || 0);
 /** Можно ли передать монеты союзнику: короли стоят вплотную. */
@@ -266,11 +330,11 @@ export function canGive(S, from, to) {
 }
 export function buyTargets(S, pid) {
   const k = kingOf(S, pid); if (!k) return [];
-  return DIR8.map(([dx, dy]) => [k.x + dx, k.y + dy]).filter(([x, y]) => empty(S, x, y));
+  return DIR8.map(([dx, dy]) => [k.x + dx, k.y + dy]).filter(([x, y]) => empty(S, x, y, pid));
 }
 export function buildTargets(S, pid) {
   const set = new Map();
-  for (const pc of piecesOf(S, pid)) for (const [dx, dy] of DIR8) { const x = pc.x + dx, y = pc.y + dy; if (empty(S, x, y)) set.set(x + ',' + y, [x, y]); }
+  for (const pc of piecesOf(S, pid)) for (const [dx, dy] of DIR8) { const x = pc.x + dx, y = pc.y + dy; if (empty(S, x, y, pid)) set.set(x + ',' + y, [x, y]); }
   return [...set.values()];
 }
 export const pawnUpCost = (S, w) => S.cfg.pawnUp[w.level - 1];
@@ -280,7 +344,7 @@ export function canBuy(S, pid, kind, coins) {
 }
 export function canBuild(S, pid) {
   const p = player(S, pid);
-  return !!p && p.king && p.blocks >= S.cfg.pawnCost && pawnsOf(S, pid).length < farmCap(S, pid) && buildTargets(S, pid).length > 0;
+  return !!p && p.king && p.blocks >= S.cfg.pawnCost && pawnsOf(S, pid).length < farmCap(S, pid) && targetsFor(S, pid, 'build').length > 0;
 }
 
 // ---------- ход ----------
@@ -305,6 +369,9 @@ export function act(S, id, a) {
       if (pc.kind === 5) { if (pc.dir == null) pc.dir = pawnDirAfter(a.x - pc.x, a.y - pc.y); pc.moved = true; }
       pc.x = a.x; pc.y = a.y;
       ev.splice(ev.length - (cap ? cap.events : 0), 0, { type: 'move', id, piece: pc.id, kind: pc.kind, from, to: [a.x, a.y], cap: cap ? cap.info : null, dir: pc.dir });
+      // взял судно — встал на него посреди воды: через ход оно утонет
+      if (isWater(S, a.x, a.y)) { S.sinking = (S.sinking || []).filter(o => o.x !== a.x || o.y !== a.y); S.sinking.push({ x: a.x, y: a.y, owner: id, born: p.turns }); ev.push({ type: 'boat_sinking', id, x: a.x, y: a.y, piece: pc.id }); }
+      tripMine(S, a.x, a.y, ev);
       san = `${PIECE_SAN[pc.kind]} ${cap ? '× ' : ''}${sq(a.x, a.y, n)}`; sqs = [from, [a.x, a.y]];
       if (cap && cap.info.what === 'piece' && cap.info.kind === 0) san += ' ✝';
       pc.brilliant = false;
@@ -327,18 +394,20 @@ export function act(S, id, a) {
       S.pieces.push(pc);
       ev.push({ type: 'buy', id, piece: { ...pc }, blocks: p.blocks });
       san = `+${PIECE_SAN[kind]} ${sq(a.x, a.y, n)}`; sqs = [[a.x, a.y]];
+      tripMine(S, a.x, a.y, ev);
       break;
     }
     case 'build': {
       if (!p.king) return { ok: false, err: 'Без короля строить нельзя' };
       if (p.blocks < cfg.pawnCost) return { ok: false, err: 'Не хватает монет на ферму' };
       if (pawnsOf(S, id).length >= farmCap(S, id)) return { ok: false, err: `Не больше ${farmCap(S, id)} ферм — построй дом, чтобы ставить больше` };
-      if (!buildTargets(S, id).some(([x, y]) => x === a.x && y === a.y)) return { ok: false, err: 'Ферму ставят рядом со своей фигурой' };
+      if (!targetsFor(S, id, 'build').some(([x, y]) => x === a.x && y === a.y)) return { ok: false, err: 'Ферму ставят рядом с королём' };
       p.blocks -= cfg.pawnCost; p.stats.built++;
       const w = { id: S.nid++, owner: id, x: a.x, y: a.y, level: 1 };
       S.pawns.push(w);
       ev.push({ type: 'build', id, pawn: { ...w }, blocks: p.blocks });
       san = `ферма ${sq(a.x, a.y, n)}`; sqs = [[a.x, a.y]];
+      tripMine(S, a.x, a.y, ev);
       break;
     }
     case 'upgrade_pawn': {
@@ -352,19 +421,49 @@ export function act(S, id, a) {
       san = `ферма ${sq(w.x, w.y, n)} ↑${w.level}`; sqs = [[w.x, w.y]];
       break;
     }
-    case 'silo': case 'aa': case 'bag': case 'house': {
+    case 'silo': case 'aa': case 'bag': case 'house': case 'tower': case 'bank': case 'barracks': case 'mine': case 'boat': {
       const d = STRUCT[a.type];
       if (a.type === 'bag' && bagsLeft(S, id) <= 0) return { ok: false, err: `За партию можно поставить только ${cfg.bagsPerGame} мешка` };
       if (!p.king) return { ok: false, err: 'Без короля строить нельзя' };
       if (p.blocks < cfg[d.cost]) return { ok: false, err: 'Не хватает монет' };
-      if (structsOf(S, id, a.type).length >= cfg[d.max]) return { ok: false, err: `Не больше ${cfg[d.max]} шт.` };
-      if (!buildTargets(S, id).some(([x, y]) => x === a.x && y === a.y)) return { ok: false, err: 'Ставится рядом со своей фигурой' };
+      if (countOf(S, id, a.type) >= cfg[d.max]) return { ok: false, err: `Не больше ${cfg[d.max]} шт.` };
+      if (!targetsFor(S, id, a.type).some(([x, y]) => x === a.x && y === a.y)) return { ok: false, err: { mine: 'Мину ставят рядом с королём или ладьёй', boat: 'Судно спускают на воду рядом со своей фигурой (не пешкой)', tower: 'Слишком близко к другой башне' }[a.type] || 'Ставится рядом со своей фигурой' };
       p.blocks -= cfg[d.cost];
-      const st = { id: S.nid++, owner: id, type: a.type, x: a.x, y: a.y, ready: p.turns + 1 };
+      if (a.type === 'boat') {
+        const b = { id: S.nid++, owner: id, x: a.x, y: a.y };
+        S.boats.push(b);
+        ev.push({ type: 'boat', id, boat: { ...b }, blocks: p.blocks });
+        san = `судно ${sq(a.x, a.y, n)}`; sqs = [[a.x, a.y]];
+        break;
+      }
+      const st = { id: S.nid++, owner: id, type: a.type, x: a.x, y: a.y, ready: p.turns + (a.type === 'barracks' ? cfg.barracksEvery : 1) };
       if (a.type === 'bag') p.bags = (p.bags || 0) + 1;
       S.structs.push(st);
       ev.push({ type: 'struct', id, struct: { ...st }, blocks: p.blocks });
-      san = `${{ silo: '🚀', aa: 'ПВО', bag: 'мешок', house: 'дом' }[a.type]} ${sq(a.x, a.y, n)}`; sqs = [[a.x, a.y]];
+      san = `${{ silo: '🚀', aa: 'ПВО', bag: 'мешок', house: 'дом', tower: 'башня', bank: 'банк', barracks: 'казарма', mine: 'мина' }[a.type]} ${sq(a.x, a.y, n)}`; sqs = [[a.x, a.y]];
+      tripMine(S, a.x, a.y, ev);
+      break;
+    }
+    case 'deposit': {
+      const bank = S.structs.find(o => o.id === a.bank && o.owner === id && o.type === 'bank');
+      const dp = cfg.deposits[a.kind];
+      if (!bank) return { ok: false, err: 'Нет банка' };
+      if (!dp) return { ok: false, err: 'Неизвестный вклад' };
+      if (bank.dep) return { ok: false, err: 'Вклад уже лежит в банке' };
+      if (p.blocks < dp[0]) return { ok: false, err: 'Не хватает монет' };
+      p.blocks -= dp[0];
+      bank.dep = { kind: a.kind, cost: dp[0], pay: dp[1], at: p.turns + cfg.depositTurns };
+      ev.push({ type: 'deposit', id, bank: bank.id, x: bank.x, y: bank.y, kind: a.kind, cost: dp[0], pay: dp[1], blocks: p.blocks, at: bank.dep.at });
+      san = `вклад ${DEPOSIT_NAMES[a.kind]}`; sqs = [[bank.x, bank.y]];
+      break;
+    }
+    case 'boat_move': {
+      const b = (S.boats || []).find(o => o.id === a.boat && o.owner === id);
+      if (!b) return { ok: false, err: 'Это не твоё судно' };
+      if (!boatMoves(S, b).some(([x, y]) => x === a.x && y === a.y)) return { ok: false, err: 'Судно плавает на 1 клетку по свободной воде' };
+      const from = [b.x, b.y]; b.x = a.x; b.y = a.y;
+      ev.push({ type: 'boat_move', id, boat: b.id, from, to: [a.x, a.y], income: boatIncome(S, b) });
+      san = `судно ${sq(a.x, a.y, n)}`; sqs = [from, [a.x, a.y]];
       break;
     }
     case 'launch': {
@@ -405,10 +504,20 @@ function hitWall(S, x, y, by, ev, who) {
 function capture(S, x, y, by, ev, fromMove) {
   const before = ev.length;
   const pc = pieceAt(S, x, y), w = pc ? null : pawnAt(S, x, y), wl = pc || w ? null : wallAt(S, x, y), st = pc || w || wl ? null : structAt(S, x, y);
+  const bt = pc || w || wl || st ? null : boatAt(S, x, y);
   let info;
+  if (bt) {
+    S.boats = S.boats.filter(o => o !== bt);
+    const reward = by && !ally(S, by.id, bt.owner) ? Math.floor(S.cfg.boatCost / 2) : 0;
+    if (reward) { by.blocks += reward; by.stats.earned += reward; }
+    info = { what: 'boat', id: bt.id, owner: bt.owner, x, y, reward, by: by ? by.id : null, blocks: by ? by.blocks : 0 };
+    ev.push({ type: 'captured', ...info });
+    return { info, events: ev.length - before };
+  }
   if (st) {
     S.structs = S.structs.filter(o => o !== st);
-    const reward = by && !ally(S, by.id, st.owner) ? Math.floor(S.cfg[STRUCT[st.type].cost] / 2) : 0;
+    let reward = by && !ally(S, by.id, st.owner) ? Math.floor(S.cfg[STRUCT[st.type].cost] / 2) : 0;
+    if (st.type === 'bank' && st.dep && by && !ally(S, by.id, st.owner)) reward += st.dep.cost;   // вклад достаётся тому, кто сломал банк
     if (reward) { by.blocks += reward; by.stats.earned += reward; }
     info = { what: 'struct', stype: st.type, id: st.id, owner: st.owner, x, y, reward, by: by ? by.id : null, blocks: by ? by.blocks : 0 };
     ev.push({ type: 'captured', ...info });
@@ -472,7 +581,7 @@ function kingDown(S, victim, by, ev, cause) {
 function eliminate(S, id, cause, ev, delay = 0) {
   const p = player(S, id);
   if (!p || !p.alive) return;
-  if (p.king) { p.king = false; p.place = withKing(S).length + 1; p.cause = cause; S.log.push({ round: S.round, id, san: { time: 'время вышло', left: 'сдался' }[cause] || 'выбыл', kind: 'kill', sqs: [] }); }
+  if (p.king) { p.king = false; p.place = withKing(S).length + 1; p.cause = cause; S.log.push({ round: S.round, id, san: { time: 'время вышло', left: 'сдался', rounds: 'лимит кругов' }[cause] || 'выбыл', kind: 'kill', sqs: [] }); }
   p.alive = false;
   const keepFarms = !!S.teams;
   const pieces = piecesOf(S, id).map(o => ({ id: o.id, x: o.x, y: o.y, kind: o.kind })), pawns = keepFarms ? [] : pawnsOf(S, id).map(w => ({ id: w.id, x: w.x, y: w.y }));
@@ -480,8 +589,10 @@ function eliminate(S, id, cause, ev, delay = 0) {
   S.pieces = S.pieces.filter(o => o.owner !== id); if (!keepFarms) S.pawns = S.pawns.filter(w => w.owner !== id); S.walls = S.walls.filter(w => w.owner !== id);
   for (const c of S.cities || []) if (c.owner === id) c.owner = null;
   if (keepFarms) pickHeirs(S);
+  const boats = boatsOf(S, id).map(w => ({ id: w.id, x: w.x, y: w.y }));
   S.structs = S.structs.filter(w => w.owner !== id); S.strikes = S.strikes.filter(w => w.owner !== id); delete S.mem[id];
-  ev.push({ type: 'dissolve', id, pieces, pawns, walls, structs, delay, cause });
+  S.boats = (S.boats || []).filter(b => b.owner !== id); S.sinking = (S.sinking || []).filter(o => o.owner !== id);
+  ev.push({ type: 'dissolve', id, pieces, pawns, walls, structs, boats, delay, cause });
 }
 
 /** Фермы выбывших союзников: 50% их дохода получает живой союзник с наименьшим числом монет. */
@@ -531,6 +642,15 @@ export function resign(S, id, cause = 'time') {
 
 function endTurn(S, ev, actor) {
   if (actor) actor.turns = (actor.turns || 0) + 1;
+  // судно, взятое в прошлый ход, тонет; фигура, оставшаяся на нём, тонет тоже
+  if (actor) for (const sk of (S.sinking || []).filter(o => o.owner === actor.id && actor.turns >= o.born + 2)) {
+    S.sinking = S.sinking.filter(o => o !== sk);
+    const pc = pieceAt(S, sk.x, sk.y);
+    ev.push({ type: 'sink', id: actor.id, x: sk.x, y: sk.y, piece: pc ? pc.id : null });
+    if (pc) capture(S, sk.x, sk.y, null, ev, false);
+    checkWin(S, ev);
+    if (S.over) return;
+  }
   S.turnNo++;
   for (let guard = 0; guard < 200 && !S.over; guard++) {
     if (!living(S).length) return;
@@ -551,11 +671,13 @@ function processRound(S, ev) {
   for (const w of S.warn.filter(o => o.dropRound <= S.round)) {
     const cells = [];
     for (let y = 0; y < S.size; y++) for (let x = 0; x < S.size; x++) if (ringOf(S, x, y) === w.ring && S.cells[y * S.size + x]) { S.cells[y * S.size + x] = 0; cells.push([x, y]); }
-    const lostPieces = S.pieces.filter(o => !cellOn(S, o.x, o.y)), lostPawns = S.pawns.filter(o => !cellOn(S, o.x, o.y));
-    S.pieces = S.pieces.filter(o => cellOn(S, o.x, o.y)); S.pawns = S.pawns.filter(o => cellOn(S, o.x, o.y));
+    const gone = o => !S.cells[o.y * S.size + o.x];
+    const lostPieces = S.pieces.filter(gone), lostPawns = S.pawns.filter(o => !cellOn(S, o.x, o.y));
+    const lostBoats = (S.boats || []).filter(gone).map(o => o.id); S.boats = (S.boats || []).filter(o => !gone(o)); S.sinking = (S.sinking || []).filter(o => !gone(o));
+    S.pieces = S.pieces.filter(o => !gone(o)); S.pawns = S.pawns.filter(o => cellOn(S, o.x, o.y));
     const lostWalls = S.walls.filter(o => !cellOn(S, o.x, o.y)).map(o => o.id); S.walls = S.walls.filter(o => cellOn(S, o.x, o.y));
     const lostStructs = S.structs.filter(o => !cellOn(S, o.x, o.y)).map(o => o.id); S.structs = S.structs.filter(o => cellOn(S, o.x, o.y));
-    ev.push({ type: 'ring_drop', ring: w.ring, left: S.size - 2 * (w.ring + 1), cells, pieces: lostPieces.map(o => o.id), pawns: lostPawns.map(o => o.id), walls: lostWalls, structs: lostStructs });
+    ev.push({ type: 'ring_drop', ring: w.ring, left: S.size - 2 * (w.ring + 1), cells, pieces: lostPieces.map(o => o.id), pawns: lostPawns.map(o => o.id), walls: lostWalls, structs: lostStructs, boats: lostBoats });
     for (const o of lostPieces) { const v = player(S, o.owner); v.stats.lost++; if (o.kind === 0) kingDown(S, v, null, ev, 'void'); }
     for (const p of living(S)) if (!piecesOf(S, p.id).length) eliminate(S, p.id, p.cause || 'void', ev);
     checkWin(S, ev);
@@ -563,10 +685,52 @@ function processRound(S, ev) {
     updateCities(S, ev);
   }
   S.warn = S.warn.filter(o => o.dropRound > S.round);
+  if (cfg.shrink && S.nextRing >= S.ringsTotal && !S.warn.length) { fireRound(S, ev); if (S.over) return; }
+  if (S.round >= cfg.maxRounds) {
+    // лимит кругов: побеждает сильнейшая армия (фигуры + монеты), в командах — сумма команды
+    const score = q => piecesOf(S, q.id).reduce((a, o) => a + (o.kind ? VALUE[o.kind] : 0), 0) * 10 + q.blocks;
+    const alive = withKing(S);
+    if (S.teams) {
+      const ts = [0, 1].map(t => alive.filter(q => q.team === t).reduce((a, q) => a + score(q), 0));
+      const wt = ts[0] >= ts[1] ? 0 : 1;
+      for (const q of alive) if (q.team !== wt) eliminate(S, q.id, 'rounds', ev);
+    } else {
+      const best = [...alive].sort((a, b) => score(b) - score(a))[0];
+      for (const q of alive) if (q !== best) eliminate(S, q.id, 'rounds', ev);
+    }
+        checkWin(S, ev);
+    if (S.over) return;
+  }
   if (cfg.shrink && S.round >= cfg.shrinkStartRound && (S.round - cfg.shrinkStartRound) % cfg.shrinkEvery === 0 && S.nextRing < S.ringsTotal) {
     const w = { ring: S.nextRing++, dropRound: S.round + cfg.warnRounds };
     S.warn.push(w);
     ev.push({ type: 'ring_warn', ...w });
+  }
+}
+
+/** Пожар на минимальной арене: круг — пометить клетку, следующий круг — она загорается и горит 2 круга; так по кругу. */
+function fireRound(S, ev) {
+  const F = S.fire || (S.fire = { mark: null, burn: null });
+  if (F.burn && F.burn.until <= S.round) { ev.push({ type: 'fire_out', x: F.burn.x, y: F.burn.y }); F.burn = null; }
+  if (F.mark) {
+    const [x, y] = F.mark; F.mark = null;
+    if (S.cells[y * S.size + x] !== 1) return;
+    F.burn = { x, y, until: S.round + 2 };
+    const at = o => o.x === x && o.y === y;
+    const pcs = S.pieces.filter(at), pws = S.pawns.filter(at), sts = S.structs.filter(at), wls = S.walls.filter(at);
+    S.pieces = S.pieces.filter(o => !at(o)); S.pawns = S.pawns.filter(o => !at(o)); S.structs = S.structs.filter(o => !at(o)); S.walls = S.walls.filter(o => !at(o));
+    ev.push({ type: 'fire', x, y, pieces: pcs.map(o => o.id), pawns: pws.map(o => o.id), structs: sts.map(o => o.id), walls: wls.map(o => o.id) });
+    if (pcs.length || pws.length || sts.length) S.log.push({ round: S.round, id: (pcs[0] || pws[0] || sts[0]).owner, san: `🔥 ${sq(x, y, S.size)}`, kind: 'fire', sqs: [[x, y]] });
+    for (const o of pcs) { const v = player(S, o.owner); v.stats.lost++; if (o.kind === 0) kingDown(S, v, null, ev, 'fire'); }
+    for (const p of living(S)) if (!piecesOf(S, p.id).length) eliminate(S, p.id, p.cause || 'fire', ev);
+    checkWin(S, ev); if (S.over) return;
+    updateCities(S, ev);
+  } else {
+    const cand = [];
+    for (let y = 0; y < S.size; y++) for (let x = 0; x < S.size; x++) if (S.cells[y * S.size + x] === 1 && !burningAt(S, x, y)) cand.push([x, y]);
+    if (!cand.length) return;
+    F.mark = cand[Math.floor(rand(S) * cand.length)];
+    ev.push({ type: 'fire_mark', x: F.mark[0], y: F.mark[1] });
   }
 }
 
@@ -581,10 +745,19 @@ export function beginTurn(S, ev) {
     checkWin(S, ev);
     if (S.over || !p.alive) return;
   }
+  towerTurn(S, p, ev);
+  if (S.over || !p.alive) return;
+  barracksTurn(S, p, ev);
+  for (const bank of structsOf(S, p.id, 'bank')) if (bank.dep && p.turns >= bank.dep.at) {
+    p.blocks += bank.dep.pay; p.stats.earned += bank.dep.pay;
+    ev.push({ type: 'bank_pay', id: p.id, bank: bank.id, x: bank.x, y: bank.y, kind: bank.dep.kind, pay: bank.dep.pay, blocks: p.blocks });
+    bank.dep = null;
+  }
   const pawns = pawnsOf(S, p.id).map(w => ({ id: w.id, x: w.x, y: w.y, amount: pawnIncomeOf(S, w) }));
+  for (const b of boatsOf(S, p.id)) { const v = boatIncome(S, b); if (v) pawns.push({ boat: b.id, x: b.x, y: b.y, amount: v }); }
   // фермы выбывших союзников приносят половину дохода
   for (const d of S.players) if (!d.alive && d.heir === p.id) for (const w of pawnsOf(S, d.id)) pawns.push({ id: w.id, x: w.x, y: w.y, amount: pawnIncomeOf(S, w) * 0.5, inherit: true });
-  for (const c of citiesOf(S, p.id)) pawns.push({ city: c.id, x: c.x, y: c.y, amount: cfg.cityIncome });
+  for (const c of citiesOf(S, p.id)) pawns.push({ city: c.id, x: c.x, y: c.y, amount: siteIncome(S, c) });
   const pawnSum = pawns.reduce((a, w) => a + w.amount, 0);
   p.frac = (p.frac || 0) + pawnSum;
   const whole = Math.floor(p.frac + 1e-9); p.frac -= whole;
@@ -593,6 +766,52 @@ export function beginTurn(S, ev) {
   const k = kingOf(S, p.id) || piecesOf(S, p.id)[0];
   ev.push({ type: 'income', id: p.id, amount, base: cfg.turnIncome, pawns, blocks: p.blocks, x: k ? k.x : 0, y: k ? k.y : 0 });
 }
+
+// ---------- мины, башни, казармы ----------
+/** На клетке (x, y) только что оказалось что-то: если там чужая мина — взрыв, всё на клетке погибает. */
+function tripMine(S, x, y, ev) {
+  const m = (S.structs || []).find(o => o.type === 'mine' && o.x === x && o.y === y);
+  if (!m) return false;
+  const victim = pieceAt(S, x, y) || pawnAt(S, x, y) || (S.structs || []).find(o => o !== m && o.x === x && o.y === y);
+  if (!victim || ally(S, victim.owner, m.owner)) return false;
+  S.structs = S.structs.filter(o => o !== m);
+  ev.push({ type: 'mine_boom', id: m.owner, x, y, mine: m.id });
+  const owner = player(S, m.owner);
+  capture(S, x, y, owner && owner.alive ? owner : null, ev, false);
+  S.log.push({ round: S.round, id: m.owner, san: `💥 мина ${sq(x, y, S.size)}`, kind: 'mine_boom', sqs: [[x, y]] });
+  checkWin(S, ev);
+  return true;
+}
+/** Сторожевые башни игрока p: враг в зоне получает метку, а если стоит там и в следующий ход — погибает от стрел. */
+function towerTurn(S, p, ev) {
+  const towers = structsOf(S, p.id, 'tower');
+  for (const q of [...S.pieces]) {
+    if (!hostile(S, q.owner, p.id)) continue;
+    const t = towers.find(o => inTower(S, o, q.x, q.y));
+    const marked = (q.tm || []).includes(p.id);
+    if (!t) { if (marked) q.tm = q.tm.filter(i => i !== p.id); continue; }
+    if (marked) {
+      ev.push({ type: 'arrows', id: p.id, tower: t.id, from: [t.x, t.y], x: q.x, y: q.y, piece: q.id, kind: q.kind });
+      capture(S, q.x, q.y, p, ev, false);
+      S.log.push({ round: S.round, id: p.id, san: `🏹 ${PIECE_SAN[q.kind]} ${sq(q.x, q.y, S.size)}`, kind: 'arrows', sqs: [[t.x, t.y], [q.x, q.y]] });
+      checkWin(S, ev); if (S.over) return;
+    } else { q.tm = [...(q.tm || []), p.id]; ev.push({ type: 'tower_mark', id: p.id, tower: t.id, piece: q.id, x: q.x, y: q.y }); }
+  }
+}
+/** Казарма раз в несколько ходов бесплатно выпускает пешку рядом с собой. */
+function barracksTurn(S, p, ev) {
+  for (const b of structsOf(S, p.id, 'barracks')) {
+    if (p.turns < b.ready || !p.king || piecesOf(S, p.id).length >= S.cfg.maxPieces) continue;
+    const spot = DIR8.map(([dx, dy]) => [b.x + dx, b.y + dy]).find(([x, y]) => empty(S, x, y, p.id));
+    if (!spot) continue;
+    b.ready = p.turns + S.cfg.barracksEvery;
+    const pc = { id: S.nid++, owner: p.id, kind: 5, x: spot[0], y: spot[1] };
+    S.pieces.push(pc);
+    ev.push({ type: 'barracks_spawn', id: p.id, barracks: b.id, from: [b.x, b.y], piece: { ...pc } });
+    tripMine(S, spot[0], spot[1], ev);
+  }
+}
+export const barracksWait = (S, b) => Math.max(0, b.ready - (player(S, b.owner)?.turns ?? 0));
 
 // ---------- ракетный удар ----------
 /** Точки прямого пути от станции до цели (в координатах клеток, центр клетки = целое). */
@@ -636,8 +855,9 @@ function resolveStrike(S, st, ev) {
     if (!m.hit) continue;
     const [x, y] = m.to; burn(x, y);
     const key = x + ',' + y; if (done.has(key)) continue; done.add(key);
-    if (!cellOn(S, x, y)) continue;
     const by = owner && owner.alive ? owner : null;
+    if (isWater(S, x, y)) { if (pieceAt(S, x, y) || boatAt(S, x, y)) capture(S, x, y, by, ev, false); continue; }
+    if (!cellOn(S, x, y)) continue;
     const wl = wallAt(S, x, y);
     if (wl && wl.hp > 1) { wl.hp--; ev.push({ type: 'wall_hit', id: st.owner, wall: wl.id, x, y, hp: wl.hp, from: null, rocket: true }); continue; }
     if (ownerAt(S, x, y) !== undefined) capture(S, x, y, by, ev, false);
@@ -678,7 +898,8 @@ export function visionOf(S, pid) {
     }
   }
   for (const w of pawnsOf(S, pid)) around(w.x, w.y);
-  for (const o of structsOf(S, pid)) around(o.x, o.y, o.type === 'aa' ? S.cfg.aaRadius : 1);
+  for (const b of boatsOf(S, pid)) around(b.x, b.y);
+  for (const o of structsOf(S, pid)) around(o.x, o.y, o.type === 'aa' ? S.cfg.aaRadius : o.type === 'tower' ? S.cfg.towerRadius : 1);
   for (const o of wallsOf(S, pid)) add(o.x, o.y);
   return set;
 }
@@ -695,18 +916,24 @@ export function teamVision(S, pid) {
 export function viewFor(S, pid) {
   const v = { ...S }; delete v.rng; delete v.mem; delete v._fallen;
   const me = pid && player(S, pid);
+  // мины видны только хозяину и союзникам (зрителям и выбывшим — все)
+  if (me && me.alive) {
+    v.structs = (S.structs || []).filter(o => o.type !== 'mine' || ally(S, o.owner, pid));
+    v.log = S.log.map(l => l.kind === 'mine' && !ally(S, l.id, pid) ? { ...l, san: '?', sqs: [] } : l);
+  }
   if (!fogActive(S) || !me || !me.alive) return v;
   const vis = teamVision(S, pid), n = S.size, see = o => ally(S, o.owner, pid) || vis.has(o.y * n + o.x);
   v.fog = true; v.vis = [...vis];
-  v.pieces = S.pieces.filter(see); v.pawns = S.pawns.filter(see); v.walls = S.walls.filter(see); v.structs = S.structs.filter(see);
+  v.pieces = S.pieces.filter(see); v.pawns = S.pawns.filter(see); v.walls = S.walls.filter(see); v.structs = v.structs.filter(see); v.boats = (S.boats || []).filter(see);
   v.strikes = S.strikes.map(st => ally(S, st.owner, pid) || vis.has(st.from[1] * n + st.from[0]) ? st : { ...st, from: null });
   v.players = S.players.map(q => ally(S, q.id, pid) ? q : { ...q, blocks: null, frac: 0, hidden: true });
-  v.log = S.log.map(l => ally(S, l.id, pid) || l.kind === 'kill' || l.kind === 'strike' ? l : { ...l, san: '?', sqs: [] });
+  v.log = v.log.map(l => ally(S, l.id, pid) || l.kind === 'kill' || l.kind === 'strike' ? l : { ...l, san: '?', sqs: [] });
   return v;
 }
 /** События глазами игрока в тумане: прячем то, что происходило в невидимых клетках. vis — клетки, видимые до или после хода. */
 export function eventsFor(S, pid, ev, vis) {
   const me = pid && player(S, pid);
+  if (me && me.alive) ev = ev.filter(e => !(e.type === 'struct' && e.struct.type === 'mine' && !ally(S, e.id, pid)));
   if (!S.rts || !me || !me.alive || !vis) return ev;
   const n = S.size, seen = c => c && vis.has(c[1] * n + c[0]), mine = id => ally(S, id, pid), out = [];
   for (const e of ev) {
@@ -728,12 +955,17 @@ export function eventsFor(S, pid, ev, vis) {
       case 'pawn_up': case 'brilliant': if (mine(e.id) || seen([e.x, e.y])) out.push(mine(e.id) ? e : { ...e, blocks: undefined }); break;
       case 'wall_hit': if (mine(e.id) || seen([e.x, e.y])) out.push(mine(e.id) || seen(e.from) ? e : { ...e, from: null }); break;
       case 'income': case 'give': if (mine(e.id)) out.push(e); break;
-      case 'city': out.push(e); break;
+      case 'city': case 'mine_boom': case 'fire': case 'fire_mark': case 'fire_out': out.push(e); break;
+      case 'deposit': case 'bank_pay': if (mine(e.id)) out.push(e); break;
+      case 'boat': if (mine(e.id) || seen([e.boat.x, e.boat.y])) out.push(mine(e.id) ? e : { ...e, blocks: undefined }); break;
+      case 'boat_move': if (mine(e.id) || seen(e.from) || seen(e.to)) out.push(e); break;
+      case 'barracks_spawn': if (mine(e.id) || seen([e.piece.x, e.piece.y])) out.push(e); break;
+      case 'tower_mark': case 'arrows': case 'boat_sinking': case 'sink': if (mine(e.id) || seen([e.x, e.y])) out.push(e); break;
       case 'respawn': out.push(mine(e.id) || seen([e.piece.x, e.piece.y]) ? e : { ...e, piece: null }); break;
       case 'check': { const k = e.kings.filter(q => mine(q.id) || seen([q.x, q.y])); if (k.length) out.push({ ...e, kings: k }); break; }
       case 'launch': out.push(mine(e.id) || seen(e.from) ? e : { ...e, from: null }); break;
       case 'strike': out.push(mine(e.id) ? e : { ...e, from: seen(e.from) ? e.from : null, missiles: e.missiles.map(m => m.hit || seen(m.aaPos) || mine(m.aaOwner) ? m : { ...m, aaPos: null }), rolls: (e.rolls || []).filter(r => seen(r.aaPos) || mine(r.owner)) }); break;
-      case 'dissolve': out.push(mine(e.id) ? e : { ...e, pieces: e.pieces.filter(o => seen([o.x, o.y])), pawns: e.pawns.filter(o => seen([o.x, o.y])), walls: (e.walls || []).filter(o => seen([o.x, o.y])), structs: (e.structs || []).filter(o => seen([o.x, o.y])) }); break;
+      case 'dissolve': out.push(mine(e.id) ? e : { ...e, pieces: e.pieces.filter(o => seen([o.x, o.y])), pawns: e.pawns.filter(o => seen([o.x, o.y])), walls: (e.walls || []).filter(o => seen([o.x, o.y])), structs: (e.structs || []).filter(o => seen([o.x, o.y])), boats: (e.boats || []).filter(o => seen([o.x, o.y])) }); break;
       default: out.push(e);
     }
   }
@@ -760,12 +992,25 @@ export function eventDuration(e) {
     case 'city': return 550;
     case 'ring_warn': return 700;
     case 'ring_drop': return e.left > 8 ? 800 : 1400;
+    case 'fire_mark': return 350;
+    case 'fire': return 1200;
+    case 'fire_out': return 400;
     case 'pass': case 'hidden_move': return 250;
     case 'struct': return 450;
     case 'launch': return 550;
     case 'strike': return (e.rolls && e.rolls.length ? 1100 : 0) + 2400;
     case 'give': return 700;
     case 'respawn': return 950;
+    case 'mine_boom': return 700;
+    case 'tower_mark': return 250;
+    case 'arrows': return 1300;
+    case 'barracks_spawn': return 500;
+    case 'deposit': return 450;
+    case 'bank_pay': return 600;
+    case 'boat': return 450;
+    case 'boat_move': return 380;
+    case 'boat_sinking': return 500;
+    case 'sink': return 1100;
     default: return 0;
   }
 }

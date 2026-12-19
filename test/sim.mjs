@@ -18,7 +18,8 @@ for (let k = 0; k < N; k++) {
     const seen = new Set(); for (const c of S.cities || []) if (c.owner) acts.cityOwned = (acts.cityOwned || 0) + 1;
     for (const o of [...S.pieces, ...S.pawns, ...S.walls, ...S.structs]) {
       const key = o.x + ',' + o.y;
-      if (seen.has(key) || !E.cellOn(S, o.x, o.y) || (!E.player(S, o.owner).alive && !(S.teams && S.pawns.includes(o)))) { bad++; console.log('INV', k, key, o); }
+      const onWater = E.isWater(S, o.x, o.y) && (S.sinking || []).some(k => k.x === o.x && k.y === o.y);
+      if (seen.has(key) || (!E.cellOn(S, o.x, o.y) && !onWater) || (!E.player(S, o.owner).alive && !(S.teams && S.pawns.includes(o)))) { bad++; console.log('INV', k, key, o); }
       seen.add(key);
     }
     for (const q of S.players) { if (q.blocks < 0) { bad++; console.log('NEG', q); } if (q.alive && !E.piecesOf(S, q.id).length) { bad++; console.log('ALIVE NO PIECES', k); } if (q.king !== !!E.kingOf(S, q.id)) { bad++; console.log('KING FLAG', k, q); } }

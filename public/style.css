@@ -634,3 +634,58 @@ body.calm.lowtime #turnGlow::after{animation:none}
 .coinsbig{color:#fff;font-size:52px;text-shadow:0 0 18px rgba(255,255,255,.35),0 2px 0 rgba(0,0,0,.45)}
 .coinsbig i{width:42px;height:42px;filter:drop-shadow(0 0 6px rgba(255,211,77,.6))}
 .ecocard:first-child{background:linear-gradient(160deg,#3a3835,#2a2826);box-shadow:0 4px 14px rgba(0,0,0,.3),inset 0 0 0 1px rgba(255,255,255,.08)}
+
+/* ===== v12: башня, банк, казарма, мина, судно ===== */
+.acts.compact{grid-template-columns:repeat(3,1fr);gap:6px;padding:2px 16px 10px}
+.acts.compact .act{padding:5px 6px;gap:6px;min-height:0}
+.acts.compact .act .ai{width:26px;height:26px;flex:none}
+.acts.compact .act .at b{font-size:12.5px}
+.acts.compact .act .at small{font-size:10.5px}
+.acts.compact .act kbd{font-size:9px;padding:0 3px;align-self:flex-start}
+.st.tower .zone{border-color:rgba(255,120,80,.85);background:rgba(255,120,80,.10)}
+.st.tower:hover .zone,.st.tower.showzone .zone{display:block}
+.st.mine{opacity:.6}
+.st.mine .plate{opacity:.3}
+.st .cd .dep{display:inline-block;width:.7em;height:.7em;border-radius:2px;margin-right:2px;vertical-align:middle}
+.dep.wood{background:#a0693a} .dep.metal{background:#9aa3ad} .dep.sulfur{background:#e8d23a}
+.pc.tmark::after{content:"";position:absolute;inset:6%;border:2px solid rgba(255,70,70,.9);border-radius:50%;background:radial-gradient(circle,rgba(255,70,70,.95) 0 9%,transparent 11%),linear-gradient(transparent 46%,rgba(255,70,70,.8) 46% 54%,transparent 54%),linear-gradient(90deg,transparent 46%,rgba(255,70,70,.8) 46% 54%,transparent 54%);pointer-events:none;animation:tmark 1s ease-in-out infinite;z-index:3}
+@keyframes tmark{50%{transform:scale(.85);opacity:.7}}
+.minereveal{pointer-events:none;z-index:900}
+.arrow{position:absolute;left:0;top:0;width:calc(var(--s)*.5);height:2px;margin-top:-1px;transform-origin:100% 50%;pointer-events:none;z-index:80;background:linear-gradient(90deg,#e9e1cc 0 18%,#6b4f2e 18% 88%,#3a3a3a 88%);border-radius:1px}
+.arrow::before{content:"";position:absolute;right:-3px;top:-2px;border-left:5px solid #444;border-top:3px solid transparent;border-bottom:3px solid transparent}
+.boat{pointer-events:auto}
+.boat .body{position:absolute;inset:4%;filter:drop-shadow(0 2px 1.5px rgba(0,0,0,.35));animation:bob 2.4s ease-in-out infinite;animation-delay:var(--bd,0s)}
+@keyframes bob{50%{transform:translateY(-5%) rotate(2deg)}}
+.boat .wake{position:absolute;left:10%;right:10%;bottom:6%;height:18%;border-radius:50%;background:var(--c);opacity:.45}
+.boat .binc{position:absolute;right:-8%;top:-10%;font-size:calc(var(--s)*.24);font-weight:900;color:#ffd34d;text-shadow:0 1px 2px #000;pointer-events:none}
+.boat.mine{cursor:pointer}
+.hint.boat::before{background:rgba(127,196,255,.7)}
+.wreck{pointer-events:none}
+.wreck .body{position:absolute;inset:6%;transform:rotate(-14deg) translateY(10%);filter:grayscale(1) brightness(.75);opacity:.9}
+.wreck .bubbles i{position:absolute;bottom:30%;width:12%;height:12%;border-radius:50%;border:1.5px solid rgba(255,255,255,.8);animation:bubble 1.2s ease-in infinite}
+.wreck .bubbles i:nth-child(1){left:30%} .wreck .bubbles i:nth-child(2){left:55%;animation-delay:.4s} .wreck .bubbles i:nth-child(3){left:45%;animation-delay:.8s}
+@keyframes bubble{0%{transform:translateY(0);opacity:0}30%{opacity:1}100%{transform:translateY(-140%);opacity:0}}
+.ripple{position:absolute;border-radius:50%;border:2px solid rgba(220,240,255,.9);pointer-events:none}
+.pop.bankpop{width:260px}
+.deps{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-top:6px}
+.dep-btn{background:#2b2a27;border:0;border-radius:8px;padding:6px 4px;color:#fff;display:flex;flex-direction:column;align-items:center;gap:2px;cursor:pointer}
+.dep-btn:hover:not([disabled]){background:#3d3b38}
+.dep-btn[disabled]{opacity:.4;cursor:not-allowed}
+.dep-btn .dep{width:22px;height:22px;border-radius:5px}
+.dep-btn b{font-size:12px}
+.dep-btn small{font-size:11px;color:#c8c7c5;display:flex;align-items:center;gap:2px}
+.dep-btn small em{color:#9ad84b;font-style:normal;font-weight:800}
+.dep-btn small i{display:inline-block;width:11px;height:11px}
+
+/* город — зона 5×5, шахта — 3×3 */
+.city .zone{left:-200%;top:-200%;width:500%;height:500%}
+.city.quarry .zone{left:-100%;top:-100%;width:300%;height:300%}
+.city.quarry .body{inset:2%}
+/* пожар на арене 6×6 */
+.sq.firemark{box-shadow:inset 0 0 0 3px rgba(255,140,40,.9);animation:firewarn 1s ease-in-out infinite}
+.sq.firemark::after{content:"🔥";position:absolute;right:4%;top:2%;font-size:calc(var(--s)*.28);filter:drop-shadow(0 1px 1px #000);opacity:.9}
+@keyframes firewarn{50%{box-shadow:inset 0 0 0 3px rgba(255,140,40,.35),inset 0 0 calc(var(--s)*.3) rgba(255,120,30,.35)}}
+.sq.burning{background:radial-gradient(circle at 50% 75%,#ffd34d 0 12%,#ff7a1a 30%,#c2361b 55%,#4a1d10 85%)!important;overflow:hidden}
+.sq.burning::before{content:"";position:absolute;inset:8% 14% 4%;background:radial-gradient(ellipse at 50% 100%,#fff3b0 0 15%,#ffb02e 35%,rgba(255,80,20,.8) 60%,transparent 72%);border-radius:50% 50% 40% 40%/70% 70% 30% 30%;animation:flame .45s ease-in-out infinite alternate;transform-origin:50% 100%}
+.sq.burning::after{content:"";position:absolute;inset:30% 30% 6%;background:radial-gradient(ellipse at 50% 100%,#fff 0 20%,#ffe27a 45%,transparent 70%);border-radius:50%;animation:flame .3s ease-in-out infinite alternate-reverse;transform-origin:50% 100%}
+@keyframes flame{from{transform:scaleY(.85) skewX(-4deg)}to{transform:scaleY(1.12) skewX(5deg)}}

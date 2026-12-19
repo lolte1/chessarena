@@ -18,7 +18,7 @@ let mode = null, sel = null, buyKind = 0, pending = false, dropTo = null, popEl 
 let calm = localStorage.getItem('ca.calm') === '1';   // «меньше анимаций» — для теста
 let s = 38;
 const N = 20;
-const pcs = new Map(), pws = new Map(), lts = new Map(), wls = new Map(), sts = new Map(), cts = new Map();
+const pcs = new Map(), pws = new Map(), lts = new Map(), wls = new Map(), sts = new Map(), cts = new Map(), bts = new Map(), sks = new Map();
 let aimAt = null, premove = null;   // премув: { t: 'pc', id, x, y } или { t: 'buy', kind, x, y }
 const canPlan = () => S && !S.over && myP()?.alive && !canAct();
 let Q = Promise.resolve();
@@ -202,6 +202,7 @@ function updPiece(o, pc) {
   o.el.style.transform = T(pc.x, pc.y); o.el.style.zIndex = 10 + pc.y * 2;
   const p = E.player(S, pc.owner);
   o.el.classList.toggle('mine', pc.owner === me);
+  o.el.classList.toggle('tmark', !!(pc.tm && pc.tm.length));   // под прицелом сторожевой башни
   o.el.querySelector('.nm').style.background = pc.owner === me ? '#4b6b2d' : '';
   if (pc.kind === 5) {
     let ar = o.el.querySelector('.parrow');
@@ -247,10 +248,11 @@ function updCity(o, c) {
   if (o.owner !== c.owner) {
     o.owner = c.owner;
     const col = c.owner ? colorOf(c.owner) : '#e9e6df';
-    o.el.querySelector('.body').innerHTML = pieceSVG('city', col);
+    o.el.querySelector('.body').innerHTML = pieceSVG(c.kind === 'quarry' ? 'quarry' : 'city', col);
+    o.el.classList.toggle('quarry', c.kind === 'quarry');
     o.el.style.setProperty('--c', c.owner ? col : 'rgba(255,255,255,.55)');
     o.el.classList.toggle('owned', !!c.owner); o.el.classList.toggle('mine', c.owner === me);
-    o.el.querySelector('.flag').textContent = c.owner ? `+${S.cfg.cityIncome}` : '';
+    o.el.querySelector('.flag').textContent = c.owner ? `+${E.siteIncome(S, c)}` : '';
   }
   o.el.classList.toggle('gone', !S.cells[c.y * N + c.x]);
 }
@@ -272,7 +274,7 @@ function updWall(o, w) {
 function makeStruct(st) {
   const el = document.createElement('div');
   el.className = 'obj st ' + st.type; el.dataset.sid = st.id; el.style.setProperty('--c', colorOf(st.owner));
-  el.innerHTML = `<div class="plate"></div><div class="body">${pieceSVG(st.type, colorOf(st.owner))}</div>${st.type === 'aa' ? '<div class="zone"></div>' : st.type === 'silo' ? '<div class="cd"></div>' : ''}`;
+  el.innerHTML = `<div class="plate"></div><div class="body">${pieceSVG(st.type, colorOf(st.owner))}</div>${st.type === 'aa' || st.type === 'tower' ? '<div class="zone"></div>' : ''}${['silo', 'barracks', 'bank'].includes(st.type) ? '<div class="cd"></div>' : ''}`;
   el.addEventListener('pointerdown', onStructPointer);
   $('layerObj').appendChild(el);
   const o = { el, owner: st.owner, type: st.type, x: st.x, y: st.y };
@@ -286,7 +288,52 @@ function updStruct(o, st) {
   const p = E.player(S, st.owner);
   o.el.classList.toggle('doom1', p?.doom === 1); o.el.classList.toggle('doom2', p?.doom >= 2);
   const cd = o.el.querySelector('.cd');
-  if (cd) { const w = st.ready != null && p && p.turns != null ? E.siloWait(S, st) : 0; cd.textContent = w || ''; cd.classList.toggle('on', w > 0 && isAlly(st.owner)); o.el.classList.toggle('ready', !w && st.owner === me); }
+  if (cd && st.type === 'bank') {
+    const w = st.dep && p ? Math.max(0, st.dep.at - p.turns) : 0;
+    cd.innerHTML = st.dep ? `<span class="dep ${st.dep.kind}"></span>${w || '✓'}` : '';
+    cd.classList.toggle('on', !!st.dep && isAlly(st.owner)); o.el.classList.toggle('ready', !st.dep && st.owner === me);
+  } else if (cd) { const w = st.ready != null && p && p.turns != null ? (st.type === 'barracks' ? E.barracksWait(S, st) : E.siloWait(S, st)) : 0; cd.textContent = w || ''; cd.classList.toggle('on', w > 0 && isAlly(st.owner)); o.el.classList.toggle('ready', !w && st.owner === me && st.type === 'silo'); }
+}
+// ---------- суда ----------
+function makeBoat(b) {
+  const el = document.createElement('div');
+  el.className = 'obj boat'; el.dataset.bid = b.id; el.style.setProperty('--c', colorOf(b.owner));
+  el.innerHTML = `<div class="wake"></div><div class="body">${pieceSVG('boat', colorOf(b.owner))}</div><div class="binc"></div>`;
+  el.style.setProperty('--bd', (Math.random() * 2).toFixed(2) + 's');
+  el.addEventListener('pointerdown', onBoatPointer);
+  $('layerObj').appendChild(el);
+  const o = { el, owner: b.owner, x: b.x, y: b.y };
+  bts.set(b.id, o);
+  return o;
+}
+function updBoat(o, b) {
+  o.x = b.x; o.y = b.y;
+  o.el.style.transform = T(b.x, b.y); o.el.style.zIndex = 9 + b.y * 2;
+  o.el.classList.toggle('mine', b.owner === me);
+  const v = E.boatIncome(S, b);
+  o.el.querySelector('.binc').textContent = v ? '+' + v : '';
+}
+function renderWrecks() {
+  const keep = new Set();
+  for (const k of S.sinking || []) {
+    const key = k.x + ',' + k.y; keep.add(key);
+    if (!sks.has(key)) {
+      const el = document.createElement('div'); el.className = 'obj wreck';
+      el.innerHTML = `<div class="body">${pieceSVG('boat', '#8a8a8a')}</div><div class="bubbles"><i></i><i></i><i></i></div>`;
+      el.style.transform = T(k.x, k.y); el.style.zIndex = 8 + k.y * 2;
+      $('layerObj').appendChild(el); sks.set(key, el);
+    }
+  }
+  for (const [key, el] of sks) if (!keep.has(key)) { el.remove(); sks.delete(key); }
+}
+function onBoatPointer(e) {
+  const id = +e.currentTarget.dataset.bid, o = bts.get(id), b = S && (S.boats || []).find(q => q.id === id);
+  if (!o || !b || e.button !== 0) return;
+  e.stopPropagation();
+  if (b.owner !== me && clickTarget(b.x, b.y)) return;
+  if (b.owner !== me || !canAct()) return;
+  e.preventDefault();
+  setMode(mode === 'boatmove' && sel === id ? null : 'boatmove', id);
 }
 function placeAll() {
   for (const pc of S.pieces) { const o = pcs.get(pc.id); if (o) updPiece(o, pc); }
@@ -294,7 +341,8 @@ function placeAll() {
   renderHl(); renderHints();
 }
 function clearBoard() {
-  for (const m of [pcs, pws, lts, wls, sts, cts]) { for (const o of m.values()) o.el.remove(); m.clear(); }
+  for (const m of [pcs, pws, lts, wls, sts, cts, bts]) { for (const o of m.values()) o.el.remove(); m.clear(); }
+  for (const el of sks.values()) el.remove(); sks.clear();
   $('layerHl').innerHTML = ''; $('layerHint').innerHTML = ''; $('layerScorch').innerHTML = '';
   for (const c of $('squares').children) { c.classList.remove('void', 'warn', 'soon', 'water', 'fog'); c.querySelector('.cnt')?.remove(); }
   closePop();
@@ -310,6 +358,8 @@ function applyState() {
     const v = S.cells[y * N + x], el = sqEl(x, y), on = v === 1, r = E.ringOf(S, x, y);
     el.classList.toggle('void', v === 0); el.classList.toggle('water', v === 2); el.classList.toggle('citycell', v === 3);
     el.classList.toggle('fog', !!vis && !vis.has(y * N + x));
+    el.classList.toggle('firemark', !!(S.fire && S.fire.mark && S.fire.mark[0] === x && S.fire.mark[1] === y));
+    el.classList.toggle('burning', E.burningAt(S, x, y));
     if (v === 2) {
       el.style.setProperty('--gx', x); el.style.setProperty('--gy', y);
       const land = (dx, dy) => { const X = x + dx, Y = y + dy; return X >= 0 && Y >= 0 && X < N && Y < N && S.cells[Y * N + X] === 1; };
@@ -342,10 +392,14 @@ function applyState() {
   for (const w of S.structs || []) updStruct(sts.get(w.id) || makeStruct(w), w);
   for (const [id, o] of sts) if (!sids.has(id)) { o.el.remove(); sts.delete(id); }
   for (const c of S.cities || []) updCity(cts.get(c.id) || makeCity(c), c);
+  const bids = new Set((S.boats || []).map(b => b.id));
+  for (const b of S.boats || []) updBoat(bts.get(b.id) || makeBoat(b), b);
+  for (const [id, o] of bts) if (!bids.has(id)) { o.el.remove(); bts.delete(id); }
+  renderWrecks();
   renderScorch();
   if (sel && !selObj()) sel = null;
   if (mode !== 'move') for (const o of [...pcs.values(), ...pws.values()]) o.el.classList.remove('lift');
-  if (mode && !canAct() && !(['move', 'buy', 'build', 'house', 'silo', 'aa', 'bag'].includes(mode) && canPlan())) setMode(null);
+  if (mode && !canAct() && !((mode === 'move' || mode === 'buy' || BUILD_MODES.includes(mode)) && canPlan())) setMode(null);
   if (premove && !canPlan() && !canAct()) premove = null;
   refreshTurnMarks();
   updateView();
@@ -398,6 +452,7 @@ function renderHl() {
     }
   }
   if ((mode === 'buy') && myP()?.king) { const k = E.kingOf(S, me); if (k) add(k.x, k.y, 'sel'); }
+  if (mode === 'boatmove') { const b = (S.boats || []).find(q => q.id === sel); if (b) add(b.x, b.y, 'sel'); }
   if (mode === 'aim') { const si = S.structs.find(o => o.id === sel); if (si) add(si.x, si.y, 'sel'); if (aimAt) for (const [x, y] of E.strikeArea(S, aimAt[0], aimAt[1])) add(x, y, 'aimprev' + (x === aimAt[0] && y === aimAt[1] ? ' tgt' : '')); }
 }
 function enemyAttackSet() {
@@ -418,9 +473,12 @@ function renderHints() {
     });
   } else if (mode === 'buy') {
     E.buyTargets(S, me).forEach(([x, y], i) => add(x, y, canAct() ? 'spawn' : 'spawn pre', i).onclick = () => canAct() ? sendAct({ type: 'buy', kind: buyKind, x, y }) : planBuy(buyKind, x, y));
-  } else if (mode === 'build' || mode === 'silo' || mode === 'aa' || mode === 'bag' || mode === 'house') {
+  } else if (mode === 'boatmove') {
+    const b = (S.boats || []).find(q => q.id === sel); if (!b) return;
+    E.boatMoves(S, b).forEach(([x, y], i) => add(x, y, 'boat', i).onclick = () => sendAct({ type: 'boat_move', boat: b.id, x, y }));
+  } else if (BUILD_MODES.includes(mode)) {
     const t = mode;
-    E.buildTargets(S, me).forEach(([x, y], i) => add(x, y, canAct() ? 'build' : 'build pre', i).onclick = () => canAct() ? sendAct({ type: t, x, y }) : planBuild(t, x, y));
+    E.targetsFor(S, me, t).forEach(([x, y], i) => add(x, y, canAct() ? 'build' : 'build pre', i).onclick = () => canAct() ? sendAct({ type: t, x, y }) : planBuild(t, x, y));
   } else if (mode === 'aim') {
     const si = S.structs.find(o => o.id === sel); if (!si) return;
     for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
@@ -437,7 +495,7 @@ function setMode(m, opt) {
   if (m !== 'move') { sel = null; for (const o of [...pcs.values(), ...pws.values()]) o.el.classList.remove('lift'); }
   void 0;
   aimAt = null;
-  if (m === 'aim') sel = opt;
+  if (m === 'aim' || m === 'boatmove') sel = opt;
   if (m === 'buy') buyKind = opt;
   if (m === 'move') { sel = opt; for (const [id, o] of pcs) o.el.classList.toggle('lift', id === opt.id); }
   renderHl(); renderHints(); renderPanel();
@@ -589,11 +647,25 @@ function onStructPointer(e) {
   if (!o || !st || e.button !== 0) return;
   e.stopPropagation();
   if (st.owner !== me && clickTarget(st.x, st.y)) return;
-  if (st.type === 'aa') { o.el.classList.add('showzone'); clearTimeout(o.zt); o.zt = setTimeout(() => o.el.classList.remove('showzone'), 1800); return; }
+  if (st.type === 'aa' || st.type === 'tower') { o.el.classList.add('showzone'); clearTimeout(o.zt); o.zt = setTimeout(() => o.el.classList.remove('showzone'), 1800); return; }
   if (st.owner !== me || !canAct()) return;
+  if (st.type === 'bank') { e.preventDefault(); return showBankPop(st); }
+  if (st.type !== 'silo') return;
   e.preventDefault();
   if (!E.siloReady(S, st)) { play('illegal'); const w = E.siloWait(S, st); return toast(`Станция перезаряжается: ещё ${w} ${ru(w, 'ход', 'хода', 'ходов')}`, 'err'); }
   setMode(mode === 'aim' ? null : 'aim', id);
+}
+const DEP_ICON = { wood: '🪵', metal: '⛓', sulfur: '🜍' };
+function showBankPop(bank) {
+  const p = myP(); closePop();
+  const pop = document.createElement('div'); pop.className = 'pop bankpop';
+  const left = bank.dep ? Math.max(0, bank.dep.at - p.turns) : 0;
+  pop.innerHTML = `<h5><i>${pieceSVG('bank', p.color)}</i>Банк</h5>` + (bank.dep
+    ? `<p>Лежит вклад «${E.DEPOSIT_NAMES[bank.dep.kind]}»: ${bank.dep.cost} → <b style="color:#ffd34d">${bank.dep.pay}</b> монет через ${left} ${ru(left, 'ход', 'хода', 'ходов')}.</p><p class="mutedtxt">Если банк сломают, вклад заберёт враг.</p>`
+    : `<p>Выбери вклад — вернётся с прибылью через ${S.cfg.depositTurns} хода. Вклад тратит ход.</p><div class="deps">${Object.entries(S.cfg.deposits).map(([k, [c, pay]]) => `<button class="dep-btn" data-k="${k}" ${p.blocks < c ? 'disabled' : ''}><span class="dep ${k}"></span><b>${E.DEPOSIT_NAMES[k]}</b><small>${c} → <em>${pay}</em> ${ic('brick')}</small></button>`).join('')}</div>`);
+  pop.style.left = Math.min((bank.x + 1 - view.ox) * s * view.k, N * s - 260) + 'px'; pop.style.top = Math.max(0, (bank.y - view.oy) * s * view.k - 40) + 'px';
+  $('boardWrap').appendChild(pop); popEl = pop;
+  pop.querySelectorAll('[data-k]').forEach(b => b.onclick = () => sendAct({ type: 'deposit', bank: bank.id, kind: b.dataset.k }));
 }
 function showGivePop(to) {
   const p = myP(), q = E.player(S, to), k = E.kingOf(S, to);
@@ -658,7 +730,7 @@ function tryPremove() {
   if (pm.t === 'build') {
     const ok = pm.type === 'build' ? E.canBuild(S, me) : E.canStruct(S, me, pm.type);
     if (!ok) { play('illegal'); return toast(`Премув отменён: поставить ${BUILD_NAME[pm.type]} уже нельзя`, 'warn'); }
-    if (!E.buildTargets(S, me).some(([x, y]) => x === pm.x && y === pm.y)) { play('illegal'); return toast('Премув отменён: клетка занята', 'warn'); }
+    if (!E.targetsFor(S, me, pm.type).some(([x, y]) => x === pm.x && y === pm.y)) { play('illegal'); return toast('Премув отменён: клетка занята', 'warn'); }
     return sendAct({ type: pm.type, x: pm.x, y: pm.y });
   }
   if (pm.t === 'buy') {
@@ -678,14 +750,14 @@ function tryPremove() {
 const coinsNextTurn = () => { const p = myP(); return p ? p.blocks + Math.floor(E.incomeOf(S, me) + (p.frac || 0)) : 0; };
 /** Можно ли заранее (премувом) поставить постройку на деньги следующего хода. */
 function canPlanBuild(type) {
-  const p = myP(); if (!p || !p.king || !E.buildTargets(S, me).length) return false;
+  const p = myP(); if (!p || !p.king || !E.targetsFor(S, me, type).length) return false;
   const coins = coinsNextTurn();
   if (type === 'build') return coins >= S.cfg.pawnCost && E.pawnsOf(S, me).length < E.farmCap(S, me);
-  const d = E.STRUCT[type];
-  return !!d && coins >= S.cfg[d.cost] && E.structsOf(S, me, type).length < S.cfg[d.max] && (type !== 'bag' || E.bagsLeft(S, me) > 0);
+  return E.canStruct(S, me, type, coins);
 }
-const BUILD_IMG = { build: 'farm', house: 'house', silo: 'silo', aa: 'aa', bag: 'bag' };
-const BUILD_NAME = { build: 'ферму', house: 'дом', silo: 'ракетную станцию', aa: 'пушку ПВО', bag: 'спальный мешок' };
+const BUILD_IMG = { build: 'farm', house: 'house', silo: 'silo', aa: 'aa', bag: 'bag', tower: 'tower', bank: 'bank', barracks: 'barracks', mine: 'mine', boat: 'boat' };
+const BUILD_NAME = { build: 'ферму', house: 'дом', silo: 'ракетную станцию', aa: 'пушку ПВО', bag: 'спальный мешок', tower: 'башню', bank: 'банк', barracks: 'казарму', mine: 'мину', boat: 'судно' };
+const BUILD_MODES = ['build', 'house', 'silo', 'aa', 'bag', 'tower', 'bank', 'barracks', 'mine', 'boat'];
 function planBuild(type, x, y) {
   if (!canPlanBuild(type)) { play('illegal'); return toast(`К следующему ходу будет ${coinsNextTurn()} монет — не хватит`, 'err'); }
   premove = { t: 'build', type, x, y }; setMode(null); play('move-self', 0.5); renderHl();
@@ -734,6 +806,7 @@ document.addEventListener('keydown', e => {
     else if ((k === 'c' || k === 'с') && !E.structsOf(S, me, 'silo').length) toggleStruct('silo');
     else if (k === 'v' || k === 'м') toggleStruct('aa');
     else if (k === 'b' || k === 'и') toggleStruct('bag');
+    else if (EXTRA_KEYS[k]) toggleStruct(EXTRA_KEYS[k]);
     return;
   }
   if (['1', '2', '3', '4', '5'].includes(k)) toggleBuy(+k);
@@ -742,7 +815,9 @@ document.addEventListener('keydown', e => {
   else if (k === 'c' || k === 'с') { const si = E.structsOf(S, me, 'silo')[0]; if (si) onStructKey(si); else toggleStruct('silo'); }
   else if (k === 'v' || k === 'м') toggleStruct('aa');
   else if (k === 'b' || k === 'и') toggleStruct('bag');
+  else if (EXTRA_KEYS[k]) toggleStruct(EXTRA_KEYS[k]);
 });
+const EXTRA_KEYS = { n: 'tower', 'т': 'tower', m: 'bank', 'ь': 'bank', k: 'barracks', 'л': 'barracks', l: 'mine', 'д': 'mine', j: 'boat', 'о': 'boat' };
 function onStructKey(si) {
   if (!E.siloReady(S, si)) { play('illegal'); const w = E.siloWait(S, si); return toast(`Станция перезаряжается: ещё ${w} ${ru(w, 'ход', 'хода', 'ходов')}`, 'err'); }
   setMode(mode === 'aim' ? null : 'aim', si.id);
@@ -750,7 +825,7 @@ function onStructKey(si) {
 function toggleStruct(type) {
   const p = myP(), d = E.STRUCT[type];
   if (!canAct()) { if (!canPlan() || !canPlanBuild(type)) return play('illegal'), toast(`К следующему ходу будет ${coinsNextTurn()} монет — ${d.name.toLowerCase()} поставить не получится`, 'err'); return setMode(mode === type ? null : type); }
-  if (!E.canStruct(S, me, type)) return play('illegal'), toast(!p.king ? 'Без короля строить нельзя' : type === 'bag' && E.bagsLeft(S, me) <= 0 ? `За партию можно поставить только ${S.cfg.bagsPerGame} мешка` : E.structsOf(S, me, type).length >= S.cfg[d.max] ? `${d.name}: не больше ${S.cfg[d.max]}` : p.blocks < S.cfg[d.cost] ? 'Не хватает монет' : 'Некуда поставить', 'err');
+  if (!E.canStruct(S, me, type)) return play('illegal'), toast(!p.king ? 'Без короля строить нельзя' : type === 'bag' && E.bagsLeft(S, me) <= 0 ? `За партию можно поставить только ${S.cfg.bagsPerGame} мешка` : E.countOf(S, me, type) >= S.cfg[d.max] ? `${d.name}: не больше ${S.cfg[d.max]}` : p.blocks < S.cfg[d.cost] ? 'Не хватает монет' : { mine: 'Мину ставят рядом с королём или ладьёй', boat: 'Рядом с твоими фигурами нет свободной воды', tower: 'Рядом нет места: башни не ставят ближе 2 клеток друг к другу' }[type] || 'Некуда поставить', 'err');
   setMode(mode === type ? null : type);
 }
 function toggleBuy(kind) {
@@ -816,7 +891,7 @@ function onOver(m) {
   $('mView').onclick = closeModal;
 }
 const resBadge = win => `<img class="pz" alt="" src="/badges/${win ? 'win' : 'loss'}.png">`;
-const causeText = c => ({ captured: 'король взят', void: 'король упал с доски', storm: 'шторм', time: 'время вышло', left: 'сдался', wiped: 'армия уничтожена' }[c] || '');
+const causeText = c => ({ captured: 'король взят', void: 'король упал с доски', fire: 'король сгорел', rounds: 'лимит кругов', storm: 'шторм', time: 'время вышло', left: 'сдался', wiped: 'армия уничтожена' }[c] || '');
 
 // ======================= АНИМАЦИИ =======================
 async function animateEvents(ev) {
@@ -880,7 +955,7 @@ const FX = {
   },
   captured(e) {
     const col = e.what === 'wall' ? '#a8a39a' : colorOf(e.owner);
-    const MAP = { piece: pcs, wall: wls, pawn: pws, struct: sts }[e.what];
+    const MAP = { piece: pcs, wall: wls, pawn: pws, struct: sts, boat: bts }[e.what];
     const o = MAP.get(e.id);
     if (o) {
       const tr = T(e.x, e.y);
@@ -914,7 +989,7 @@ const FX = {
   dissolve(e) {
     setTimeout(() => {
       const col = colorOf(e.id);
-      for (const it of [...e.pieces.map(x => ({ ...x, m: pcs, key: x.id })), ...e.pawns.map(x => ({ ...x, m: pws, key: x.id })), ...(e.walls || []).map(x => ({ ...x, m: wls, key: x.id })), ...(e.structs || []).map(x => ({ ...x, m: sts, key: x.id }))]) {
+      for (const it of [...e.pieces.map(x => ({ ...x, m: pcs, key: x.id })), ...e.pawns.map(x => ({ ...x, m: pws, key: x.id })), ...(e.walls || []).map(x => ({ ...x, m: wls, key: x.id })), ...(e.structs || []).map(x => ({ ...x, m: sts, key: x.id })), ...(e.boats || []).map(x => ({ ...x, m: bts, key: x.id }))]) {
         const o = it.m.get(it.key);
         if (o) {
           const tr = o.el.style.transform;
@@ -994,6 +1069,7 @@ const FX = {
     }
     for (const id of e.pieces) { const o = pcs.get(id); if (o) { o.el.animate([{ transform: o.el.style.transform }, { transform: o.el.style.transform + ' scale(.3) rotate(90deg)', opacity: 0 }], { duration: 525, delay: 300, fill: 'forwards' }).finished.then(() => o.el.remove()); pcs.delete(id); if (o.owner === me) play('hurt'); } }
     for (const id of e.pawns) setTimeout(() => poofPawn(id, '#8c7a5a'), 300);
+    for (const id of e.boats || []) { const o = bts.get(id); if (o) { o.el.animate([{ opacity: 1 }, { opacity: 0, transform: o.el.style.transform + ' scale(.4)' }], { duration: 450, delay: 300, fill: 'forwards' }).finished.then(() => o.el.remove()); bts.delete(id); } }
     for (const id of e.structs || []) { const o = sts.get(id); if (o) { o.el.animate([{ opacity: 1 }, { opacity: 0, transform: o.el.style.transform + ' scale(.4)' }], { duration: 450, delay: 300, fill: 'forwards' }).finished.then(() => o.el.remove()); sts.delete(id); } }
     for (const id of e.walls || []) { const o = wls.get(id); if (o) { o.el.animate([{ opacity: 1 }, { opacity: 0, transform: o.el.style.transform + ' scale(.4)' }], { duration: 450, delay: 300, fill: 'forwards' }).finished.then(() => o.el.remove()); wls.delete(id); } }
   },
@@ -1037,6 +1113,107 @@ const FX = {
   },
   round(e) { $('phRound').textContent = `Круг ${e.round}`; if (e.fogOff) { toast('Туман войны рассеялся — теперь видно всю доску', 'warn'); play('start'); } },
   hidden_move() { play('move-opponent'); },
+  fire_mark(e) {
+    if (!S.fire) S.fire = { mark: null, burn: null }; S.fire.mark = [e.x, e.y];
+    const el = sqEl(e.x, e.y); el.classList.add('firemark');
+    el.animate([{ filter: 'brightness(1.8)' }, { filter: 'none' }], { duration: 350 });
+    floatText(e.x, e.y - 0.6, 'Скоро загорится!', '#ff9a3d', 0.6);
+    const o = [...pcs.values()].find(q => q.x === e.x && q.y === e.y);
+    if (o && o.owner === me) toast('Клетка под твоей фигурой скоро загорится — уходи!', 'warn');
+  },
+  fire(e) {
+    if (!S.fire) S.fire = { mark: null, burn: null };
+    S.fire.mark = null; S.fire.burn = { x: e.x, y: e.y, until: S.round + 2 };
+    const el = sqEl(e.x, e.y); el.classList.remove('firemark'); el.classList.add('burning');
+    const [cx, cy] = center(e.x, e.y);
+    burst(cx, cy, '#ff7a1a', 26, 3.4, { life: 30 }); burst(cx, cy, '#ffd34d', 14, 2.4, { star: true }); puff(cx, cy, 10, 1);
+    const burnEl = (node, base) => node.animate([{ transform: base, filter: 'none', opacity: 1 }, { transform: base, filter: 'brightness(2.2) sepia(1) saturate(4) hue-rotate(-20deg)', opacity: 1, offset: 0.35 }, { transform: base + ' scale(.75) translateY(10%)', filter: 'brightness(.15) blur(1.5px)', opacity: 0 }], { duration: 1000, easing: 'ease-in', fill: 'forwards' }).finished.then(() => node.remove());
+    for (const id of e.pieces || []) { const o = pcs.get(id); if (o) { burnEl(o.el, T(e.x, e.y)); pcs.delete(id); } S.pieces = S.pieces.filter(q => q.id !== id); }
+    for (const [ids, m, key] of [[e.pawns, pws, 'pawns'], [e.structs, sts, 'structs'], [e.walls, wls, 'walls']]) for (const id of ids || []) { const o = m.get(id); if (o) { burnEl(o.el, o.el.style.transform); m.delete(id); } S[key] = (S[key] || []).filter(q => q.id !== id); }
+    setTimeout(() => { puff(cx, cy, 14, 1.2); burst(cx, cy, '#3a332c', 16, 1.6, { life: 40 }); }, 700);
+    play('hurt', 0.5);
+    if ((e.pieces || []).length) shake(0.4);
+  },
+  fire_out(e) {
+    if (S.fire) S.fire.burn = null;
+    const el = sqEl(e.x, e.y); el.classList.remove('burning');
+    puff(...center(e.x, e.y), 8, 0.8); addScorch(e.x, e.y);
+  },
+  mine_boom(e) {
+    // мина на миг показывается и взрывается
+    const m = document.createElement('div'); m.className = 'obj st minereveal'; m.style.transform = T(e.x, e.y);
+    m.innerHTML = `<div class="body">${pieceSVG('mine', colorOf(e.id))}</div>`; $('layerObj').appendChild(m);
+    m.animate([{ opacity: 0, transform: T(e.x, e.y) + ' scale(.6)' }, { opacity: 1, transform: T(e.x, e.y) + ' scale(1.15)' }], { duration: 160 }).finished.then(() => m.remove());
+    const sm = sts.get(e.mine); if (sm) { sm.el.remove(); sts.delete(e.mine); }
+    setTimeout(() => explode(e.x, e.y), 140);
+    if (e.id === me) toast('Твоя мина сработала!'); else floatText(e.x, e.y - 0.8, 'Мина!', '#ff6b6b', 0.9);
+  },
+  tower_mark(e) {
+    const o = pcs.get(e.piece); if (o) o.el.classList.add('tmark');
+    const t = sts.get(e.tower); if (t) t.el.querySelector('.body').animate([{ filter: 'none' }, { filter: 'drop-shadow(0 0 6px #ff4d4d)' }, { filter: 'none' }], { duration: 400 });
+    if (o && o.owner === me) toast('Твоя фигура в зоне башни — уведи её, иначе через ход её расстреляют', 'warn');
+  },
+  arrows(e) { arrowVolley(e.from, [e.x, e.y], e.piece); },
+  barracks_spawn(e) {
+    const pc = e.piece;
+    if (!S.pieces.find(o => o.id === pc.id)) S.pieces.push({ ...pc });
+    const o = pcs.get(pc.id) || makePiece(pc); updPiece(o, pc);
+    o.el.animate([{ transform: T(...e.from), opacity: 0 }, { transform: T(pc.x, pc.y), opacity: 1 }], { duration: 300, easing: 'ease-out' });
+    burst(...center(pc.x, pc.y), colorOf(pc.owner), 12, 2.5);
+    floatText(pc.x, pc.y - 0.6, 'Новобранец!', '#ffd34d', 0.65);
+    if (e.id === me) play('build');
+  },
+  deposit(e) {
+    const k = E.kingOf(S, e.id);
+    if (k) for (let i = 0; i < Math.min(6, Math.ceil(e.cost / 8)); i++) flyBrick(k.x, k.y, e.x, e.y, i * 55);
+    floatText(e.x, e.y - 0.7, `${E.DEPOSIT_NAMES[e.kind]}: ${e.cost} → ${e.pay}`, '#ffd34d', 0.6);
+    bumpBlocks(e.id, e.blocks); if (e.id === me) play('build');
+    const b = S.structs.find(o => o.id === e.bank); if (b) b.dep = { kind: e.kind, cost: e.cost, pay: e.pay, at: e.at };
+  },
+  bank_pay(e) {
+    const k = E.kingOf(S, e.id);
+    if (k) for (let i = 0; i < 7; i++) flyBrick(e.x, e.y, k.x, k.y, i * 60);
+    floatText(e.x, e.y - 0.7, `+${e.pay}${ic('brick')}`, '#ffd34d', 1.05);
+    burst(...center(e.x, e.y), '#ffd34d', 18, 3, { star: true });
+    bumpBlocks(e.id, e.blocks); if (e.id === me) { play('pawn-max', 0.7); toast(`Вклад вернулся: +${e.pay} монет`); }
+  },
+  boat(e) {
+    const b = e.boat;
+    if (!S.boats) S.boats = [];
+    if (!S.boats.find(o => o.id === b.id)) S.boats.push({ ...b });
+    const o = bts.get(b.id) || makeBoat(b); updBoat(o, b);
+    o.el.animate([{ transform: T(b.x, b.y) + ' translateY(-60%)', opacity: 0 }, { transform: T(b.x, b.y), opacity: 1 }], { duration: 320, easing: 'ease-out' });
+    setTimeout(() => splash(b.x, b.y, 1), 250);
+    bumpBlocks(e.id, e.blocks); if (e.id === me) play('build');
+  },
+  boat_move(e) {
+    const o = bts.get(e.boat); if (!o) return;
+    o.el.animate([{ transform: T(...e.from) }, { transform: T(...e.to) }], { duration: 340, easing: 'ease-in-out' });
+    o.el.style.transform = T(...e.to); o.x = e.to[0]; o.y = e.to[1];
+    splash(e.to[0], e.to[1], 0.5);
+    play(e.id === me ? 'move-self' : 'move-opponent');
+    lastHl([e.from, e.to]);
+  },
+  boat_sinking(e) {
+    const key = e.x + ',' + e.y;
+    if (!sks.has(key)) {
+      const el = document.createElement('div'); el.className = 'obj wreck';
+      el.innerHTML = `<div class="body">${pieceSVG('boat', '#8a8a8a')}</div><div class="bubbles"><i></i><i></i><i></i></div>`;
+      el.style.transform = T(e.x, e.y); el.style.zIndex = 8 + e.y * 2; $('layerObj').appendChild(el); sks.set(key, el);
+      el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 300 });
+    }
+    splash(e.x, e.y, 1);
+    floatText(e.x, e.y - 0.8, 'Судно тонет!', '#7fc4ff', 0.75);
+    const o = pcs.get(e.piece); if (o && o.owner === me) toast('Судно тонет: уведи фигуру на берег, иначе она утонет вместе с ним', 'warn');
+  },
+  sink(e) {
+    const key = e.x + ',' + e.y, w = sks.get(key), o = e.piece != null ? pcs.get(e.piece) : null;
+    for (const el of [w && w.querySelector('.body'), o && o.el]) if (el) el.animate([{ transform: el === o?.el ? T(e.x, e.y) : 'none', opacity: 1 }, { transform: (el === o?.el ? T(e.x, e.y) : '') + ' translateY(25%) rotate(-25deg) scale(.6)', opacity: 0, filter: 'blur(2px) brightness(.6)' }], { duration: 900, easing: 'ease-in', fill: 'forwards' });
+    setTimeout(() => { if (w) { w.remove(); sks.delete(key); } }, 950);
+    for (let i = 0; i < 3; i++) setTimeout(() => splash(e.x, e.y, 0.7 + i * 0.3), i * 250);
+    if (o && o.owner === me) toast('Фигура утонула вместе с судном', 'err');
+    play('hurt', 0.6);
+  },
   respawn(e) {
     const bo = sts.get(e.bag);
     if (bo) { bo.el.animate([{ opacity: 1 }, { opacity: 0, transform: bo.el.style.transform + ' scale(1.3)' }], { duration: 300, fill: 'forwards' }).finished.then(() => bo.el.remove()); sts.delete(e.bag); }
@@ -1100,9 +1277,10 @@ const FX = {
     const c = S.cities.find(q => q.id === e.city); if (c) c.owner = e.owner;
     if (o && c) { updCity(o, c); o.el.animate([{ transform: T(e.x, e.y) + ' scale(1.2)', filter: 'brightness(1.6)' }, { transform: T(e.x, e.y), filter: 'none' }], { duration: 400 }); }
     burst(...center(e.x, e.y), col, 22, 3.5); burst(...center(e.x, e.y), '#ffd34d', 10, 2.5, { star: true });
-    floatText(e.x, e.y - 0.75, 'Город захвачен!', col, 0.75);
-    if (e.owner === me) { play('build'); toast(`Город твой: +${S.cfg.cityIncome} монеты каждый ход`); }
-    else if (e.prev === me) { play('illegal'); toast(`${p ? p.name : 'Враг'} отбил твой город`, 'warn'); }
+    const q = c && c.kind === 'quarry', inc = c ? E.siteIncome(S, c) : S.cfg.cityIncome;
+    floatText(e.x, e.y - 0.75, q ? 'Шахта захвачена!' : 'Город захвачен!', col, 0.75);
+    if (e.owner === me) { play('build'); toast(`${q ? 'Шахта' : 'Город'} твой: +${inc} монет каждый ход`); }
+    else if (e.prev === me) { play('illegal'); toast(`${p ? p.name : 'Враг'} отбил твою ${q ? 'шахту' : 'город'}`.replace('твою город', 'твой город'), 'warn'); }
   },
   give(e) {
     for (let k = 0; k < Math.min(8, e.amount); k++) flyBrick(e.from[0], e.from[1], e.at[0], e.at[1], k * 60);
@@ -1112,6 +1290,39 @@ const FX = {
     if (e.to === me) toast(`${E.player(S, e.id)?.name} передал тебе ${e.amount} монет`);
   },
 };
+// ---------- вода: всплеск и круги ----------
+function splash(x, y, k = 1) {
+  const [cx, cy] = center(x, y);
+  burst(cx, cy, '#d6efff', Math.round(14 * k), 2.6 * k, { size: 3.5, life: 26 });
+  const r = document.createElement('div'); r.className = 'ripple'; r.style.left = cx + 'px'; r.style.top = cy + 'px'; r.style.width = r.style.height = s * 1.4 * k + 'px';
+  $('layerFloat').appendChild(r);
+  r.animate([{ opacity: 0.9, transform: 'translate(-50%,-50%) scale(.2)' }, { opacity: 0, transform: 'translate(-50%,-50%) scale(1.3)' }], { duration: 700, easing: 'ease-out' }).finished.then(() => r.remove());
+}
+// ---------- стрелы сторожевой башни ----------
+function arrowVolley(from, to, pieceId) {
+  const [ax, ay] = center(...from), [bx, by] = center(...to), L = $('layerFloat'), n = calm ? 20 : 100;
+  const o = pcs.get(pieceId);
+  for (let i = 0; i < n; i++) {
+    const a = document.createElement('div'); a.className = 'arrow';
+    const sx = ax + (Math.random() - 0.5) * s * 0.6, sy = ay - s * 0.6 + (Math.random() - 0.5) * s * 0.3;
+    const tx = bx + (Math.random() - 0.5) * s * 0.9, ty = by + (Math.random() - 0.5) * s * 0.9;
+    const ang = Math.atan2(ty - sy, tx - sx), len = Math.hypot(tx - sx, ty - sy), arc = Math.min(s * 2.2, len * 0.35);
+    L.appendChild(a);
+    const dur = 420 + Math.random() * 160, delay = Math.random() * 420;
+    const kf = [0, 0.25, 0.5, 0.75, 1].map(t => {
+      const x = sx + (tx - sx) * t, y = sy + (ty - sy) * t - Math.sin(Math.PI * t) * arc;
+      const dy = (ty - sy) - Math.cos(Math.PI * t) * Math.PI * arc, dx = tx - sx;
+      return { transform: `translate(${x}px,${y}px) rotate(${Math.atan2(dy, dx)}rad)`, opacity: t === 1 ? 0.9 : 1 };
+    });
+    a.animate(kf, { duration: dur, delay, easing: 'linear', fill: 'backwards' }).finished.then(() => { a.style.transform = kf[4].transform; a.animate([{ opacity: 0.9 }, { opacity: 0 }], { duration: 500, delay: 200, fill: 'forwards' }).finished.then(() => a.remove()); });
+    void ang;
+  }
+  play('move-opponent', 0.7);
+  setTimeout(() => {
+    if (o) o.el.animate([{ transform: T(...to) }, { transform: T(...to) + ' rotate(-80deg) translateY(10%)', offset: 0.5 }, { transform: T(...to) + ' rotate(-90deg) translateY(15%) scale(.9)', opacity: 0, filter: 'brightness(.5) blur(2px)' }], { duration: 650, easing: 'ease-in', fill: 'forwards' });
+    setTimeout(() => { dust(to[0], to[1], o ? colorOf(o.owner) : '#999'); burst(...center(...to), '#6b5a42', 16, 2.4); }, 450);
+  }, 650);
+}
 // ---------- кубик ПВО ----------
 const PIPS = { 1: [4], 2: [0, 8], 3: [0, 4, 8], 4: [0, 2, 6, 8], 5: [0, 2, 4, 6, 8], 6: [0, 2, 3, 5, 6, 8] };
 const FACE_ROT = { 1: 'rotateX(0deg) rotateY(0deg)', 6: 'rotateY(180deg)', 2: 'rotateY(-90deg)', 5: 'rotateY(90deg)', 3: 'rotateX(-90deg)', 4: 'rotateX(90deg)' };
@@ -1459,9 +1670,15 @@ function renderPanel() {
     const alive = S.order.filter(id => E.player(S, id).alive), dist = (alive.indexOf(me) - alive.indexOf(cur.id) + alive.length) % alive.length;
     coach = `Ходит <b>${esc(cur.name)}</b>. ${dist === 1 ? 'Ты следующий — готовься!' : `Твой ход через ${dist}.`} Можно поставить премув: фигуру, покупку или постройку.`;
   } else if (pending) coach = 'Отправляю ход…';
-  else if (mode === 'move') { const pc = selObj(); coach = !pc ? '' : pc.kind === 5 ? `Пешка ходит вперёд на 1 клетку${pc.moved ? '' : ' (первый ход — до 2, в любую из 4 сторон; потом она идёт только туда)'} и бьёт по диагонали вперёд.` : `${E.PIECE_NAMES[pc.kind]}: выбери клетку. Серое кольцо — взятие, красное — взятие короля.`; }
+  else if (mode === 'move') { const pc = selObj(); coach = !pc ? '' : pc.kind === 5 ? `Пешка ходит вперёд на 1 или 2 клетки${pc.moved ? '' : ' (первый ход — в любую из 4 сторон; потом она идёт только туда)'} и бьёт по диагонали вперёд.` : `${E.PIECE_NAMES[pc.kind]}: выбери клетку. Серое кольцо — взятие, красное — взятие короля.`; }
   else if (mode === 'buy') coach = `Куда поставить <b>${E.PIECE_ACC[buyKind]}</b>? Зелёные клетки — рядом с королём.`;
   else if (mode === 'build') coach = `Ферма приносит монеты каждый ход, её можно улучшать кликом. Сейчас ${E.pawnsOf(S, me).length}/${E.farmCap(S, me)} — дом даёт +${S.cfg.housePawns} к лимиту.`;
+  else if (mode === 'tower') coach = `Сторожевая башня: вражеская фигура в зоне 5×5 получает метку, и если через ход она всё ещё в зоне — её расстреляют стрелами. Башни не ставят ближе ${S.cfg.towerRadius} клеток друг к другу.`;
+  else if (mode === 'bank') coach = `Банк: кликни по нему, чтобы положить вклад — Дерево 15→25, Металл 30→42, Сера 50→65 через ${S.cfg.depositTurns} хода. Сломают банк — вклад заберёт враг.`;
+  else if (mode === 'barracks') coach = `Казарма раз в ${S.cfg.barracksEvery} хода бесплатно выпускает пешку рядом с собой, если есть место и не превышен лимит фигур.`;
+  else if (mode === 'mine') coach = 'Мина ставится рядом с королём или ладьёй. Враги её не видят: фигура, вставшая на мину, взрывается.';
+  else if (mode === 'boat') coach = `Рыбацкое судно ставится на воду рядом с фигурой (не пешкой). Ходит на 1 клетку по воде. Вплотную к берегу не ловит, в 2 клетках +${S.cfg.boatIncome[1]}, дальше +${S.cfg.boatIncome[2]} за ход.`;
+  else if (mode === 'boatmove') coach = 'Куда поплыть? Чем дальше от берега, тем больше улов.';
   else if (mode === 'house') coach = `Дом увеличивает лимит ферм на ${S.cfg.housePawns}. Можно до ${S.cfg.maxHouses} домов. Выбери клетку рядом со своей фигурой.`;
   else if (mode === 'silo') coach = `Ракетная станция раз в ${S.cfg.siloCooldown} хода запускает залп из ${S.cfg.salvo} ракет на расстояние до ${S.cfg.siloRange} клеток. Выбери клетку рядом со своей фигурой.`;
   else if (mode === 'bag') coach = `Спальный мешок спасает короля: если его возьмут, он появится на мешке, но все твои монеты достанутся тому, кто его взял. Мешок один на доске, за партию — ${S.cfg.bagsPerGame}.`;
@@ -1475,12 +1692,7 @@ function renderPanel() {
     const bdis = (type, cantNow) => my ? (cantNow ? 'disabled' : '') : (canPlan() && canPlanBuild(type) ? '' : 'disabled');
     const shopOk = k => my ? E.canBuy(S, me, k) : canPlan() && E.canBuy(S, me, k, coinsNextTurn());
     acts = `<div class="shop">${[5, 1, 2, 3, 4].map(k => `<button class="shopbtn ${mode === 'buy' && buyKind === k ? 'on' : ''} ${!my ? 'plan' : ''}" data-buy="${k}" ${shopOk(k) ? '' : 'disabled'}><span class="si">${pieceSVG(PIECE_KEYS[k], p.color)}</span><b>${E.PIECE_NAMES[k]}</b><small>${S.cfg.buy[k]} ${ic('brick')}</small><kbd>${k}</kbd></button>`).join('')}</div>
-      <div class="acts">
-      <button class="act ${mode === 'build' ? 'on' : ''}" data-a="build" ${bdis('build', !E.canBuild(S, me))}><span class="ai">${pieceSVG('farm', p.color)}</span><span class="at"><b>Ферма</b><small>${S.cfg.pawnCost} ${ic('brick')} · ${E.pawnsOf(S, me).length}/${E.farmCap(S, me)}</small></span><kbd>Z</kbd></button>
-      <button class="act ${mode === 'house' ? 'on' : ''}" data-a="house" ${bdis('house', !E.canStruct(S, me, 'house'))}><span class="ai">${pieceSVG('house', p.color)}</span><span class="at"><b>Дом</b><small>${S.cfg.houseCost} ${ic('brick')} · ${E.structsOf(S, me, 'house').length}/${S.cfg.maxHouses}</small></span><kbd>X</kbd></button>
-      ${siloBtn(p, dis)}
-      <button class="act ${mode === 'aa' ? 'on' : ''}" data-a="aa" ${bdis('aa', !E.canStruct(S, me, 'aa'))}><span class="ai">${pieceSVG('aa', p.color)}</span><span class="at"><b>Пушка ПВО</b><small>${S.cfg.aaCost} ${ic('brick')} · ${E.structsOf(S, me, 'aa').length}/${S.cfg.maxAA}</small></span><kbd>V</kbd></button>
-      <button class="act ${mode === 'bag' ? 'on' : ''}" data-a="bag" ${bdis('bag', !E.canStruct(S, me, 'bag'))}><span class="ai">${pieceSVG('bag', p.color)}</span><span class="at"><b>Спальный мешок</b><small>${S.cfg.bagCost} ${ic('brick')} · осталось ${E.bagsLeft(S, me)}</small></span><kbd>B</kbd></button>
+      <div class="acts compact">${ACT_LIST.map(([type, key]) => type === 'silo' ? siloBtn(p, dis) : actBtn(p, type, key, bdis)).join('')}
     </div>`;
   }
   const isMe = turnCur === me && !S.over;
@@ -1494,7 +1706,7 @@ function renderPanel() {
   el.querySelectorAll('[data-buy]').forEach(b => b.onpointerdown = e => shopDrag(e, b, 'buy', +b.dataset.buy, () => toggleBuy(+b.dataset.buy)));
   el.querySelectorAll('.act').forEach(b => {
     const a = b.dataset.a;
-    const click = () => { if (a === 'aa' || a === 'bag' || a === 'silo' || a === 'house') toggleStruct(a); else if (a === 'fire') onStructKey(E.structsOf(S, me, 'silo')[0]); else toggleBuild(); };
+    const click = () => { if (a === 'fire') onStructKey(E.structsOf(S, me, 'silo')[0]); else if (a === 'build') toggleBuild(); else toggleStruct(a); };
     if (a === 'fire') b.onclick = click; else b.onpointerdown = e => shopDrag(e, b, a, null, click);
   });
   if ($('btnResign')) $('btnResign').onclick = () => { if (window.confirm('Сдаться и выйти из партии?')) send({ t: 'resign' }); };
@@ -1520,8 +1732,10 @@ function renderEco() {
     <div class="ebreak">
       ${row('Базовый доход', '+' + S.cfg.turnIncome)}
       ${row(`Фермы (${farms.length})`, '+' + fmtInc(E.farmIncome(S, me)))}
-      ${cities ? row(`Города (${cities})`, '+' + cities * S.cfg.cityIncome, 'gold') : ''}
+      ${cities ? row(`Город и шахты (${cities})`, '+' + E.sitesIncome(S, me), 'gold') : ''}
       ${inh ? row('Фермы союзников', '+' + fmtInc(inh), 'blue') : ''}
+      ${E.boatsOf(S, me).length ? row(`Суда (${E.boatsOf(S, me).length})`, '+' + E.boatsIncome(S, me), 'blue') : ''}
+      ${E.structsOf(S, me, 'bank').filter(b => b.dep).map(b => row(`Вклад: ${E.DEPOSIT_NAMES[b.dep.kind]}`, `${b.dep.pay} через ${Math.max(0, b.dep.at - p.turns)}`, 'gold')).join('')}
     </div>
   </div>
   <div class="ecocard">
@@ -1529,7 +1743,7 @@ function renderEco() {
     <div class="farmbar">${[...Array(E.farmCap(S, me))].map((_, i) => `<i class="${farms[i] ? 'on l' + farms[i].level : ''}"></i>`).join('')}</div>
     ${row('Дома', `${E.structsOf(S, me, 'house').length}/${S.cfg.maxHouses}`)}
     ${row('Фигуры', `${E.piecesOf(S, me).length}/${S.cfg.maxPieces}`)}
-    ${row('Города', `${cities}/${(S.cities || []).length}`)}
+    ${row('Город / шахты', `${E.citiesOf(S, me).filter(c => c.kind !== 'quarry').length}/1 · ${E.citiesOf(S, me).filter(c => c.kind === 'quarry').length}/${(S.cities || []).filter(c => c.kind === 'quarry').length}`)}
   </div>
   ${!canAct() && canPlan() ? `<div class="ecocard dim">${row('К след. ходу', coinsNextTurn() + ' ' + ICON.brick)}</div>` : ''}`;
 }
@@ -1541,14 +1755,22 @@ const TIPS = [
   'Спальный мешок спасает короля: он проснётся на мешке, но все монеты уйдут тому, кто его взял.',
   'Ракетная станция бьёт залпом из 4 ракет по квадрату 3×3 на расстоянии до 12 клеток.',
   'ПВО бросает кубик: «1» — сбивает одну ракету, «6» — все, иначе две.',
-  'Держи больше фигур рядом с городом, чтобы захватить его: +3 монеты каждый ход.',
+  'Держи больше фигур в зоне 5×5 вокруг города, чтобы захватить его: +5 монет каждый ход.',
+  'Шахта даёт +3 монеты за ход тому, у кого больше фигур в квадрате 3×3 вокруг неё.',
+  'Когда арена сжалась до 6×6, начинается пожар: уводи фигуры с клетки, помеченной огоньком.',
+  'Пешка всегда может шагнуть на 1 или на 2 клетки вперёд.',
   'Дом добавляет +2 к лимиту ферм. Домов можно до трёх.',
-  'Пешка стоит 5 монет. Первым ходом она выбирает сторону — дальше идёт только туда.',
+  'Пешка стоит 5 монет. Первым ходом она выбирает сторону — дальше идёт только туда, на 1 или 2 клетки.',
   'Наведи мышь на пешку — стрелка покажет, куда она ходит.',
   'Ферму можно улучшать кликом по ней: до 4 уровня.',
   'Правый клик по клетке ставит метку, её видят все.',
   'Конь, который бьёт короля и тяжёлую фигуру сразу, — бриллиантовый ход!',
   'Кнопка «Эмоции» внизу панели — облачко над твоим королём.',
+  'Сторожевая башня расстреливает врагов, которые задержались в её зоне дольше хода.',
+  'Положи вклад в банк: Сера 50 → 65 монет через два хода.',
+  'Мину видишь только ты и союзники — ставь её на пути к королю.',
+  'Рыбацкое судно ловит больше, чем дальше от берега. Но врагу легко его утопить.',
+  'Казарма раз в три хода бесплатно выдаёт пешку.',
 ];
 let tipI = Math.floor(Math.random() * TIPS.length);
 function showTip() {
@@ -1559,20 +1781,29 @@ function showTip() {
   }
 }
 showTip(); setInterval(showTip, 15000);
+const ACT_LIST = [['build', 'Z'], ['house', 'X'], ['silo', 'C'], ['aa', 'V'], ['bag', 'B'], ['tower', 'N'], ['bank', 'M'], ['barracks', 'K'], ['mine', 'L'], ['boat', 'J']];
+const ACT_NAMES = { build: 'Ферма', house: 'Дом', aa: 'ПВО', bag: 'Спальник', tower: 'Башня', bank: 'Банк', barracks: 'Казарма', mine: 'Мина', boat: 'Судно' };
+function actBtn(p, type, key, bdis) {
+  const cost = type === 'build' ? S.cfg.pawnCost : S.cfg[E.STRUCT[type].cost];
+  const cnt = type === 'build' ? `${E.pawnsOf(S, me).length}/${E.farmCap(S, me)}` : type === 'bag' ? `ост. ${E.bagsLeft(S, me)}` : `${E.countOf(S, me, type)}/${S.cfg[E.STRUCT[type].max]}`;
+  const can = type === 'build' ? E.canBuild(S, me) : E.canStruct(S, me, type);
+  return `<button class="act ${mode === type ? 'on' : ''}" data-a="${type}" ${bdis(type, !can)} title="${ACT_NAMES[type]} · ${key}"><span class="ai">${pieceSVG(BUILD_IMG[type], p.color)}</span><span class="at"><b>${ACT_NAMES[type]}</b><small>${cost} ${ic('brick')} · ${cnt}</small></span><kbd>${key}</kbd></button>`;
+}
 function siloBtn(p, dis) {
   const si = E.structsOf(S, me, 'silo')[0], my = canAct();
-  if (!si) return `<button class="act ${mode === 'silo' ? 'on' : ''}" data-a="silo" ${my ? dis(!E.canStruct(S, me, 'silo')) : (canPlan() && canPlanBuild('silo') ? '' : 'disabled')}><span class="ai">${pieceSVG('silo', p.color)}</span><span class="at"><b>Ракетная станция</b><small>${S.cfg.siloCost} ${ic('brick')} · 0/1</small></span><kbd>C</kbd></button>`;
+  if (!si) return `<button class="act ${mode === 'silo' ? 'on' : ''}" data-a="silo" ${my ? dis(!E.canStruct(S, me, 'silo')) : (canPlan() && canPlanBuild('silo') ? '' : 'disabled')}><span class="ai">${pieceSVG('silo', p.color)}</span><span class="at"><b>Ракеты</b><small>${S.cfg.siloCost} ${ic('brick')} · 0/1</small></span><kbd>C</kbd></button>`;
   const w = E.siloWait(S, si);
-  return `<button class="act fire ${mode === 'aim' ? 'on' : ''}" data-a="fire" ${dis(w > 0)}><span class="ai">${pieceSVG('silo', p.color)}</span><span class="at"><b>${w ? 'Перезарядка' : 'Залп!'}</b><small>${w ? `ещё ${w} ${ru(w, 'ход', 'хода', 'ходов')}` : `до ${S.cfg.siloRange} клеток · 3×3`}</small></span><kbd>C</kbd></button>`;
+  return `<button class="act fire ${mode === 'aim' ? 'on' : ''}" data-a="fire" ${dis(w > 0)}><span class="ai">${pieceSVG('silo', p.color)}</span><span class="at"><b>${w ? 'Перезарядка' : 'Залп!'}</b><small>${w ? `ещё ${w} ${ru(w, 'ход', 'хода', 'ходов')}` : `до ${S.cfg.siloRange} кл.`}</small></span><kbd>C</kbd></button>`;
 }
 // ---------- перетаскивание прямо из магазина ----------
 const SHOP = {
   buy: { img: k => pieceSVG(PIECE_KEYS[k], myP().color), targets: () => E.buyTargets(S, me), act: (k, x, y) => ({ type: 'buy', kind: k, x, y }), ok: k => E.canBuy(S, me, k) },
-  build: { img: () => pieceSVG('farm', myP().color), targets: () => E.buildTargets(S, me), act: (k, x, y) => ({ type: 'build', x, y }), ok: () => E.canBuild(S, me) },
+  build: { img: () => pieceSVG('farm', myP().color), targets: () => E.targetsFor(S, me, 'build'), act: (k, x, y) => ({ type: 'build', x, y }), ok: () => E.canBuild(S, me) },
   house: { img: () => pieceSVG('house', myP().color), targets: () => E.buildTargets(S, me), act: (k, x, y) => ({ type: 'house', x, y }), ok: () => E.canStruct(S, me, 'house') },
   silo: { img: () => pieceSVG('silo', myP().color), targets: () => E.buildTargets(S, me), act: (k, x, y) => ({ type: 'silo', x, y }), ok: () => E.canStruct(S, me, 'silo') },
   aa: { img: () => pieceSVG('aa', myP().color), targets: () => E.buildTargets(S, me), act: (k, x, y) => ({ type: 'aa', x, y }), ok: () => E.canStruct(S, me, 'aa') },
   bag: { img: () => pieceSVG('bag', myP().color), targets: () => E.buildTargets(S, me), act: (k, x, y) => ({ type: 'bag', x, y }), ok: () => E.canStruct(S, me, 'bag') },
+  ...Object.fromEntries(['tower', 'bank', 'barracks', 'mine', 'boat'].map(t => [t, { img: () => pieceSVG(t, myP().color), targets: () => E.targetsFor(S, me, t), act: (k, x, y) => ({ type: t, x, y }), ok: () => E.canStruct(S, me, t) }])),
 };
 function shopDrag(e, btn, kind, k, click) {
   if (e.button !== 0 || btn.disabled) return;
@@ -1734,7 +1965,7 @@ function renderAll() { renderPanel(); renderCards(); renderPlayersTab(); }
 
 function renderRules() {
   const cfg = E.CFG;
-  const rows = [['king', 'Король', '1 клетка в любую сторону', 'есть с начала'], ['pawn', 'Пешка', 'вперёд на 1 (первый ход до 2, в любую из 4 сторон), бьёт по диагонали вперёд', cfg.buy[5]], ['knight', 'Конь', 'буквой «Г», перепрыгивает', cfg.buy[1]], ['bishop', 'Слон', 'по диагонали сколько угодно', cfg.buy[2]], ['rook', 'Ладья', 'по прямой сколько угодно', cfg.buy[3]], ['queen', 'Ферзь', 'в любую сторону сколько угодно', cfg.buy[4]]];
+  const rows = [['king', 'Король', '1 клетка в любую сторону', 'есть с начала'], ['pawn', 'Пешка', 'вперёд на 1 или 2 (первым ходом выбирает одну из 4 сторон), бьёт по диагонали вперёд', cfg.buy[5]], ['knight', 'Конь', 'буквой «Г», перепрыгивает', cfg.buy[1]], ['bishop', 'Слон', 'по диагонали сколько угодно', cfg.buy[2]], ['rook', 'Ладья', 'по прямой сколько угодно', cfg.buy[3]], ['queen', 'Ферзь', 'в любую сторону сколько угодно', cfg.buy[4]]];
   $('tab-rules').innerHTML = `<div class="tscroll rules">
     <h3>Цель</h3><p>Сохранить своего короля, когда все остальные потеряли своих. Доска 20×20, игроки ходят по очереди.</p>
     <h3>Фигуры</h3><table>${rows.map(r => `<tr><td><div class="rp">${pieceSVG(r[0], '#f4f4f4')}</div></td><td><b>${r[1]}</b></td><td>${r[2]}</td><td>${r[3]}${typeof r[3] === 'number' ? ' монет' : ''}</td></tr>`).join('')}</table>
@@ -1742,25 +1973,31 @@ function renderRules() {
     <h3>Ход</h3><p>За ход одно действие: сходить фигурой, купить фигуру, поставить или улучшить ферму, построить постройку, дать залп. В начале хода: +${cfg.turnIncome} монеты, доход ферм и городов.</p>
     <h3>Взятие</h3><p>Встал на клетку врага — забрал фигуру или постройку. У всех одна жизнь. За фигуру получаешь половину её цены, за ферму +${cfg.pawnReward}, за постройку — половину цены, за короля — половину монет его хозяина.</p>
     <h3>Король пал</h3><p>Если твоего короля взяли, ты сразу выбываешь и армия исчезает. В командном режиме твои фермы остаются и приносят 50% дохода союзнику, у которого меньше всего монет.</p>
-    <h3>Фермы</h3><p>${cfg.pawnCost} монет, ставится рядом с любой своей фигурой (клавиша Z). Не ходит, приносит монеты каждый ход. Нажми на ферму — откроется улучшение. Без домов можно ${cfg.maxPawns} ферм${cfg.rtsMaxPawns !== cfg.maxPawns ? ` (в RTS — ${cfg.rtsMaxPawns})` : ''}, каждый дом добавляет ещё ${cfg.housePawns}.</p>
+    <h3>Фермы</h3><p>${cfg.pawnCost} монет, ставится только рядом с королём (клавиша Z). Не ходит, приносит монеты каждый ход. Нажми на ферму — откроется улучшение. Без домов можно ${cfg.maxPawns} ферм${cfg.rtsMaxPawns !== cfg.maxPawns ? ` (в RTS — ${cfg.rtsMaxPawns})` : ''}, каждый дом добавляет ещё ${cfg.housePawns}.</p>
     <table>${BADGES.map((b, i) => `<tr><td><span class="bdg">${badgeSVG(i + 1)}</span></td><td>Уровень ${i + 1}</td><td>+${cfg.pawnIncome[i]} за ход</td><td>${i === 0 ? cfg.pawnCost + ' (постройка)' : cfg.pawnUp[i - 1]}</td></tr>`).join('')}</table>
     <h3>Дом</h3><p>${cfg.houseCost} монет, до ${cfg.maxHouses} штук (клавиша X). Каждый дом +${cfg.housePawns} к лимиту ферм.</p>
-    <h3>Города</h3><p>На карте 3–4 города, далеко от королей. На клетку города встать нельзя. У кого в квадрате 3×3 вокруг города больше фигур, тот его захватывает и получает +${cfg.cityIncome} монеты каждый ход. Город остаётся за владельцем, пока кто-то не поставит рядом больше фигур.</p>
+    <h3>Пожар</h3><p>Арена сужается до 6×6 и дальше не уменьшается. Вместо этого начинается пожар: каждый второй круг случайная клетка помечается огоньком, а в следующем круге вспыхивает — всё, что на ней стоит (фигуры, фермы, постройки), сгорает. Клетка горит два круга, на неё нельзя встать; когда она догорает, помечается следующая.</p>
+    <h3>Город и шахты</h3><p>На карте один город — далеко от королей. Зона захвата 5×5, как у ПВО. У кого в зоне больше фигур, тот захватывает город и получает +${cfg.cityIncome} монет каждый ход. Шахт минимум ${cfg.quarries}: не ближе 3 клеток к королям и не вплотную к зоне города. Зона шахты 3×3, она даёт +${cfg.quarryIncome} монеты за ход. На клетку города или шахты встать нельзя. Владелец сохраняется, пока кто-то не соберёт в зоне больше фигур.</p>
     <h3>Вода</h3><p>Озёра каждый раз разные. На воду нельзя встать, ладья, слон и ферзь через неё не скользят, конь перепрыгивает. В центре доски воды не бывает.</p>
     <h3>Шах</h3><p>Король под ударом подсвечивается красным. Пока король под шахом, премув не сыграется.</p>
     <h3>Ракетная станция</h3><p>${cfg.siloCost} монет, одна на игрока (клавиша C, или нажми на станцию). Раз в ${cfg.siloCooldown} хода: выбираешь квадрат 3×3 на расстоянии до ${cfg.siloRange} клеток — он краснеет для всех, король в нём получает шах. В начале твоего следующего хода ${cfg.salvo} ракеты взлетают и падают в случайные клетки зоны, уничтожая всё, даже своих. Остаётся гарь на ${cfg.scorchRounds} круга.</p>
     <h3>Пушка ПВО</h3><p>${cfg.aaCost} монет, до ${cfg.maxAA} штук (клавиша V). Если над её зоной 5×5 летят вражеские ракеты, пушка бросает кубик: «1» — сбивает одну ракету, «6» — весь залп, иначе две. Обломки падают под траекторией и ничего не ломают.</p>
     <h3>Спальный мешок</h3><p>${cfg.bagCost} монет (клавиша B). На доске один мешок, за партию — не больше ${cfg.bagsPerGame}. Если короля возьмут, он появится на мешке, но все твои монеты достанутся тому, кто его взял.</p>
+    <h3>Сторожевая башня</h3><p>${cfg.towerCost} монет, до ${cfg.maxTowers} штук (клавиша N). Зона 5×5. Вражеская фигура в зоне в начале твоего хода получает метку-мишень; если в начале следующего твоего хода она всё ещё там — её расстреливают стрелами. Пройти зону можно, стоять в ней — нет. Башни не ставят ближе ${cfg.towerRadius} клеток друг к другу.</p>
+    <h3>Банк</h3><p>${cfg.bankCost} монет, один (клавиша M). Кликни по банку и положи вклад: Дерево ${cfg.deposits.wood[0]}→${cfg.deposits.wood[1]}, Металл ${cfg.deposits.metal[0]}→${cfg.deposits.metal[1]}, Сера ${cfg.deposits.sulfur[0]}→${cfg.deposits.sulfur[1]}. Деньги возвращаются через ${cfg.depositTurns} хода. Один вклад за раз. Если банк сломают, вложенное заберёт тот, кто сломал.</p>
+    <h3>Казарма</h3><p>${cfg.barracksCost} монет, одна (клавиша K). Раз в ${cfg.barracksEvery} хода бесплатно выпускает пешку рядом с собой (если есть место и не превышен лимит фигур).</p>
+    <h3>Мина</h3><p>${cfg.mineCost} монет, до ${cfg.maxMines} штук (клавиша L). Ставится только рядом с королём или ладьёй. Её видят только ты и союзники. Вражеская фигура, вставшая на мину, взрывается; если проехать мимо, не останавливаясь, — ничего не будет.</p>
+    <h3>Рыбацкое судно</h3><p>${cfg.boatCost} монет, до ${cfg.maxBoats} (клавиша J). Ставится на воду рядом с любой своей фигурой, кроме пешки, и ходит на 1 клетку по воде (нажми на судно). Вплотную к берегу не ловит, в 2 клетках от суши +${cfg.boatIncome[1]}, дальше +${cfg.boatIncome[2]} за ход. Судно можно взять любой фигурой, которая до него достаёт: она встаёт на судно, и через ход оно тонет — вместе с фигурой, если та не успела уйти на берег.</p>
     <h3>Командный режим</h3><p>Две команды, союзники появляются рядом. Бить фигуры союзника нельзя. Король вплотную к королю союзника — нажми на его короля и передай монеты, ход не тратится. Побеждает команда, у которой остался хотя бы один король.</p>
     <h3>RTS</h3><p>Только с командами. Туман войны до ${cfg.fogLiftRound}-го круга: видны клетки, куда твои и союзные фигуры могут сходить или ударить, и соседние. Доска не сужается, ферм можно до ${cfg.rtsMaxPawns} без домов.</p>
     <h3>Сжатие</h3><p>С ${cfg.shrinkStartRound}-го круга края доски краснеют и через ${cfg.warnRounds} круга обваливаются вместе со всем, что на них стоит. Если последние короли падают одновременно, побеждает тот, у кого сильнее армия.</p>
     <h3>Часы</h3><p>Пуля 30 с +1, Блиц 1 мин +2, Рапид 1,5 мин +3 за ход. Время вышло — ты выбыл.</p>
-    <h3>Управление</h3><p>Перетащи фигуру или нажми на неё и выбери клетку; выбрал фигуру — можно кликнуть по врагу, чтобы взять. 1–5 — купить коня, слона, ладью, ферзя, пешку (кнопки магазина можно тащить на доску). Z — ферма, X — дом, C — станция или залп, V — ПВО, B — мешок. Правая кнопка — метка для всех. Esc — отмена. Пока ходят другие — премув хода или покупки. «Эмоции» — облачко над твоим королём раз в 20 секунд.</p></div>`;
+    <h3>Управление</h3><p>Перетащи фигуру или нажми на неё и выбери клетку; выбрал фигуру — можно кликнуть по врагу, чтобы взять. 1–5 — купить коня, слона, ладью, ферзя, пешку (кнопки магазина можно тащить на доску). Z — ферма, X — дом, C — станция или залп, V — ПВО, B — мешок, N — башня, M — банк, K — казарма, L — мина, J — судно. Правая кнопка — метка для всех. Esc — отмена. Пока ходят другие — премув хода или покупки. «Эмоции» — облачко над твоим королём раз в 20 секунд.</p></div>`;
 }
 
 // ======================= ВЕРСИЯ =======================
 // Меняй при каждом обновлении: номер и три слова о главном.
-const VERSION = { n: 11, note: 'сужение между ходами' };
+const VERSION = { n: 12, note: 'башни, банк, суда' };
 $('ver').textContent = `version ${VERSION.n}: ${VERSION.note}`;
 
 // ======================= СТАРТ =======================
@@ -1768,4 +2005,4 @@ initTop();
 fillIcons(document.body);
 Promise.all([loadPieces(), initSound()]).then(() => { initHome(); renderRules(); route(); });
 requestAnimationFrame(fxLoop);
-window.__ca = { animateEvents: ev => animateEvents(ev) };   // для отладки анимаций из консоли
+window.__ca = { animateEvents: ev => animateEvents(ev), canAct: () => canAct(), S: () => S };   // для отладки из консоли

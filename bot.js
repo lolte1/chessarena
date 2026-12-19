@@ -14,6 +14,7 @@ export function botAction(S, id, rnd = Math.random) {
   const enemyKings = S.pieces.filter(o => o.kind === 0 && foe(o.owner));
   const dist = (a, b) => Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y));
   const king = E.kingOf(S, id);
+  const kingNow0 = () => E.kingOf(S, id);
 
   let best = { type: 'pass' }, bs = -5;
   const consider = (a, s) => { s += rnd() * 3; if (s > bs) { bs = s; best = a; } };
@@ -69,7 +70,7 @@ export function botAction(S, id, rnd = Math.random) {
     if (E.pawnsOf(S, id).length >= E.farmCap(S, id) && E.canStruct(S, id, 'house') && p.blocks >= cfg.houseCost + 10) { const ht = E.buildTargets(S, id).filter(safe); if (ht.length) { const [x, y] = ht[Math.floor(rnd() * ht.length)]; consider({ type: 'house', x, y }, 21); } }
     // экономика: фермы, пока их меньше трёх, и только если это не съедает накопления надолго
     if (E.pawnsOf(S, id).length < 3 && p.blocks >= cfg.pawnCost && p.blocks < cfg.buy[goal]) {
-      const pt = E.buildTargets(S, id).filter(safe).filter(([x, y]) => E.ringOf(S, x, y) > S.nextRing + 1);
+      const pt = E.targetsFor(S, id, 'build').filter(safe).filter(([x, y]) => E.ringOf(S, x, y) > S.nextRing + 1);
       if (pt.length) { const [x, y] = pt[Math.floor(rnd() * pt.length)]; consider({ type: 'build', x, y }, 24); }
     }
     const up = E.pawnsOf(S, id).filter(w => w.level < 4 && p.blocks >= E.pawnUpCost(S, w) && (w.level < 3 || p.blocks - E.pawnUpCost(S, w) >= cfg.buy[goal] / 2));
@@ -91,6 +92,27 @@ export function botAction(S, id, rnd = Math.random) {
     if (spots.length && E.canStruct(S, id, 'bag') && p.blocks >= S.cfg.bagCost + 25 && S.round >= 6) { const [x, y] = pick(); consider({ type: 'bag', x, y }, 30); }
     const enemySilo = (S.structs || []).some(o => o.type === 'silo' && foe(o.owner));
     if (spots.length && E.canStruct(S, id, 'aa') && (enemySilo || (S.strikes || []).length) && E.structsOf(S, id, 'aa').length < 1) { const [x, y] = pick(); consider({ type: 'aa', x, y }, 72); }
+  }
+  // новые постройки: судно, банк и вклад, башня, мина, казарма
+  if (p.king && S.round >= 3) {
+    const place = (type, score, filter = () => true) => {
+      if (!E.canStruct(S, id, type)) return;
+      const t = E.targetsFor(S, id, type).filter(([x, y]) => !danger(x, y)).filter(filter);
+      if (t.length) { const [x, y] = t[Math.floor(rnd() * t.length)]; consider({ type, x, y }, score); }
+    };
+    place('boat', 26);
+    place('bank', 18);
+    if (kingNow0()) place('tower', 20, ([x, y]) => dist({ x, y }, kingNow0()) <= 2);
+    if (S.pieces.some(o => foe(o.owner) && kingNow0() && dist(o, kingNow0()) <= 5)) place('mine', 24);
+    if (S.round >= 5) place('barracks', 19);
+    for (const bank of E.structsOf(S, id, 'bank')) if (!bank.dep) {
+      const kinds = Object.entries(cfg.deposits).filter(([, v]) => p.blocks >= v[0] + 10).map(([k]) => k);
+      if (kinds.length) consider({ type: 'deposit', bank: bank.id, kind: kinds[kinds.length - 1] }, S.round > 20 ? 8 : 16);
+    }
+  }
+  for (const b of E.boatsOf(S, id)) {
+    const here = E.shoreDist(S, b.x, b.y);
+    for (const [x, y] of E.boatMoves(S, b)) { const d = E.shoreDist(S, x, y); if (d > here) consider({ type: 'boat_move', boat: b.id, x, y }, 12 + d * 3); }
   }
   void king;
   return best;

@@ -360,7 +360,7 @@ export function targetsFor(S, pid, type) {
   if (type === 'boat') {
     if (lavaOn(S)) return [];
     const set = new Map();
-    for (const pc of piecesOf(S, pid)) if (pc.kind !== 5) for (const [dx, dy] of DIR8) { const x = pc.x + dx, y = pc.y + dy; if (isWater(S, x, y) && !boatAt(S, x, y) && !pieceAt(S, x, y)) set.set(x + ',' + y, [x, y]); }
+    for (const pc of piecesOf(S, pid)) if (BUILDERS.includes(pc.kind)) for (const [dx, dy] of DIR8) { const x = pc.x + dx, y = pc.y + dy; if (isWater(S, x, y) && !boatAt(S, x, y) && !pieceAt(S, x, y)) set.set(x + ',' + y, [x, y]); }
     return [...set.values()];
   }
   const t = buildTargets(S, pid);
@@ -384,9 +384,11 @@ export function buyTargets(S, pid) {
   const k = kingOf(S, pid); if (!k) return [];
   return DIR8.map(([dx, dy]) => [k.x + dx, k.y + dy]).filter(([x, y]) => empty(S, x, y, pid));
 }
+/** Постройки ставят только король, ладья и ферзь (не конь, слон или пешка). */
+export const BUILDERS = [0, 3, 4];
 export function buildTargets(S, pid) {
   const set = new Map();
-  for (const pc of piecesOf(S, pid)) for (const [dx, dy] of DIR8) { const x = pc.x + dx, y = pc.y + dy; if (empty(S, x, y, pid)) set.set(x + ',' + y, [x, y]); }
+  for (const pc of piecesOf(S, pid).filter(o => BUILDERS.includes(o.kind) && !carrierOf(S, o))) for (const [dx, dy] of DIR8) { const x = pc.x + dx, y = pc.y + dy; if (empty(S, x, y, pid)) set.set(x + ',' + y, [x, y]); }
   return [...set.values()].filter(noCrate(S));
 }
 export const pawnUpCost = (S, w) => S.cfg.pawnUp[w.level - 1];
@@ -493,7 +495,7 @@ export function act(S, id, a) {
       if (!p.king) return { ok: false, err: 'Без короля строить нельзя' };
       if (p.blocks < cfg[d.cost]) return { ok: false, err: 'Не хватает монет' };
       if (countOf(S, id, a.type) >= cfg[d.max]) return { ok: false, err: `Не больше ${cfg[d.max]} шт.` };
-      if (!targetsFor(S, id, a.type).some(([x, y]) => x === a.x && y === a.y)) return { ok: false, err: { mine: 'Мину ставят рядом с королём или ладьёй', boat: 'Судно спускают на воду рядом со своей фигурой (не пешкой)', tower: 'Слишком близко к другой башне' }[a.type] || 'Ставится рядом со своей фигурой' };
+      if (!targetsFor(S, id, a.type).some(([x, y]) => x === a.x && y === a.y)) return { ok: false, err: { mine: 'Мину ставят рядом с королём или ладьёй', boat: 'Судно спускают на воду рядом с королём, ладьёй или ферзём', tower: 'Слишком близко к другой башне' }[a.type] || 'Строить можно только рядом с королём, ладьёй или ферзём' };
       p.blocks -= cfg[d.cost];
       if (a.type === 'boat') {
         const b = { id: S.nid++, owner: id, x: a.x, y: a.y };

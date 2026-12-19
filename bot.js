@@ -45,6 +45,11 @@ export function botAction(S, id, rnd = Math.random) {
         const cs = S.cities.filter(c => c.owner !== id && S.cells[c.y * S.size + c.x]);
         if (cs.length) { const c = cs.reduce((a, b) => (dist(a, pc) < dist(b, pc) ? a : b)); if (dist(pc, c) <= 7) s += (dist(pc, c) - dist({ x, y }, c)) * 1.0 + (dist({ x, y }, c) <= 1 ? 4 : 0); }
       }
+      // аирдроп: лежащий ящик забираем, к падающему подтягиваемся
+      for (const d of S.drops || []) {
+        if (d.landed && d.x === x && d.y === y) s += 45;
+        else if (pc.kind !== 0 && dist(pc, d) <= 6) s += (dist(pc, d) - dist({ x, y }, d)) * (d.landed ? 2.5 : 0.8);
+      }
       consider({ type: 'move', piece: pc.id, x, y }, s);
     }
   }

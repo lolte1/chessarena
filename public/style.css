@@ -689,3 +689,30 @@ body.calm.lowtime #turnGlow::after{animation:none}
 .sq.burning::before{content:"";position:absolute;inset:8% 14% 4%;background:radial-gradient(ellipse at 50% 100%,#fff3b0 0 15%,#ffb02e 35%,rgba(255,80,20,.8) 60%,transparent 72%);border-radius:50% 50% 40% 40%/70% 70% 30% 30%;animation:flame .45s ease-in-out infinite alternate;transform-origin:50% 100%}
 .sq.burning::after{content:"";position:absolute;inset:30% 30% 6%;background:radial-gradient(ellipse at 50% 100%,#fff 0 20%,#ffe27a 45%,transparent 70%);border-radius:50%;animation:flame .3s ease-in-out infinite alternate-reverse;transform-origin:50% 100%}
 @keyframes flame{from{transform:scaleY(.85) skewX(-4deg)}to{transform:scaleY(1.12) skewX(5deg)}}
+/* аирдроп */
+.crate{pointer-events:none}
+.crate .cshadow{position:absolute;left:18%;right:18%;bottom:8%;height:26%;border-radius:50%;background:rgba(0,0,0,.55);filter:blur(2px);transition:transform 1.2s ease,opacity 1.2s ease}
+.crate .drop{position:absolute;inset:0;transition:transform 1.4s cubic-bezier(.4,.1,.3,1)}
+.crate .sway{position:absolute;inset:0;transform-origin:50% -90%;animation:csway 3.2s ease-in-out infinite}
+.crate.landed .sway{animation:none}
+@keyframes csway{0%,100%{transform:rotate(-6deg)}50%{transform:rotate(6deg)}}
+.crate .chute{position:absolute;left:-30%;width:160%;bottom:52%;height:auto;overflow:visible;filter:drop-shadow(0 3px 2px rgba(0,0,0,.35));transform-origin:50% 95%}
+.crate .chute path[fill="#e8453c"]{animation:cbreath 1.6s ease-in-out infinite}
+@keyframes cbreath{50%{transform:scaleY(.94)}}
+.crate .box{position:absolute;inset:12%;filter:drop-shadow(0 2px 2px rgba(0,0,0,.4))}
+.crate.landed .box{animation:cglow 1.4s ease-in-out infinite}
+@keyframes cglow{50%{filter:drop-shadow(0 0 7px #ffd34d) drop-shadow(0 2px 2px rgba(0,0,0,.4))}}
+.crate .eta{position:absolute;right:-6%;top:-6%;min-width:1.4em;padding:0 .3em;border-radius:1em;background:#e8453c;color:#fff;font-weight:900;font-size:calc(var(--s)*.26);text-align:center;box-shadow:0 1px 3px rgba(0,0,0,.5)}
+.crate .eta:empty{display:none}
+.plane{position:absolute;left:0;top:0;z-index:90;pointer-events:none}
+.plane svg{width:100%;height:100%;overflow:visible;filter:drop-shadow(0 6px 6px rgba(0,0,0,.35))}
+.plane .prop ellipse{fill:rgba(40,40,40,.45);animation:prop .08s linear infinite}
+@keyframes prop{50%{transform:scaleX(.6)}}
+.plane .prop ellipse{transform-box:fill-box;transform-origin:center}
+.plane.shadow{z-index:1;opacity:.22;filter:blur(3px)}
+.plane.shadow svg{filter:none}
+.plane.shadow path,.plane.shadow rect,.plane.shadow ellipse,.plane.shadow circle{fill:#000!important;stroke:none!important}
+
+.crate .ctarget{position:absolute;inset:6%;border:2px dashed rgba(255,211,77,.9);border-radius:50%;animation:ctg 4s linear infinite}
+.crate.landed .ctarget{display:none}
+@keyframes ctg{to{transform:rotate(360deg)}}

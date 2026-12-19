@@ -18,7 +18,7 @@ let mode = null, sel = null, buyKind = 0, pending = false, dropTo = null, popEl 
 let calm = localStorage.getItem('ca.calm') === '1';   // «меньше анимаций» — для теста
 let s = 38;
 const N = 20;
-const pcs = new Map(), pws = new Map(), lts = new Map(), wls = new Map(), sts = new Map(), cts = new Map(), bts = new Map(), sks = new Map();
+const pcs = new Map(), pws = new Map(), lts = new Map(), wls = new Map(), sts = new Map(), cts = new Map(), bts = new Map(), sks = new Map(), crs = new Map();
 let aimAt = null, premove = null;   // премув: { t: 'pc', id, x, y } или { t: 'buy', kind, x, y }
 const canPlan = () => S && !S.over && myP()?.alive && !canAct();
 let Q = Promise.resolve();
@@ -313,6 +313,66 @@ function updBoat(o, b) {
   const v = E.boatIncome(S, b);
   o.el.querySelector('.binc').textContent = v ? '+' + v : '';
 }
+// ---------- аирдроп: ящик на парашюте ----------
+const CHUTE = `<svg class="chute" viewBox="0 0 120 110"><defs><radialGradient id="chg" cx="50%" cy="25%" r="75%"><stop offset="0" stop-color="#fff" stop-opacity=".55"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient></defs>
+  <g stroke="#3a2f25" stroke-width="1" opacity=".85"><path d="M8 44 L60 104"/><path d="M30 38 L60 104"/><path d="M60 36 L60 104"/><path d="M90 38 L60 104"/><path d="M112 44 L60 104"/></g>
+  <path d="M6 46 C10 14 40 2 60 2 C80 2 110 14 114 46 C104 40 96 40 87 45 C80 39 70 38 60 44 C50 38 40 39 33 45 C24 40 16 40 6 46Z" fill="#e8453c"/>
+  <path d="M33 45 C34 22 46 6 60 2 C50 12 46 28 47 41 C42 40 37 42 33 45Z M87 45 C86 22 74 6 60 2 C70 12 74 28 73 41 C78 40 83 42 87 45Z" fill="#fff"/>
+  <path d="M6 46 C10 14 40 2 60 2 C80 2 110 14 114 46 C104 40 96 40 87 45 C80 39 70 38 60 44 C50 38 40 39 33 45 C24 40 16 40 6 46Z" fill="url(#chg)" stroke="#5c1d18" stroke-width="2.2"/></svg>`;
+const dropH = d => d.landed ? 0 : 0.15 + Math.max(1, d.land - S.round) * 0.4;   // высота в клетках
+function makeCrate(d) {
+  const el = document.createElement('div'); el.className = 'obj crate';
+  el.innerHTML = `<div class="ctarget"></div><div class="cshadow"></div><div class="drop"><div class="sway">${CHUTE}<div class="box">${pieceSVG('crate', '#e9dcc0')}</div></div></div><div class="eta"></div>`;
+  $('layerObj').appendChild(el);
+  const o = { el, landed: false }; crs.set(d.id, o); return o;
+}
+function updCrate(o, d) {
+  o.el.style.transform = T(d.x, d.y); o.el.style.zIndex = d.landed ? 8 + d.y * 2 : 300 + d.y;
+  const h = dropH(d);
+  o.el.querySelector('.drop').style.transform = `translateY(${-h * s}px)`;
+  const sh = o.el.querySelector('.cshadow'); sh.style.transform = `scale(${0.45 + 0.55 / (1 + h * 0.5)})`; sh.style.opacity = 0.25 + 0.35 / (1 + h * 0.5);
+  o.el.querySelector('.eta').textContent = d.landed ? '' : Math.max(0, d.land - S.round);
+  o.el.classList.toggle('landed', !!d.landed); o.landed = d.landed;
+}
+const pendingDrops = new Set();   // ящик ещё в самолёте
+function renderCrates() {
+  const keep = new Set();
+  for (const d of S.drops || []) { keep.add(d.id); if (pendingDrops.has(d.id)) continue; updCrate(crs.get(d.id) || makeCrate(d), d); }
+  for (const [id, o] of crs) if (!keep.has(id) && !o.dying) { o.el.remove(); crs.delete(id); }
+}
+const PLANE = `<svg viewBox="0 0 200 160"><g class="pl">
+  <path d="M100 6 C107 6 110 16 110 30 L110 122 C110 132 106 146 100 152 C94 146 90 132 90 122 L90 30 C90 16 93 6 100 6Z" fill="#7d8a6a" stroke="#2e3326" stroke-width="2"/>
+  <path d="M90 48 L6 58 L6 68 L90 66 Z M110 48 L194 58 L194 68 L110 66 Z" fill="#8c9878" stroke="#2e3326" stroke-width="2"/>
+  <path d="M92 128 L62 136 L62 143 L94 140 Z M108 128 L138 136 L138 143 L106 140 Z" fill="#8c9878" stroke="#2e3326" stroke-width="2"/>
+  <path d="M97 12 C99 10 101 10 103 12 L103 20 L97 20Z" fill="#2c3a4a"/>
+  <g fill="#5d6750" stroke="#2e3326" stroke-width="1.6"><rect x="24" y="44" width="9" height="26" rx="4"/><rect x="56" y="40" width="9" height="28" rx="4"/><rect x="135" y="40" width="9" height="28" rx="4"/><rect x="167" y="44" width="9" height="26" rx="4"/></g>
+  <g class="prop"><ellipse cx="28.5" cy="42" rx="13" ry="3" /><ellipse cx="60.5" cy="38" rx="13" ry="3"/><ellipse cx="139.5" cy="38" rx="13" ry="3"/><ellipse cx="171.5" cy="42" rx="13" ry="3"/></g>
+  <path d="M100 60 L100 116" stroke="#2e3326" stroke-width="1" opacity=".4"/><circle cx="100" cy="88" r="5" fill="#c94a3a" stroke="#fff" stroke-width="1.5"/></g></svg>`;
+function flyPlane(e) {
+  const [tx, ty] = center(e.x, e.y), a = e.ang, W = N * s, size = s * 5.2;
+  const R = Math.hypot(W, W) * 0.75 + size, dx = Math.cos(a), dy = Math.sin(a);
+  const from = [tx - dx * R, ty - dy * R], to = [tx + dx * R, ty + dy * R], rot = a * 180 / Math.PI + 90;
+  const dur = 6500;
+  for (const shadow of [true, false]) {
+    const el = document.createElement('div'); el.className = 'plane' + (shadow ? ' shadow' : '');
+    el.style.width = size + 'px'; el.style.height = size * 0.8 + 'px'; el.innerHTML = PLANE;
+    const off = shadow ? [s * 1.6, s * 2.4] : [0, 0];
+    (shadow ? $('layerObj') : $('layerFloat')).appendChild(el);
+    el.animate([{ transform: `translate(${from[0] + off[0]}px,${from[1] + off[1]}px) translate(-50%,-50%) rotate(${rot}deg)` }, { transform: `translate(${to[0] + off[0]}px,${to[1] + off[1]}px) translate(-50%,-50%) rotate(${rot}deg)` }], { duration: dur, easing: 'linear', fill: 'both' }).finished.then(() => el.remove());
+  }
+  play('plane', 0.9); pendingDrops.add(e.crate);
+  // ящик выпадает, когда самолёт над целью, и раскрывает купол
+  setTimeout(() => {
+    pendingDrops.delete(e.crate);
+    if (!S.drops) S.drops = [];
+    if (!S.drops.find(o => o.id === e.crate)) S.drops.push({ id: e.crate, x: e.x, y: e.y, land: e.land, landed: false });
+    const o = crs.get(e.crate) || makeCrate(S.drops.find(o => o.id === e.crate)); updCrate(o, S.drops.find(q => q.id === e.crate));
+    const drop = o.el.querySelector('.drop'), base = drop.style.transform;
+    drop.animate([{ transform: base + ` translateY(${-s * 2.5}px) scale(.35)`, opacity: 0 }, { transform: base + ` translateY(${-s * 1.2}px) scale(.6)`, opacity: 1, offset: 0.3 }, { transform: base }], { duration: 1300, easing: 'cubic-bezier(.2,.7,.3,1)' });
+    o.el.querySelector('.chute').animate([{ transform: 'scale(.15,.4)' }, { transform: 'scale(1.15,.9)', offset: 0.55 }, { transform: 'scale(1)' }], { duration: 900, delay: 350, easing: 'ease-out', fill: 'backwards' });
+    floatText(e.x, e.y - 1.6, 'Аирдроп!', '#ffd34d', 0.8);
+  }, dur / 2 - 150);
+}
 function renderWrecks() {
   const keep = new Set();
   for (const k of S.sinking || []) {
@@ -396,6 +456,7 @@ function applyState() {
   for (const b of S.boats || []) updBoat(bts.get(b.id) || makeBoat(b), b);
   for (const [id, o] of bts) if (!bids.has(id)) { o.el.remove(); bts.delete(id); }
   renderWrecks();
+  renderCrates();
   renderScorch();
   if (sel && !selObj()) sel = null;
   if (mode !== 'move') for (const o of [...pcs.values(), ...pws.values()]) o.el.classList.remove('lift');
@@ -1113,6 +1174,33 @@ const FX = {
   },
   round(e) { $('phRound').textContent = `Круг ${e.round}`; if (e.fogOff) { toast('Туман войны рассеялся — теперь видно всю доску', 'warn'); play('start'); } },
   hidden_move() { play('move-opponent'); },
+  airdrop(e) { flyPlane(e); if (!calm) toast(`Аирдроп! Ящик упадёт в центр через ${e.land - S.round} круга: фигура и ${S.cfg.dropCoins} монет тому, кто его заберёт`); },
+  crate_land(e) {
+    const d = (S.drops || []).find(o => o.id === e.crate); if (d) { d.landed = true; d.x = e.x; d.y = e.y; }
+    const o = crs.get(e.crate); if (!o) return;
+    const drop = o.el.querySelector('.drop'), from = drop.style.transform;
+    o.el.style.transform = T(e.x, e.y);
+    drop.style.transform = 'translateY(0px)';
+    drop.animate([{ transform: from }, { transform: 'translateY(0px) scale(1.06,.9)', offset: 0.8 }, { transform: 'translateY(0px)' }], { duration: 520, easing: 'ease-in' });
+    o.el.querySelector('.chute').animate([{ transform: 'none', opacity: 1 }, { transform: 'translate(35%,25%) rotate(70deg) scale(.6,.3)', opacity: 0 }], { duration: 700, delay: 380, easing: 'ease-in', fill: 'forwards' });
+    setTimeout(() => { puff(...center(e.x, e.y), 8, 0.7); burst(...center(e.x, e.y), '#b89c6a', 10, 1.8); play('build', 0.6); o.el.classList.add('landed'); o.el.querySelector('.eta').textContent = ''; o.el.style.zIndex = 8 + e.y * 2; }, 420);
+  },
+  crate_open(e) {
+    S.drops = (S.drops || []).filter(o => o.id !== e.crate);
+    const o = crs.get(e.crate), [cx, cy] = center(e.x, e.y);
+    if (o) { o.dying = true; o.el.querySelector('.box').animate([{ transform: 'none', opacity: 1 }, { transform: 'scale(1.25)', opacity: 1, offset: 0.3 }, { transform: 'scale(.4) rotate(12deg)', opacity: 0 }], { duration: 420, fill: 'forwards' }).finished.then(() => { o.el.remove(); crs.delete(e.crate); }); }
+    burst(cx, cy, '#c9a46a', 22, 3.2); burst(cx, cy, '#ffd34d', 16, 2.6, { star: true });
+    const k = E.kingOf(S, e.id); if (k) for (let i = 0; i < 6; i++) flyBrick(e.x, e.y, k.x, k.y, 200 + i * 60);
+    floatText(e.x, e.y - 0.7, `+${e.coins}${ic('brick')}`, '#ffd34d', 1);
+    if (e.piece) {
+      const pc = e.piece; if (!S.pieces.find(q => q.id === pc.id)) S.pieces.push({ ...pc });
+      const po = pcs.get(pc.id) || makePiece(pc); updPiece(po, pc);
+      po.el.animate([{ transform: T(e.x, e.y) + ' scale(.3)', opacity: 0 }, { transform: T(e.x, e.y) + ' translateY(-40%) scale(1.1)', opacity: 1, offset: 0.5 }, { transform: T(pc.x, pc.y) }], { duration: 520, delay: 150, easing: 'ease-out', fill: 'backwards' });
+    }
+    bumpBlocks(e.id, e.blocks);
+    if (e.id === me) { play('pawn-max', 0.8); toast(`Ящик твой: ${e.piece ? E.PIECE_NAMES[e.kind] + ' и ' : ''}+${e.coins} монет`); }
+  },
+  crate_lost(e) { const o = crs.get(e.crate); if (o) { o.dying = true; o.el.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 300 }).finished.then(() => { o.el.remove(); crs.delete(e.crate); }); } S.drops = (S.drops || []).filter(q => q.id !== e.crate); },
   fire_mark(e) {
     if (!S.fire) S.fire = { mark: null, burn: null }; S.fire.mark = [e.x, e.y];
     const el = sqEl(e.x, e.y); el.classList.add('firemark');
@@ -1123,6 +1211,7 @@ const FX = {
   },
   fire(e) {
     if (!S.fire) S.fire = { mark: null, burn: null };
+    if (e.crate != null) { const c = crs.get(e.crate); if (c) { c.el.remove(); crs.delete(e.crate); } S.drops = (S.drops || []).filter(q => q.id !== e.crate); }
     S.fire.mark = null; S.fire.burn = { x: e.x, y: e.y, until: S.round + 2 };
     const el = sqEl(e.x, e.y); el.classList.remove('firemark'); el.classList.add('burning');
     const [cx, cy] = center(e.x, e.y);
@@ -1757,6 +1846,7 @@ const TIPS = [
   'ПВО бросает кубик: «1» — сбивает одну ракету, «6» — все, иначе две.',
   'Держи больше фигур в зоне 5×5 вокруг города, чтобы захватить его: +5 монет каждый ход.',
   'Шахта даёт +3 монеты за ход тому, у кого больше фигур в квадрате 3×3 вокруг неё.',
+  'Аирдроп: ящик в центре даёт коня, слона или ладью и 15 монет — встань на него первым.',
   'Когда арена сжалась до 6×6, начинается пожар: уводи фигуры с клетки, помеченной огоньком.',
   'Пешка всегда может шагнуть на 1 или на 2 клетки вперёд.',
   'Дом добавляет +2 к лимиту ферм. Домов можно до трёх.',
@@ -1976,6 +2066,7 @@ function renderRules() {
     <h3>Фермы</h3><p>${cfg.pawnCost} монет, ставится только рядом с королём (клавиша Z). Не ходит, приносит монеты каждый ход. Нажми на ферму — откроется улучшение. Без домов можно ${cfg.maxPawns} ферм${cfg.rtsMaxPawns !== cfg.maxPawns ? ` (в RTS — ${cfg.rtsMaxPawns})` : ''}, каждый дом добавляет ещё ${cfg.housePawns}.</p>
     <table>${BADGES.map((b, i) => `<tr><td><span class="bdg">${badgeSVG(i + 1)}</span></td><td>Уровень ${i + 1}</td><td>+${cfg.pawnIncome[i]} за ход</td><td>${i === 0 ? cfg.pawnCost + ' (постройка)' : cfg.pawnUp[i - 1]}</td></tr>`).join('')}</table>
     <h3>Дом</h3><p>${cfg.houseCost} монет, до ${cfg.maxHouses} штук (клавиша X). Каждый дом +${cfg.housePawns} к лимиту ферм.</p>
+    <h3>Аирдроп</h3><p>Город всегда стоит в центре арены. С ${cfg.dropFirst}-го круга примерно раз в ${cfg.dropEvery} кругов над ареной пролетает грузовой самолёт и сбрасывает ящик в зону города. Ящик спускается на парашюте ${cfg.dropFall} круга — цифра рядом показывает, сколько осталось. Встань на приземлившийся ящик любой фигурой (или стой под ним, когда он падает) — получишь ${cfg.dropCoins} монет и случайную фигуру: коня, слона или ладью. Если фигур уже максимум, вместо неё дадут её стоимость монетами.</p>
     <h3>Пожар</h3><p>Арена сужается до 6×6 и дальше не уменьшается. Вместо этого начинается пожар: каждый второй круг случайная клетка помечается огоньком, а в следующем круге вспыхивает — всё, что на ней стоит (фигуры, фермы, постройки), сгорает. Клетка горит два круга, на неё нельзя встать; когда она догорает, помечается следующая.</p>
     <h3>Город и шахты</h3><p>На карте один город — далеко от королей. Зона захвата 5×5, как у ПВО. У кого в зоне больше фигур, тот захватывает город и получает +${cfg.cityIncome} монет каждый ход. Шахт минимум ${cfg.quarries}: не ближе 3 клеток к королям и не вплотную к зоне города. Зона шахты 3×3, она даёт +${cfg.quarryIncome} монеты за ход. На клетку города или шахты встать нельзя. Владелец сохраняется, пока кто-то не соберёт в зоне больше фигур.</p>
     <h3>Вода</h3><p>Озёра каждый раз разные. На воду нельзя встать, ладья, слон и ферзь через неё не скользят, конь перепрыгивает. В центре доски воды не бывает.</p>
@@ -1997,7 +2088,7 @@ function renderRules() {
 
 // ======================= ВЕРСИЯ =======================
 // Меняй при каждом обновлении: номер и три слова о главном.
-const VERSION = { n: 12, note: 'башни, банк, суда' };
+const VERSION = { n: 13, note: 'аирдроп в центр' };
 $('ver').textContent = `version ${VERSION.n}: ${VERSION.note}`;
 
 // ======================= СТАРТ =======================

@@ -8,6 +8,7 @@ export const CFG = {
   pawnCost: 10, pawnUp: [10, 16, 24], pawnIncome: [2, 3, 4, 5], maxPawns: 4,   // «pawns» в состоянии — это фермы
   houseCost: 25, maxHouses: 3, housePawns: 2,                                    // дом: +2 к лимиту ферм
   cityIncome: 5, cityRadius: 2, cityKingDist: 6,                                 // город (один на карте), зона 5×5
+  dropFirst: 5, dropEvery: 9, dropFall: 3, dropCoins: 15, dropKinds: [1, 2, 3],   // аирдроп: ящик в зону города
   quarryIncome: 3, quarryRadius: 1, quarryKingDist: 3, quarries: 3,              // шахты (минимум 3), зона 3×3
   pawnReward: 5, kingLootShare: 0.5,
   wallCost: 8, maxWalls: 4, wallHp: 2,  // стены
@@ -60,6 +61,8 @@ export const withKing = S => S.players.filter(p => p.alive && p.king);
 export const currentId = S => S.order[S.cur];
 export const current = S => player(S, currentId(S));
 const inGrid = (S, x, y) => x >= 0 && y >= 0 && x < S.size && y < S.size;
+export const crateAt = (S, x, y) => (S.drops || []).find(d => d.x === x && d.y === y);
+const noCrate = S => ([x, y]) => !crateAt(S, x, y);
 export const burningAt = (S, x, y) => !!(S.fire && S.fire.burn && S.fire.burn.x === x && S.fire.burn.y === y);
 export const cellOn = (S, x, y) => inGrid(S, x, y) && S.cells[y * S.size + x] === 1 && !burningAt(S, x, y);
 export const pieceAt = (S, x, y) => S.pieces.find(o => o.x === x && o.y === y);
@@ -123,7 +126,7 @@ export function newGame(infos, opts = {}, seed = Date.now()) {
   }
   const S = {
     cfg, size: n, round: 1, cur: 0, order, turnNo: 0, teams, rts,
-    cells: new Array(n * n).fill(1), players: [], pieces: [], pawns: [], walls: [], structs: [], strikes: [], scorch: [], warn: [], boats: [], sinking: [],
+    cells: new Array(n * n).fill(1), players: [], pieces: [], pawns: [], walls: [], structs: [], strikes: [], scorch: [], warn: [], boats: [], sinking: [], drops: [],
     nextRing: 0, ringsTotal: Math.floor((n - cfg.minSize) / 2),
     over: false, winner: null, winTeam: null, log: [], nid: 1, rng: (seed * 7919) | 0, mem: {},
   };
@@ -152,12 +155,10 @@ function makeCities(S, rnd) {
   S.cities = [];
   const landAround = (x, y, r) => { for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) if (S.cells[(y + dy) * n + x + dx] !== 1) return false; return true; };
   const put = (x, y, kind) => { S.cells[y * n + x] = 3; S.cities.push({ id: S.nid++, x, y, owner: null, kind }); };
-  // один город: подальше от королей, ближе к центру
-  for (let kd = cfg.cityKingDist; kd >= 3 && !S.cities.length; kd--) for (let tries = 0; tries < 500 && !S.cities.length; tries++) {
-    const x = 3 + Math.floor(rnd() * (n - 6)), y = 3 + Math.floor(rnd() * (n - 6));
-    if (kings.some(k => cheb([k.x, k.y], [x, y]) < kd) || !landAround(x, y, 1)) continue;
-    put(x, y, 'city');
-  }
+  // один город — всегда в центре; вокруг него в зоне 5×5 только суша
+  { const x = Math.floor(n / 2) - (n % 2 ? 0 : (rnd() < 0.5 ? 1 : 0)), y = Math.floor(n / 2) - (n % 2 ? 0 : (rnd() < 0.5 ? 1 : 0)), r = cfg.cityRadius;
+    for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) if (inGrid(S, x + dx, y + dy) && S.cells[(y + dy) * n + x + dx] === 2) S.cells[(y + dy) * n + x + dx] = 1;
+    put(x, y, 'city'); }
   const city = S.cities[0];
   // шахты: не ближе 3 клеток к королям и минимум на клетку дальше зоны города
   const want = cfg.quarries + (rnd() < 0.4 ? 1 : 0);
@@ -301,11 +302,11 @@ export function canStruct(S, pid, type, coins) {
 }
 /** Куда можно поставить постройку этого типа. */
 export function targetsFor(S, pid, type) {
-  if (type === 'build') return buyTargets(S, pid);   // фермы — только рядом с королём
+  if (type === 'build') return buyTargets(S, pid).filter(noCrate(S));   // фермы — только рядом с королём
   if (type === 'mine') {
     const set = new Map();
     for (const pc of piecesOf(S, pid)) if (pc.kind === 0 || pc.kind === 3) for (const [dx, dy] of DIR8) { const x = pc.x + dx, y = pc.y + dy; if (empty(S, x, y, pid)) set.set(x + ',' + y, [x, y]); }
-    return [...set.values()];
+    return [...set.values()].filter(noCrate(S));
   }
   if (type === 'boat') {
     const set = new Map();
@@ -335,7 +336,7 @@ export function buyTargets(S, pid) {
 export function buildTargets(S, pid) {
   const set = new Map();
   for (const pc of piecesOf(S, pid)) for (const [dx, dy] of DIR8) { const x = pc.x + dx, y = pc.y + dy; if (empty(S, x, y, pid)) set.set(x + ',' + y, [x, y]); }
-  return [...set.values()];
+  return [...set.values()].filter(noCrate(S));
 }
 export const pawnUpCost = (S, w) => S.cfg.pawnUp[w.level - 1];
 export function canBuy(S, pid, kind, coins) {
@@ -371,7 +372,7 @@ export function act(S, id, a) {
       ev.splice(ev.length - (cap ? cap.events : 0), 0, { type: 'move', id, piece: pc.id, kind: pc.kind, from, to: [a.x, a.y], cap: cap ? cap.info : null, dir: pc.dir });
       // взял судно — встал на него посреди воды: через ход оно утонет
       if (isWater(S, a.x, a.y)) { S.sinking = (S.sinking || []).filter(o => o.x !== a.x || o.y !== a.y); S.sinking.push({ x: a.x, y: a.y, owner: id, born: p.turns }); ev.push({ type: 'boat_sinking', id, x: a.x, y: a.y, piece: pc.id }); }
-      tripMine(S, a.x, a.y, ev);
+      if (!tripMine(S, a.x, a.y, ev)) openCrate(S, a.x, a.y, ev);
       san = `${PIECE_SAN[pc.kind]} ${cap ? '× ' : ''}${sq(a.x, a.y, n)}`; sqs = [from, [a.x, a.y]];
       if (cap && cap.info.what === 'piece' && cap.info.kind === 0) san += ' ✝';
       pc.brilliant = false;
@@ -394,7 +395,7 @@ export function act(S, id, a) {
       S.pieces.push(pc);
       ev.push({ type: 'buy', id, piece: { ...pc }, blocks: p.blocks });
       san = `+${PIECE_SAN[kind]} ${sq(a.x, a.y, n)}`; sqs = [[a.x, a.y]];
-      tripMine(S, a.x, a.y, ev);
+      if (!tripMine(S, a.x, a.y, ev)) openCrate(S, a.x, a.y, ev);
       break;
     }
     case 'build': {
@@ -686,6 +687,7 @@ function processRound(S, ev) {
   }
   S.warn = S.warn.filter(o => o.dropRound > S.round);
   if (cfg.shrink && S.nextRing >= S.ringsTotal && !S.warn.length) { fireRound(S, ev); if (S.over) return; }
+  airdropRound(S, ev); if (S.over) return;
   if (S.round >= cfg.maxRounds) {
     // лимит кругов: побеждает сильнейшая армия (фигуры + монеты), в командах — сумма команды
     const score = q => piecesOf(S, q.id).reduce((a, o) => a + (o.kind ? VALUE[o.kind] : 0), 0) * 10 + q.blocks;
@@ -708,6 +710,60 @@ function processRound(S, ev) {
   }
 }
 
+/** Аирдроп: самолёт пролетает над ареной и сбрасывает ящик в зону города; ящик спускается на парашюте dropFall кругов. */
+function airdropRound(S, ev) {
+  const cfg = S.cfg; S.drops = S.drops || [];
+  // приземление
+  for (const d of S.drops.filter(o => !o.landed && o.land <= S.round)) {
+    if (!cellOn(S, d.x, d.y)) { S.drops = S.drops.filter(o => o !== d); ev.push({ type: 'crate_lost', crate: d.id, x: d.x, y: d.y }); continue; }
+    if (pawnAt(S, d.x, d.y) || S.structs.some(o => o.x === d.x && o.y === d.y) || S.walls.some(o => o.x === d.x && o.y === d.y)) {
+      const alt = dropSpots(S); if (!alt.length) { S.drops = S.drops.filter(o => o !== d); ev.push({ type: 'crate_lost', crate: d.id, x: d.x, y: d.y }); continue; }
+      [d.x, d.y] = alt[Math.floor(rand(S) * alt.length)];
+    }
+    d.landed = true;
+    ev.push({ type: 'crate_land', crate: d.id, x: d.x, y: d.y });
+    openCrate(S, d.x, d.y, ev);   // фигура стояла прямо под ящиком — забирает сразу
+  }
+  // новый сброс
+  if (S.round >= cfg.dropFirst && (S.round - cfg.dropFirst) % cfg.dropEvery === 0 && !S.drops.some(o => !o.landed)) {
+    const spots = dropSpots(S); if (!spots.length) return;
+    const [x, y] = spots[Math.floor(rand(S) * spots.length)];
+    const d = { id: S.nid++, x, y, land: S.round + cfg.dropFall, landed: false };
+    S.drops.push(d);
+    const ang = rand(S) * Math.PI * 2;
+    ev.push({ type: 'airdrop', crate: d.id, x, y, land: d.land, ang });
+    S.log.push({ round: S.round, id: null, san: `📦 аирдроп ${sq(x, y, S.size)}`, kind: 'airdrop', sqs: [[x, y]] });
+  }
+}
+function dropSpots(S) {
+  const c = (S.cities || []).find(o => o.kind !== 'quarry'); if (!c) return [];
+  const r = siteRadius(S, c), out = [];
+  for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) {
+    const x = c.x + dx, y = c.y + dy;
+    if (cellOn(S, x, y) && !pawnAt(S, x, y) && !S.structs.some(o => o.x === x && o.y === y) && !S.walls.some(o => o.x === x && o.y === y) && !crateAt(S, x, y)) out.push([x, y]);
+  }
+  return out;
+}
+/** Фигура встала на ящик: 15 монет и случайная фигура (конь, слон или ладья) рядом. */
+function openCrate(S, x, y, ev) {
+  const d = (S.drops || []).find(o => o.landed && o.x === x && o.y === y); if (!d) return false;
+  const pc = pieceAt(S, x, y); if (!pc) return false;
+  const p = player(S, pc.owner); if (!p || !p.alive) return false;
+  S.drops = S.drops.filter(o => o !== d);
+  const cfg = S.cfg, kind = cfg.dropKinds[Math.floor(rand(S) * cfg.dropKinds.length)];
+  p.blocks += cfg.dropCoins; p.stats.earned += cfg.dropCoins;
+  let np = null, extra = 0;
+  const spots = DIR8.map(([dx, dy]) => [x + dx, y + dy]).filter(([cx, cy]) => empty(S, cx, cy, p.id) && !crateAt(S, cx, cy));
+  if (p.king && piecesOf(S, p.id).length < cfg.maxPieces && spots.length) {
+    const [cx, cy] = spots[Math.floor(rand(S) * spots.length)];
+    np = { id: S.nid++, owner: p.id, kind, x: cx, y: cy }; S.pieces.push(np);
+  } else { extra = cfg.buy[kind]; p.blocks += extra; }   // некуда поставить или лимит — деньгами
+  ev.push({ type: 'crate_open', id: p.id, crate: d.id, x, y, kind, piece: np ? { ...np } : null, coins: cfg.dropCoins + extra, blocks: p.blocks });
+  S.log.push({ round: S.round, id: p.id, san: `📦 ${np ? '+' + PIECE_SAN[kind] + ' ' : ''}+${cfg.dropCoins + extra}`, kind: 'crate', sqs: [[x, y]] });
+  if (np) tripMine(S, np.x, np.y, ev);
+  return true;
+}
+
 /** Пожар на минимальной арене: круг — пометить клетку, следующий круг — она загорается и горит 2 круга; так по кругу. */
 function fireRound(S, ev) {
   const F = S.fire || (S.fire = { mark: null, burn: null });
@@ -719,7 +775,8 @@ function fireRound(S, ev) {
     const at = o => o.x === x && o.y === y;
     const pcs = S.pieces.filter(at), pws = S.pawns.filter(at), sts = S.structs.filter(at), wls = S.walls.filter(at);
     S.pieces = S.pieces.filter(o => !at(o)); S.pawns = S.pawns.filter(o => !at(o)); S.structs = S.structs.filter(o => !at(o)); S.walls = S.walls.filter(o => !at(o));
-    ev.push({ type: 'fire', x, y, pieces: pcs.map(o => o.id), pawns: pws.map(o => o.id), structs: sts.map(o => o.id), walls: wls.map(o => o.id) });
+    const cr = crateAt(S, x, y); if (cr) S.drops = S.drops.filter(o => o !== cr);
+    ev.push({ type: 'fire', x, y, crate: cr ? cr.id : null, pieces: pcs.map(o => o.id), pawns: pws.map(o => o.id), structs: sts.map(o => o.id), walls: wls.map(o => o.id) });
     if (pcs.length || pws.length || sts.length) S.log.push({ round: S.round, id: (pcs[0] || pws[0] || sts[0]).owner, san: `🔥 ${sq(x, y, S.size)}`, kind: 'fire', sqs: [[x, y]] });
     for (const o of pcs) { const v = player(S, o.owner); v.stats.lost++; if (o.kind === 0) kingDown(S, v, null, ev, 'fire'); }
     for (const p of living(S)) if (!piecesOf(S, p.id).length) eliminate(S, p.id, p.cause || 'fire', ev);
@@ -955,7 +1012,7 @@ export function eventsFor(S, pid, ev, vis) {
       case 'pawn_up': case 'brilliant': if (mine(e.id) || seen([e.x, e.y])) out.push(mine(e.id) ? e : { ...e, blocks: undefined }); break;
       case 'wall_hit': if (mine(e.id) || seen([e.x, e.y])) out.push(mine(e.id) || seen(e.from) ? e : { ...e, from: null }); break;
       case 'income': case 'give': if (mine(e.id)) out.push(e); break;
-      case 'city': case 'mine_boom': case 'fire': case 'fire_mark': case 'fire_out': out.push(e); break;
+      case 'city': case 'mine_boom': case 'fire': case 'fire_mark': case 'fire_out': case 'airdrop': case 'crate_land': case 'crate_open': case 'crate_lost': out.push(e); break;
       case 'deposit': case 'bank_pay': if (mine(e.id)) out.push(e); break;
       case 'boat': if (mine(e.id) || seen([e.boat.x, e.boat.y])) out.push(mine(e.id) ? e : { ...e, blocks: undefined }); break;
       case 'boat_move': if (mine(e.id) || seen(e.from) || seen(e.to)) out.push(e); break;
@@ -995,6 +1052,10 @@ export function eventDuration(e) {
     case 'fire_mark': return 350;
     case 'fire': return 1200;
     case 'fire_out': return 400;
+    case 'airdrop': return 1800;
+    case 'crate_land': return 700;
+    case 'crate_open': return 800;
+    case 'crate_lost': return 300;
     case 'pass': case 'hidden_move': return 250;
     case 'struct': return 450;
     case 'launch': return 550;

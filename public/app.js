@@ -1,6 +1,6 @@
 import * as E from './engine.js';
 import { pieceSVG, pieceURL, loadPieces, badgeSVG, ICON, PIECE_KEYS, BADGES } from './pieces.js';
-import { initSound, play, playAny, menuMusic, ambient, soundState, setVolume, setMuted, setMusic, setNoVoices, setAmbient } from './sound.js';
+import { initSound, play, playAny, menuMusic, ambient, gullCry, soundState, setVolume, setMuted, setMusic, setNoVoices, setAmbient } from './sound.js';
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -470,6 +470,7 @@ function flock() {
   const from = [cx - Math.cos(a) * R, cy - Math.sin(a) * R + (Math.random() - 0.5) * H * 0.5], to = [cx + Math.cos(a) * R, cy + Math.sin(a) * R + (Math.random() - 0.5) * H * 0.5];
   const ang = Math.atan2(to[1] - from[1], to[0] - from[0]) * 180 / Math.PI + 90;
   const dur = 9000 + Math.random() * 5000;
+  setTimeout(gullCry, 1200 + Math.random() * 1500);
   for (let i = 0; i < n; i++) {
     const off = [(-i) * size * 0.9 * Math.cos(a) + (i % 2 ? 1 : -1) * size * 0.8 * Math.ceil(i / 2) * Math.sin(a), (-i) * size * 0.9 * Math.sin(a) - (i % 2 ? 1 : -1) * size * 0.8 * Math.ceil(i / 2) * Math.cos(a)];
     const sc = 0.8 + Math.random() * 0.35, delay = Math.random() * 300;
@@ -1065,9 +1066,10 @@ function rollDice(r) {
   sh.animate([{ opacity: 0, transform: 'scale(.4)' }, { opacity: 0.45, transform: 'scale(1)' }], { duration: 820, fill: 'forwards' });
   playAny(['dice', 'roll']) || play('move-opponent', 0.7);
   setTimeout(() => {
-    const ok2 = r.cap === 2;
-    floatText(r.aaPos[0] + 1.25, r.aaPos[1] - 0.9, ok2 ? 'ПВО ×2' : 'ПВО ×1', ok2 ? '#9ad84b' : '#ffb347', 0.75);
-    burst(tx + s * 0.35, ty, ok2 ? '#9ad84b' : '#ffb347', 10, 2.2, { g: 0, life: 14 });
+    const all = r.face === 6, ok2 = r.cap >= 2, col = all ? '#5ee0d6' : ok2 ? '#9ad84b' : '#ffb347';
+    floatText(r.aaPos[0] + 1.25, r.aaPos[1] - 0.9, all ? 'ПВО: все!' : ok2 ? 'ПВО ×2' : 'ПВО ×1', col, all ? 0.9 : 0.75);
+    burst(tx + s * 0.35, ty, col, all ? 22 : 10, all ? 3.2 : 2.2, { g: 0, life: 16, star: all });
+    if (all) playAny(['pawn-max']);
   }, 830);
   setTimeout(() => w.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 400, fill: 'forwards' }).finished.then(() => w.remove()), 2600);
 }
@@ -1092,7 +1094,7 @@ function openEmotes() {
   const left = Math.ceil((emoteReady - Date.now()) / 1000);
   closePop();
   const pop = document.createElement('div'); pop.className = 'pop emotes';
-  pop.innerHTML = `<h5>Эмоции${left > 0 ? ` <small>через ${left} с</small>` : ''}</h5><div class="egrid">${EMOTE_NAMES.map((n, i) => `<button title="${n}" data-e="${i + 1}" ${left > 0 ? 'disabled' : ''}><img src="/emotes/e${i + 1}.png" alt="${n}"></button>`).join('')}</div>`;
+  pop.innerHTML = `<h5>Эмоции${left > 0 ? ` <small>через ${left} с</small>` : ''}</h5><div class="egrid">${EMOTE_NAMES.map((n, i) => `<button data-e="${i + 1}" ${left > 0 ? 'disabled' : ''}><img src="/emotes/e${i + 1}.png" alt=""></button>`).join('')}</div>`;
   $('emoteBtn').parentElement.appendChild(pop); popEl = pop;
   pop.querySelectorAll('[data-e]').forEach(b => b.onclick = () => { send({ t: 'emote', e: +b.dataset.e }); emoteReady = Date.now() + 20000; closePop(); updEmoteBtn(); });
 }
@@ -1367,7 +1369,7 @@ function renderPanel() {
   else if (mode === 'house') coach = `Дом увеличивает лимит ферм на ${S.cfg.housePawns}. Можно до ${S.cfg.maxHouses} домов. Выбери клетку рядом со своей фигурой.`;
   else if (mode === 'silo') coach = `Ракетная станция раз в ${S.cfg.siloCooldown} хода запускает залп из ${S.cfg.salvo} ракет на расстояние до ${S.cfg.siloRange} клеток. Выбери клетку рядом со своей фигурой.`;
   else if (mode === 'bag') coach = `Спальный мешок спасает короля: если его возьмут, он появится на мешке, но все твои монеты достанутся тому, кто его взял. Мешок один на доске, за партию — ${S.cfg.bagsPerGame}.`;
-  else if (mode === 'aa') coach = `Когда над её зоной 5×5 летят вражеские ракеты, пушка ПВО бросает кубик: «1» — собьёт одну ракету, иначе две (шанс 80%).`;
+  else if (mode === 'aa') coach = `Когда над её зоной 5×5 летят вражеские ракеты, пушка ПВО бросает кубик: «1» — собьёт одну ракету, «6» — все, иначе две.`;
   else if (mode === 'aim') coach = `Наведи на клетку — красный квадрат 3×3 покажет зону удара. ${S.cfg.salvo} ракеты взлетят в начале твоего следующего хода и уничтожат всё, что стоит в зоне, даже своих.`;
   else coach = `<b>Твой ход!</b> Перетащи фигуру или купи новую. Взятие короля выбивает игрока. Доход: +${fmtInc(E.incomeOf(S, me))} монет в начале хода.${S.teams && S.players.some(q => E.canGive(S, me, q.id)) ? ' Нажми на короля союзника, чтобы передать ему монеты.' : ''}`;
 
@@ -1441,7 +1443,7 @@ const TIPS = [
   'Премув покупки учитывает доход: можно заранее заказать фигуру на деньги следующего хода.',
   'Спальный мешок спасает короля: он проснётся на мешке, но все монеты уйдут тому, кто его взял.',
   'Ракетная станция бьёт залпом из 4 ракет по квадрату 3×3 на расстоянии до 12 клеток.',
-  'ПВО бросает кубик: «1» — сбивает одну ракету, иначе две.',
+  'ПВО бросает кубик: «1» — сбивает одну ракету, «6» — все, иначе две.',
   'Держи больше фигур рядом с городом, чтобы захватить его: +3 монеты каждый ход.',
   'Дом добавляет +2 к лимиту ферм. Домов можно до трёх.',
   'Пешка стоит 5 монет. Первым ходом она выбирает сторону — дальше идёт только туда.',
@@ -1650,7 +1652,7 @@ function renderRules() {
     <h3>Вода</h3><p>Озёра каждый раз разные. На воду нельзя встать, ладья, слон и ферзь через неё не скользят, конь перепрыгивает. В центре доски воды не бывает.</p>
     <h3>Шах</h3><p>Король под ударом подсвечивается красным. Пока король под шахом, премув не сыграется.</p>
     <h3>Ракетная станция</h3><p>${cfg.siloCost} монет, одна на игрока (клавиша C, или нажми на станцию). Раз в ${cfg.siloCooldown} хода: выбираешь квадрат 3×3 на расстоянии до ${cfg.siloRange} клеток — он краснеет для всех, король в нём получает шах. В начале твоего следующего хода ${cfg.salvo} ракеты взлетают и падают в случайные клетки зоны, уничтожая всё, даже своих. Остаётся гарь на ${cfg.scorchRounds} круга.</p>
-    <h3>Пушка ПВО</h3><p>${cfg.aaCost} монет, до ${cfg.maxAA} штук (клавиша V). Если над её зоной 5×5 летят вражеские ракеты, пушка бросает кубик: «1» — сбивает одну ракету, иначе две (шанс 80%). Обломки падают под траекторией и ничего не ломают.</p>
+    <h3>Пушка ПВО</h3><p>${cfg.aaCost} монет, до ${cfg.maxAA} штук (клавиша V). Если над её зоной 5×5 летят вражеские ракеты, пушка бросает кубик: «1» — сбивает одну ракету, «6» — весь залп, иначе две. Обломки падают под траекторией и ничего не ломают.</p>
     <h3>Спальный мешок</h3><p>${cfg.bagCost} монет (клавиша B). На доске один мешок, за партию — не больше ${cfg.bagsPerGame}. Если короля возьмут, он появится на мешке, но все твои монеты достанутся тому, кто его взял.</p>
     <h3>Командный режим</h3><p>Две команды, союзники появляются рядом. Бить фигуры союзника нельзя. Король вплотную к королю союзника — нажми на его короля и передай монеты, ход не тратится. Побеждает команда, у которой остался хотя бы один король.</p>
     <h3>RTS</h3><p>Только с командами. Туман войны до ${cfg.fogLiftRound}-го круга: видны клетки, куда твои и союзные фигуры могут сходить или ударить, и соседние. Доска не сужается, ферм можно до ${cfg.rtsMaxPawns} без домов.</p>

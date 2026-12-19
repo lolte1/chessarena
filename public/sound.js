@@ -42,7 +42,7 @@ function fade(a, to, ms, done) {
 }
 // ---------- фон во время партии: ветер и тихая музыка по кругу, изредка чайки ----------
 const LOOPS = ['menu-music', 'wind', 'game-music'];
-let ambOn = localStorage.getItem('ca.amb') !== '0', ambWanted = false, gullTimer = 0;
+let ambOn = localStorage.getItem('ca.amb') !== '0', ambWanted = false;
 const amb = {};
 const AMB_VOL = { wind: 0.22, 'game-music': 0.16 };
 export function ambient(on) {
@@ -57,14 +57,15 @@ function startAmbient() {
     if (!a) { a = amb[name] = new Audio(files[name]); a.loop = true; a.volume = 0; }
     if (a.paused) a.play().then(() => fade(a, AMB_VOL[name] * vol, 2000)).catch(() => { });
   }
-  if (!gullTimer) {
-    const next = () => { gullTimer = setTimeout(() => { if (ambOn && ambWanted && !muted) playAny(['gulls', 'seagulls', 'gull'], 0.35); next(); }, 25000 + Math.random() * 35000); };
-    next();
-  }
+}
+/** Крик чаек, когда над доской пролетает стая (случайно один из двух звуков). */
+export function gullCry() {
+  if (!ambOn || muted) return;
+  const have = ['gull-1', 'gull-2'].filter(n => buf[n]);
+  if (have.length) play(have[Math.floor(Math.random() * have.length)], 0.5);
 }
 function stopAmbient() {
   for (const a of Object.values(amb)) if (!a.paused) fade(a, 0, 800, () => a.pause());
-  clearTimeout(gullTimer); gullTimer = 0;
 }
 export function setAmbient(on) { ambOn = on; localStorage.setItem('ca.amb', on ? '1' : '0'); if (on) startAmbient(); else stopAmbient(); }
 // ---------- настройки ----------

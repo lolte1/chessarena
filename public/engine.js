@@ -603,12 +603,12 @@ function resolveStrike(S, st, ev) {
   const cfg = S.cfg, owner = player(S, st.owner), area = strikeArea(S, st.x, st.y);
   const cells = []; const pool = [...area];
   for (let i = 0; i < cfg.salvo; i++) { if (!pool.length) pool.push(...area); cells.push(pool.splice(Math.floor(rand(S) * pool.length), 1)[0]); }
-  // ПВО врагов: пушка, над зоной которой летят ракеты, бросает кубик: «1» — собьёт одну ракету, иначе две (80%)
+  // ПВО врагов: пушка, над зоной которой летят ракеты, бросает кубик: «1» — собьёт одну ракету, «6» — все, иначе две
   const inZone = (g, x, y) => Math.abs(x - g.x) <= cfg.aaRadius + 0.5 && Math.abs(y - g.y) <= cfg.aaRadius + 0.5 && Math.hypot(x - st.from[0], y - st.from[1]) > 0.6;
   const rolls = [];
   const guns = (S.structs || []).filter(o => o.type === 'aa' && !ally(S, o.owner, st.owner))
     .filter(o => cells.some(to => pathPoints(st.from, to).some(([x, y]) => inZone(o, x, y))))
-    .map(o => { const two = rand(S) < cfg.aaTwoChance, face = two ? 2 + Math.floor(rand(S) * 5) : 1; rolls.push({ aa: o.id, aaPos: [o.x, o.y], owner: o.owner, face, cap: two ? 2 : 1 }); return { o, left: two ? 2 : 1 }; });
+    .map(o => { const two = rand(S) < cfg.aaTwoChance, face = two ? 2 + Math.floor(rand(S) * 5) : 1, cap = face === 6 ? cfg.salvo : two ? 2 : 1; rolls.push({ aa: o.id, aaPos: [o.x, o.y], owner: o.owner, face, cap }); return { o, left: cap }; });
   const missiles = cells.map(to => {
     const pts = pathPoints(st.from, to);
     let pick = null;

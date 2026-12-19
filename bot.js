@@ -39,15 +39,13 @@ export function botAction(S, id, rnd = Math.random) {
         s += (dist(pc, k) - dist({ x, y }, k)) * 1.2;
       } else if (pc.kind !== 0) s += (E.ringOf(S, x, y) - E.ringOf(S, pc.x, pc.y)) * 0.8;   // никого не видно — идём к центру
       if (pc.kind === 0 && !cap) s -= 3;   // король без нужды не гуляет
+      // города: подтягиваем фигуры к чужим и ничьим городам
+      if (pc.kind !== 0 && (S.cities || []).length) {
+        const cs = S.cities.filter(c => c.owner !== id && S.cells[c.y * S.size + c.x]);
+        if (cs.length) { const c = cs.reduce((a, b) => (dist(a, pc) < dist(b, pc) ? a : b)); if (dist(pc, c) <= 7) s += (dist(pc, c) - dist({ x, y }, c)) * 1.0 + (dist({ x, y }, c) <= 1 ? 4 : 0); }
+      }
       consider({ type: 'move', piece: pc.id, x, y }, s);
     }
-  }
-  for (const w of E.pawnsOf(S, id)) for (const [x, y, cap] of E.pawnMoves(S, w)) {
-    if (!cap) continue;
-    const t = E.pieceAt(S, x, y), tw = t ? null : E.pawnAt(S, x, y);
-    let s2 = t ? (t.kind === 0 ? (E.player(S, t.owner).king ? 1000 : 20) : E.VALUE[t.kind] * 12) : tw ? 6 + tw.level * 3 : 0;
-    if (attacked.has(x + ',' + y)) s2 -= 15;
-    consider({ type: 'pawn_move', pawn: w.id, x, y }, s2);
   }
   if (p.king) {
     const safe = ([x, y]) => !attacked.has(x + ',' + y) && !danger(x, y);
@@ -65,7 +63,11 @@ export function botAction(S, id, rnd = Math.random) {
         if (k) consider({ type: 'buy', kind: k, x: spot[0], y: spot[1] }, 38);
       }
     }
-    // экономика: пешки, пока их меньше трёх, и только если это не съедает накопления надолго
+    // дешёвые пешки в начале партии
+    if (bt.length && mine.length < cfg.maxPieces - 1 && S.round <= 6 && have(5) < 2 && p.blocks >= cfg.buy[5] && p.blocks < cfg.buy[goal]) { const spot = bt[Math.floor(rnd() * bt.length)]; consider({ type: 'buy', kind: 5, x: spot[0], y: spot[1] }, 22); }
+    // дом, когда фермы упёрлись в лимит
+    if (E.pawnsOf(S, id).length >= E.farmCap(S, id) && E.canStruct(S, id, 'house') && p.blocks >= cfg.houseCost + 10) { const ht = E.buildTargets(S, id).filter(safe); if (ht.length) { const [x, y] = ht[Math.floor(rnd() * ht.length)]; consider({ type: 'house', x, y }, 21); } }
+    // экономика: фермы, пока их меньше трёх, и только если это не съедает накопления надолго
     if (E.pawnsOf(S, id).length < 3 && p.blocks >= cfg.pawnCost && p.blocks < cfg.buy[goal]) {
       const pt = E.buildTargets(S, id).filter(safe).filter(([x, y]) => E.ringOf(S, x, y) > S.nextRing + 1);
       if (pt.length) { const [x, y] = pt[Math.floor(rnd() * pt.length)]; consider({ type: 'build', x, y }, 24); }

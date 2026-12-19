@@ -224,6 +224,17 @@ class Room {
         this.chat.push(item); if (this.chat.length > 80) this.chat.shift();
         return this.broadcast({ t: 'chat', item });
       }
+      case 'emote': {
+        // эмоция над своим королём, раз в 20 секунд
+        const e = msg.e | 0;
+        if (this.phase !== 'game' || !this.S || e < 1 || e > 12) return;
+        const p = E.player(this.S, m.id);
+        if (!p || !p.alive || !p.king) return;
+        const left = 20000 - (Date.now() - (m.lastEmote || 0));
+        if (left > 0) return this.send(m, { t: 'error', msg: `Эмоция перезаряжается: ещё ${Math.ceil(left / 1000)} с` });
+        m.lastEmote = Date.now();
+        return this.broadcast({ t: 'emote', id: m.id, e });
+      }
     }
   }
   sysChat(text) { const item = { sys: true, text, ts: Date.now() }; this.chat.push(item); if (this.chat.length > 80) this.chat.shift(); this.broadcast({ t: 'chat', item }); }

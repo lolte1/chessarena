@@ -10,10 +10,13 @@
 <body>
 <div id="top">
   <a class="logo" href="/"><span class="logo-ic"></span>Шахматная<b>арена</b></a>
+  <div class="tipline" id="tipTop"></div>
   <div class="top-right">
     <button class="ibtn" id="btnSound" title="Звук"></button>
     <input id="vol" type="range" min="0" max="1" step="0.05" title="Громкость">
     <label class="chk" title="Музыка в меню"><input type="checkbox" id="chkMusic"> Музыка</label>
+    <label class="chk" title="Ветер, чайки и тихая музыка во время партии"><input type="checkbox" id="chkAmb"> Фон</label>
+    <label class="chk" title="Для теста: почти без частиц и тряски"><input type="checkbox" id="chkCalm"> Меньше анимаций</label>
     <label class="chk" title="Отключает озвучку the knight / bishop / rook / queen"><input type="checkbox" id="chkVoices"> Убрать звук фигур</label>
   </div>
 </div>
@@ -33,6 +36,7 @@
 
 <!-- КОМНАТА -->
 <main id="room" class="screen hidden">
+  <aside id="eco"></aside>
   <section id="left">
     <div class="pcard" id="cardTop"></div>
     <div id="boardWrap">
@@ -58,21 +62,28 @@
     <nav id="tabs">
       <button data-tab="game" class="on"><span data-icon="board"></span>Игра</button>
       <button data-tab="players"><span data-icon="users"></span>Игроки</button>
-      <button data-tab="chat"><span data-icon="chat"></span>Чат<i id="chatBadge" class="hidden"></i></button>
+      <button data-tab="moves" id="tabMoves"><span data-icon="book"></span><span id="tabMovesTxt">Ходы</span><i id="chatBadge" class="hidden"></i></button>
       <button data-tab="rules"><span data-icon="book"></span>Правила</button>
     </nav>
-    <div class="tab on" id="tab-game"></div>
-    <div class="tab" id="tab-players"></div>
-    <div class="tab" id="tab-chat">
-      <div id="chatList"></div>
-      <form id="chatForm"><input id="chatInput" maxlength="200" placeholder="Сообщение..." autocomplete="off"><button class="btn green sm">Отправить</button></form>
+    <div class="tab on" id="tab-game">
+      <div id="gameTop"></div>
+      <div id="gameMid">
+        <div class="movelist hidden" id="moveList"></div>
+        <div id="chatBox">
+          <div id="chatList"></div>
+          <form id="chatForm"><input id="chatInput" maxlength="200" placeholder="Сообщение..." autocomplete="off"><button class="btn green sm">Отправить</button></form>
+        </div>
+      </div>
+      <div id="gameNav"></div>
     </div>
+    <div class="tab" id="tab-players"></div>
     <div class="tab" id="tab-rules"></div>
   </aside>
 </main>
 
 <div id="modal" class="hidden"><div class="mbox" id="mbox"></div></div>
 <div id="toasts"></div>
+<div id="turnGlow"></div>
 <script type="module" src="/app.js"></script>
 </body>
 </html>

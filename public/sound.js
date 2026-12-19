@@ -7,14 +7,14 @@ const files = {};
 
 export async function initSound() {
   try { const list = await (await fetch('/api/sounds')).json(); for (const f of list) files[f.replace(/\.(mp3|wav|ogg)$/i, '')] = '/sounds/' + f; } catch { /* */ }
-  const unlock = () => { ensureCtx(); if (musicWanted) startMusic(); };
+  const unlock = () => { ensureCtx(); if (musicWanted) startMusic(); if (ambWanted) startAmbient(); };
   addEventListener('pointerdown', unlock); addEventListener('keydown', unlock);
 }
 function ensureCtx() {
   if (ctx) { if (ctx.state === 'suspended') ctx.resume(); return; }
   ctx = new (window.AudioContext || window.webkitAudioContext)();
   master = ctx.createGain(); master.gain.value = muted ? 0 : vol; master.connect(ctx.destination);
-  for (const [name, url] of Object.entries(files)) if (name !== 'menu-music') fetch(url).then(r => r.arrayBuffer()).then(b => ctx.decodeAudioData(b)).then(d => { buf[name] = d; }).catch(() => { });
+  for (const [name, url] of Object.entries(files)) if (!LOOPS.includes(name)) fetch(url).then(r => r.arrayBuffer()).then(b => ctx.decodeAudioData(b)).then(d => { buf[name] = d; }).catch(() => { });
 }
 export function play(name, gain = 1) {
   if (!ctx || muted || !buf[name]) return;
@@ -40,13 +40,41 @@ function fade(a, to, ms, done) {
   const step = () => { const k = Math.min(1, (performance.now() - t0) / ms); a.volume = from + (to - from) * k; if (k < 1) requestAnimationFrame(step); else done && done(); };
   step();
 }
+// ---------- фон во время партии: ветер и тихая музыка по кругу, изредка чайки ----------
+const LOOPS = ['menu-music', 'wind', 'game-music'];
+let ambOn = localStorage.getItem('ca.amb') !== '0', ambWanted = false, gullTimer = 0;
+const amb = {};
+const AMB_VOL = { wind: 0.22, 'game-music': 0.16 };
+export function ambient(on) {
+  ambWanted = on;
+  if (on) startAmbient(); else stopAmbient();
+}
+function startAmbient() {
+  if (!ambOn || muted || !ambWanted) return;
+  for (const name of ['wind', 'game-music']) {
+    if (!files[name]) continue;
+    let a = amb[name];
+    if (!a) { a = amb[name] = new Audio(files[name]); a.loop = true; a.volume = 0; }
+    if (a.paused) a.play().then(() => fade(a, AMB_VOL[name] * vol, 2000)).catch(() => { });
+  }
+  if (!gullTimer) {
+    const next = () => { gullTimer = setTimeout(() => { if (ambOn && ambWanted && !muted) playAny(['gulls', 'seagulls', 'gull'], 0.35); next(); }, 25000 + Math.random() * 35000); };
+    next();
+  }
+}
+function stopAmbient() {
+  for (const a of Object.values(amb)) if (!a.paused) fade(a, 0, 800, () => a.pause());
+  clearTimeout(gullTimer); gullTimer = 0;
+}
+export function setAmbient(on) { ambOn = on; localStorage.setItem('ca.amb', on ? '1' : '0'); if (on) startAmbient(); else stopAmbient(); }
 // ---------- настройки ----------
-export const soundState = () => ({ vol, muted, musicOn, noVoices });
+export const soundState = () => ({ vol, muted, musicOn, noVoices, ambOn });
 export function setNoVoices(v) { noVoices = v; localStorage.setItem('ca.novoice', v ? '1' : '0'); }
-export function setVolume(v) { vol = v; localStorage.setItem('ca.vol', v); if (master && !muted) master.gain.value = v; if (music && !music.paused) music.volume = 0.35 * v; }
+export function setVolume(v) { vol = v; localStorage.setItem('ca.vol', v); if (master && !muted) master.gain.value = v; if (music && !music.paused) music.volume = 0.35 * v; for (const [n, a] of Object.entries(amb)) if (!a.paused) a.volume = AMB_VOL[n] * v; }
 export function setMuted(m) {
   muted = m; localStorage.setItem('ca.mute', m ? '1' : '0');
   if (master) master.gain.value = m ? 0 : vol;
   if (m && music) music.pause(); else if (!m) startMusic();
+  if (m) stopAmbient(); else startAmbient();
 }
 export function setMusic(on) { musicOn = on; localStorage.setItem('ca.music', on ? '1' : '0'); if (!on && music) music.pause(); else startMusic(); }

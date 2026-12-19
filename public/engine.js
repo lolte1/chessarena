@@ -3,21 +3,23 @@
 
 export const CFG = {
   size: 20, startBlocks: 20, turnIncome: 3,
-  buy: [0, 10, 20, 30, 50],          // цена: -, конь, слон, ладья, ферзь
+  buy: [0, 10, 20, 30, 50, 5],       // цена: -, конь, слон, ладья, ферзь, пешка
   maxPieces: 6,                      // вместе с королём
-  pawnCost: 10, pawnUp: [10, 16, 24], pawnIncome: [2, 3, 4, 5], maxPawns: 4,
+  pawnCost: 10, pawnUp: [10, 16, 24], pawnIncome: [2, 3, 4, 5], maxPawns: 4,   // «pawns» в состоянии — это фермы
+  houseCost: 25, maxHouses: 3, housePawns: 2,                                    // дом: +2 к лимиту ферм
+  cityIncome: 3, cityKingDist: 6,                                                // города
   pawnReward: 5, kingLootShare: 0.5,
   wallCost: 8, maxWalls: 4, wallHp: 2,  // стены
   lakes: true,                          // озёра, каждый раз разные // награда за взятие
   doomTurns: 2,                      // сколько ходов живут фигуры после гибели короля
   shrink: true, shrinkStartRound: 8, shrinkEvery: 2, warnRounds: 3, minSize: 0,   // доска обваливается до конца
   siloCost: 30, maxSilos: 1, siloRange: 12, siloCooldown: 3, salvo: 4,   // ракетная станция
-  aaCost: 15, maxAA: 2, aaRadius: 2, aaCap: 3,                           // пушка ПВО
+  aaCost: 20, maxAA: 2, aaRadius: 2, aaTwoChance: 0.8,                           // пушка ПВО
   bagCost: 50, maxBags: 1, bagsPerGame: 2,                              // спальный мешок
   scorchRounds: 3,
-  fogLiftRound: 10, rtsMaxPawns: 10, rtsIncomeMul: 0.5,                  // режим RTS
+  fogLiftRound: 10, rtsMaxPawns: 10, rtsIncomeMul: 1,                  // режим RTS
 };
-export const STRUCT = { silo: { name: 'Ракетная станция', cost: 'siloCost', max: 'maxSilos' }, aa: { name: 'Пушка ПВО', cost: 'aaCost', max: 'maxAA' }, bag: { name: 'Спальный мешок', cost: 'bagCost', max: 'maxBags' } };
+export const STRUCT = { silo: { name: 'Ракетная станция', cost: 'siloCost', max: 'maxSilos' }, aa: { name: 'Пушка ПВО', cost: 'aaCost', max: 'maxAA' }, bag: { name: 'Спальный мешок', cost: 'bagCost', max: 'maxBags' }, house: { name: 'Дом', cost: 'houseCost', max: 'maxHouses' } };
 export const TEAM_NAMES = ['Синие', 'Красные'];
 export const TEAM_COLORS = ['#3e8ed0', '#e5484d'];
 export const MODES = {
@@ -25,11 +27,12 @@ export const MODES = {
   blitz: { name: 'Блиц', base: 60000, inc: 2000, label: '1 мин | +2', low: 15000 },
   rapid: { name: 'Рапид', base: 90000, inc: 3000, label: '1,5 мин | +3', low: 20000 },
 };
-export const KINDS = ['king', 'knight', 'bishop', 'rook', 'queen'];
-export const PIECE_NAMES = ['Король', 'Конь', 'Слон', 'Ладья', 'Ферзь'];
-export const PIECE_ACC = ['короля', 'коня', 'слона', 'ладью', 'ферзя'];
-export const PIECE_SAN = ['Кр', 'К', 'С', 'Л', 'Ф'];
-export const VALUE = [100, 3, 3, 5, 9];
+export const KINDS = ['king', 'knight', 'bishop', 'rook', 'queen', 'pawn'];
+export const PIECE_NAMES = ['Король', 'Конь', 'Слон', 'Ладья', 'Ферзь', 'Пешка'];
+export const PIECE_ACC = ['короля', 'коня', 'слона', 'ладью', 'ферзя', 'пешку'];
+export const PIECE_SAN = ['Кр', 'К', 'С', 'Л', 'Ф', 'п'];
+export const VALUE = [100, 3, 3, 5, 9, 1];
+export const DIR4 = [[0, -1], [1, 0], [0, 1], [-1, 0]];
 export const DIR8 = [[0, -1], [1, -1], [1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1]];
 const KNIGHT = [[1, -2], [2, -1], [2, 1], [1, 2], [-1, 2], [-2, 1], [-2, -1], [-1, -2]];
 const FILES = 'abcdefghijklmnopqrstuvwxyz';
@@ -54,7 +57,13 @@ export const kingOf = (S, id) => S.pieces.find(o => o.owner === id && o.kind ===
 export const pawnsOf = (S, id) => S.pawns.filter(w => w.owner === id);
 export const ringOf = (S, x, y) => Math.min(x, y, S.size - 1 - x, S.size - 1 - y);
 export const pawnIncomeOf = (S, w) => S.cfg.pawnIncome[w.level - 1] * (S.rts ? S.cfg.rtsIncomeMul : 1);
-export const incomeOf = (S, id) => S.cfg.turnIncome + pawnsOf(S, id).reduce((a, w) => a + pawnIncomeOf(S, w), 0);
+export const farmIncome = (S, id) => pawnsOf(S, id).reduce((a, w) => a + pawnIncomeOf(S, w), 0);
+export const citiesOf = (S, id) => (S.cities || []).filter(c => c.owner === id);
+/** Доход от ферм выбывших союзников (50%), который получает этот игрок. */
+export const inheritOf = (S, id) => S.teams ? S.players.filter(q => !q.alive && q.heir === id).reduce((a, q) => a + farmIncome(S, q.id) * 0.5, 0) : 0;
+export const incomeOf = (S, id) => S.cfg.turnIncome + farmIncome(S, id) + citiesOf(S, id).length * S.cfg.cityIncome + inheritOf(S, id);
+/** Сколько ферм можно поставить: база + 2 за каждый дом. */
+export const farmCap = (S, id) => S.cfg.maxPawns + structsOf(S, id, 'house').length * S.cfg.housePawns;
 export const wallAt = (S, x, y) => (S.walls || []).find(w => w.x === x && w.y === y);
 export const wallsOf = (S, id) => (S.walls || []).filter(w => w.owner === id);
 export const isWater = (S, x, y) => inGrid(S, x, y) && S.cells[y * S.size + x] === 2;
@@ -102,7 +111,44 @@ export function newGame(infos, opts = {}, seed = Date.now()) {
     S.pieces.push({ id: S.nid++, owner: id, kind: 0, x, y });
   });
   if (cfg.lakes) makeLakes(S, rnd);
+  makeCities(S, rnd);
   return S;
+}
+
+/** Города: 3–4 штуки, не ближе 6 клеток к королям и 5 клеток друг к другу, вокруг суша. Клетка города — 3 (по ней не ходят). */
+function makeCities(S, rnd) {
+  const n = S.size, kings = S.pieces.filter(o => o.kind === 0), want = 3 + (rnd() < 0.5 ? 1 : 0);
+  S.cities = [];
+  for (let minD = 5; minD >= 3 && S.cities.length < want; minD--) {
+    for (let tries = 0; tries < 400 && S.cities.length < want; tries++) {
+      const x = 2 + Math.floor(rnd() * (n - 4)), y = 2 + Math.floor(rnd() * (n - 4));
+      if (kings.some(k => cheb([k.x, k.y], [x, y]) < S.cfg.cityKingDist)) continue;
+      if (S.cities.some(c => cheb([c.x, c.y], [x, y]) < minD)) continue;
+      let ok = true;
+      for (let dy = -1; dy <= 1 && ok; dy++) for (let dx = -1; dx <= 1; dx++) if (S.cells[(y + dy) * n + x + dx] !== 1) { ok = false; break; }
+      if (!ok) continue;
+      S.cells[y * n + x] = 3;
+      S.cities.push({ id: S.nid++, x, y, owner: null });
+    }
+  }
+}
+export const cityZone = (S, c) => { const out = []; for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) if ((dx || dy) && inGrid(S, c.x + dx, c.y + dy)) out.push([c.x + dx, c.y + dy]); return out; };
+/** Кто держит город: у кого в зоне 3×3 больше фигур. При равенстве или пустой зоне владелец не меняется. */
+function updateCities(S, ev) {
+  for (const c of S.cities || []) {
+    if (!S.cells[c.y * S.size + c.x]) { if (c.owner) c.owner = null; continue; }
+    const cnt = {};
+    for (const o of S.pieces) if (Math.abs(o.x - c.x) <= 1 && Math.abs(o.y - c.y) <= 1) cnt[o.owner] = (cnt[o.owner] || 0) + 1;
+    const ranked = Object.entries(cnt).sort((a, b) => b[1] - a[1]);
+    if (!ranked.length) continue;
+    const [best, bn] = ranked[0];
+    if (ranked[1] && ranked[1][1] === bn) continue;
+    if (best === c.owner) continue;
+    if (c.owner && (cnt[c.owner] || 0) >= bn) continue;
+    const prev = c.owner; c.owner = best;
+    ev.push({ type: 'city', city: c.id, x: c.x, y: c.y, owner: best, prev });
+    S.log.push({ round: S.round, id: best, san: `🏙 ${sq(c.x, c.y, S.size)}`, kind: 'city', sqs: [[c.x, c.y]] });
+  }
 }
 
 /** Озёра: несколько «клякс» воды. Не в центре, не у королей, доска остаётся связной. */
@@ -149,23 +195,31 @@ export function legalMoves(S, pc) {
   };
   if (pc.kind === 0) { for (const [dx, dy] of DIR8) tryAt(pc.x + dx, pc.y + dy); return out; }
   if (pc.kind === 1) { for (const [dx, dy] of KNIGHT) tryAt(pc.x + dx, pc.y + dy); return out; }
+  if (pc.kind === 5) return pawnPieceMoves(S, pc);
   const dirs = DIR8.filter((_, i) => pc.kind === 4 || (pc.kind === 2 ? i % 2 === 1 : i % 2 === 0));
   for (const [dx, dy] of dirs) { let x = pc.x + dx, y = pc.y + dy; while (tryAt(x, y) === 'go') { x += dx; y += dy; } }
   return out;
 }
-/** Ходы пешки: вперёд на 1 клетку (первый ход — до 2), взятие по диагонали вперёд. «Вперёд» — от старта игрока к центру, не меняется. */
-export function pawnMoves(S, w) {
-  const p = player(S, w.owner), out = [];
-  if (!p) return out;
-  const [fx, fy] = DIR8[p.fwd ?? 0];
-  if (empty(S, w.x + fx, w.y + fy)) {
-    out.push([w.x + fx, w.y + fy, false]);
-    if (!w.moved && empty(S, w.x + 2 * fx, w.y + 2 * fy)) out.push([w.x + 2 * fx, w.y + 2 * fy, false]);
+/** Направления пешки: до первого хода — все 4 стороны, потом только то, куда она пошла. */
+export const pawnDirs = pc => pc.dir == null ? DIR4 : [DIR4[pc.dir]];
+/** Пешка-фигура: вперёд на 1 (первый ход — до 2), бьёт по диагонали вперёд. */
+function pawnPieceMoves(S, pc) {
+  const out = [], seen = new Set();
+  for (const [fx, fy] of pawnDirs(pc)) {
+    if (empty(S, pc.x + fx, pc.y + fy)) {
+      out.push([pc.x + fx, pc.y + fy, false]);
+      if (!pc.moved && empty(S, pc.x + 2 * fx, pc.y + 2 * fy)) out.push([pc.x + 2 * fx, pc.y + 2 * fy, false]);
+    }
+    for (const [dx, dy] of fx === 0 ? [[-1, fy], [1, fy]] : [[fx, -1], [fx, 1]]) {
+      const x = pc.x + dx, y = pc.y + dy, k = x + ',' + y;
+      if (seen.has(k) || !cellOn(S, x, y)) continue; seen.add(k);
+      const o = ownerAt(S, x, y); if (o !== undefined && !ally(S, o, pc.owner)) out.push([x, y, true]);
+    }
   }
-  const diag = fx === 0 ? [[-1, fy], [1, fy]] : [[fx, -1], [fx, 1]];
-  for (const [dx, dy] of diag) { const x = w.x + dx, y = w.y + dy; if (!cellOn(S, x, y)) continue; const o = ownerAt(S, x, y); if (o !== undefined && !ally(S, o, w.owner)) out.push([x, y, true]); }
   return out;
 }
+/** Куда «смотрит» пешка после хода (dx, dy). Диагональное взятие до первого хода задаёт направление по вертикали. */
+function pawnDirAfter(dx, dy) { if (dy !== 0) return dy < 0 ? 0 : 2; return dx > 0 ? 1 : 3; }
 /** Вилка конём: бьёт короля соперника и его ладью/слона/ферзя, а взять коня этот соперник не может. Возвращает id соперника. */
 export function knightFork(S, pc) {
   if (pc.kind !== 1) return null;
@@ -175,7 +229,7 @@ export function knightFork(S, pc) {
     const mine = att.filter(q => q.owner === o);
     if (!mine.some(q => q.kind === 0) || !mine.some(q => q.kind >= 2) || !player(S, o)?.king) continue;
     const hits = ([x, y, c]) => c && x === pc.x && y === pc.y;
-    const canTake = piecesOf(S, o).some(q => legalMoves(S, q).some(hits)) || pawnsOf(S, o).some(w => pawnMoves(S, w).some(hits));
+    const canTake = piecesOf(S, o).some(q => legalMoves(S, q).some(hits));
     if (!canTake) return o;
   }
   return null;
@@ -185,7 +239,6 @@ export function attackedBy(S, target, by) {
   if (!target) return false;
   const hits = ([x, y, c]) => c && x === target.x && y === target.y;
   for (const o of S.pieces) if (!ally(S, o.owner, target.owner) && (!by || o.owner === by) && legalMoves(S, o).some(hits)) return true;
-  for (const w of S.pawns) if (!ally(S, w.owner, target.owner) && (!by || w.owner === by) && pawnMoves(S, w).some(hits)) return true;
   return false;
 }
 /** Клетки 3×3 вокруг точки удара. */
@@ -219,13 +272,13 @@ export function buildTargets(S, pid) {
   return [...set.values()];
 }
 export const pawnUpCost = (S, w) => S.cfg.pawnUp[w.level - 1];
-export function canBuy(S, pid, kind) {
+export function canBuy(S, pid, kind, coins) {
   const p = player(S, pid);
-  return !!p && p.king && kind >= 1 && kind <= 4 && p.blocks >= S.cfg.buy[kind] && piecesOf(S, pid).length < S.cfg.maxPieces && buyTargets(S, pid).length > 0;
+  return !!p && p.king && kind >= 1 && kind <= 5 && (coins ?? p.blocks) >= S.cfg.buy[kind] && piecesOf(S, pid).length < S.cfg.maxPieces && buyTargets(S, pid).length > 0;
 }
 export function canBuild(S, pid) {
   const p = player(S, pid);
-  return !!p && p.king && p.blocks >= S.cfg.pawnCost && pawnsOf(S, pid).length < S.cfg.maxPawns && buildTargets(S, pid).length > 0;
+  return !!p && p.king && p.blocks >= S.cfg.pawnCost && pawnsOf(S, pid).length < farmCap(S, pid) && buildTargets(S, pid).length > 0;
 }
 
 // ---------- ход ----------
@@ -247,8 +300,9 @@ export function act(S, id, a) {
       if (m[2] && hitWall(S, a.x, a.y, p, ev, { piece: pc.id, kind: pc.kind, from })) { san = `${PIECE_SAN[pc.kind]} ⚒ ${sq(a.x, a.y, n)}`; sqs = [from, [a.x, a.y]]; break; }
       let cap = null;
       if (m[2]) cap = capture(S, a.x, a.y, p, ev, true);
+      if (pc.kind === 5) { if (pc.dir == null) pc.dir = pawnDirAfter(a.x - pc.x, a.y - pc.y); pc.moved = true; }
       pc.x = a.x; pc.y = a.y;
-      ev.splice(ev.length - (cap ? cap.events : 0), 0, { type: 'move', id, piece: pc.id, kind: pc.kind, from, to: [a.x, a.y], cap: cap ? cap.info : null });
+      ev.splice(ev.length - (cap ? cap.events : 0), 0, { type: 'move', id, piece: pc.id, kind: pc.kind, from, to: [a.x, a.y], cap: cap ? cap.info : null, dir: pc.dir });
       san = `${PIECE_SAN[pc.kind]} ${cap ? '× ' : ''}${sq(a.x, a.y, n)}`; sqs = [from, [a.x, a.y]];
       if (cap && cap.info.what === 'piece' && cap.info.kind === 0) san += ' ✝';
       pc.brilliant = false;
@@ -259,26 +313,10 @@ export function act(S, id, a) {
       checkWin(S, ev);
       break;
     }
-    case 'pawn_move': {
-      const w = S.pawns.find(o => o.id === a.pawn && o.owner === id);
-      if (!w) return { ok: false, err: 'Это не твоя пешка' };
-      const m = pawnMoves(S, w).find(([x, y]) => x === a.x && y === a.y);
-      if (!m) return { ok: false, err: 'Пешка ходит только вперёд, а бьёт по диагонали' };
-      const from = [w.x, w.y];
-      if (m[2] && hitWall(S, a.x, a.y, p, ev, { pawn: w.id, from })) { san = `п ⚒ ${sq(a.x, a.y, n)}`; sqs = [from, [a.x, a.y]]; break; }
-      let cap = null;
-      if (m[2]) cap = capture(S, a.x, a.y, p, ev, true);
-      w.x = a.x; w.y = a.y; w.moved = true;
-      ev.splice(ev.length - (cap ? cap.events : 0), 0, { type: 'pawn_move', id, pawn: w.id, from, to: [a.x, a.y], cap: cap ? cap.info : null });
-      san = `п ${cap ? '× ' : ''}${sq(a.x, a.y, n)}`; sqs = [from, [a.x, a.y]];
-      if (cap && cap.info.what === 'piece' && cap.info.kind === 0) san += ' ✝';
-      checkWin(S, ev);
-      break;
-    }
     case 'buy': {
       const kind = +a.kind;
       if (!p.king) return { ok: false, err: 'Без короля покупать нельзя' };
-      if (!(kind >= 1 && kind <= 4)) return { ok: false, err: 'Неизвестная фигура' };
+      if (!(kind >= 1 && kind <= 5)) return { ok: false, err: 'Неизвестная фигура' };
       if (p.blocks < cfg.buy[kind]) return { ok: false, err: 'Не хватает монет' };
       if (piecesOf(S, id).length >= cfg.maxPieces) return { ok: false, err: `Не больше ${cfg.maxPieces} фигур` };
       if (!buyTargets(S, id).some(([x, y]) => x === a.x && y === a.y)) return { ok: false, err: 'Фигура появляется только рядом с королём' };
@@ -291,40 +329,28 @@ export function act(S, id, a) {
     }
     case 'build': {
       if (!p.king) return { ok: false, err: 'Без короля строить нельзя' };
-      if (p.blocks < cfg.pawnCost) return { ok: false, err: 'Не хватает монет на пешку' };
-      if (pawnsOf(S, id).length >= cfg.maxPawns) return { ok: false, err: `Не больше ${cfg.maxPawns} пешек` };
-      if (!buildTargets(S, id).some(([x, y]) => x === a.x && y === a.y)) return { ok: false, err: 'Пешку ставят рядом со своей фигурой' };
+      if (p.blocks < cfg.pawnCost) return { ok: false, err: 'Не хватает монет на ферму' };
+      if (pawnsOf(S, id).length >= farmCap(S, id)) return { ok: false, err: `Не больше ${farmCap(S, id)} ферм — построй дом, чтобы ставить больше` };
+      if (!buildTargets(S, id).some(([x, y]) => x === a.x && y === a.y)) return { ok: false, err: 'Ферму ставят рядом со своей фигурой' };
       p.blocks -= cfg.pawnCost; p.stats.built++;
       const w = { id: S.nid++, owner: id, x: a.x, y: a.y, level: 1 };
       S.pawns.push(w);
       ev.push({ type: 'build', id, pawn: { ...w }, blocks: p.blocks });
-      san = `п ${sq(a.x, a.y, n)}`; sqs = [[a.x, a.y]];
-      break;
-    }
-    case 'wall': {
-      if (!p.king) return { ok: false, err: 'Без короля строить нельзя' };
-      if (p.blocks < cfg.wallCost) return { ok: false, err: 'Не хватает монет на стену' };
-      if (wallsOf(S, id).length >= cfg.maxWalls) return { ok: false, err: `Не больше ${cfg.maxWalls} стен` };
-      if (!buildTargets(S, id).some(([x, y]) => x === a.x && y === a.y)) return { ok: false, err: 'Стену ставят рядом со своей фигурой' };
-      p.blocks -= cfg.wallCost;
-      const w = { id: S.nid++, owner: id, x: a.x, y: a.y, hp: cfg.wallHp };
-      S.walls.push(w);
-      ev.push({ type: 'wall', id, wall: { ...w }, blocks: p.blocks });
-      san = `▦ ${sq(a.x, a.y, n)}`; sqs = [[a.x, a.y]];
+      san = `ферма ${sq(a.x, a.y, n)}`; sqs = [[a.x, a.y]];
       break;
     }
     case 'upgrade_pawn': {
       const w = S.pawns.find(o => o.id === a.pawn && o.owner === id);
-      if (!w) return { ok: false, err: 'Это не твоя пешка' };
-      if (w.level >= 4) return { ok: false, err: 'Пешка уже максимального уровня' };
+      if (!w) return { ok: false, err: 'Это не твоя ферма' };
+      if (w.level >= 4) return { ok: false, err: 'Ферма уже максимального уровня' };
       const cost = pawnUpCost(S, w);
       if (p.blocks < cost) return { ok: false, err: 'Не хватает монет' };
       p.blocks -= cost; w.level++;
       ev.push({ type: 'pawn_up', id, pawn: w.id, level: w.level, x: w.x, y: w.y, blocks: p.blocks });
-      san = `п ${sq(w.x, w.y, n)} ↑${w.level}`; sqs = [[w.x, w.y]];
+      san = `ферма ${sq(w.x, w.y, n)} ↑${w.level}`; sqs = [[w.x, w.y]];
       break;
     }
-    case 'silo': case 'aa': case 'bag': {
+    case 'silo': case 'aa': case 'bag': case 'house': {
       const d = STRUCT[a.type];
       if (a.type === 'bag' && bagsLeft(S, id) <= 0) return { ok: false, err: `За партию можно поставить только ${cfg.bagsPerGame} мешка` };
       if (!p.king) return { ok: false, err: 'Без короля строить нельзя' };
@@ -336,7 +362,7 @@ export function act(S, id, a) {
       if (a.type === 'bag') p.bags = (p.bags || 0) + 1;
       S.structs.push(st);
       ev.push({ type: 'struct', id, struct: { ...st }, blocks: p.blocks });
-      san = `${{ silo: '🚀', aa: 'ПВО', bag: 'мешок' }[a.type]} ${sq(a.x, a.y, n)}`; sqs = [[a.x, a.y]];
+      san = `${{ silo: '🚀', aa: 'ПВО', bag: 'мешок', house: 'дом' }[a.type]} ${sq(a.x, a.y, n)}`; sqs = [[a.x, a.y]];
       break;
     }
     case 'launch': {
@@ -359,6 +385,7 @@ export function act(S, id, a) {
     if (checked.length) { san += '+'; ev.push({ type: 'check', id, kings: checked.map(q => ({ id: q.id, x: kingOf(S, q.id).x, y: kingOf(S, q.id).y })) }); }
   }
   S.log.push({ round: S.round, id, san, kind: a.type, sqs });
+  if (!S.over) updateCities(S, ev);
   if (!S.over) endTurn(S, ev, p);
   return { ok: true, events: ev };
 }
@@ -431,12 +458,12 @@ function kingDown(S, victim, by, ev, cause) {
   if (!victim.king) return;
   if (respawn(S, victim, by, ev)) return;
   (S._fallen ||= []).push(victim.id);
-  victim.king = false; victim.doom = 1; victim.cause = cause;
+  victim.king = false; victim.cause = cause;
   victim.place = withKing(S).length + 1;
   if (by) by.kills++;
   ev.push({ type: 'king_down', id: victim.id, by: by ? by.id : null, cause, place: victim.place });
   S.log.push({ round: S.round, id: victim.id, san: 'король пал', kind: 'kill', by: by ? by.id : null, sqs: [] });
-  if (!piecesOf(S, victim.id).length) eliminate(S, victim.id, cause, ev);
+  eliminate(S, victim.id, cause, ev);   // армия сразу исчезает; в командном режиме фермы остаются
 }
 
 /** Игрок покидает доску: все его фигуры и пешки исчезают. */
@@ -444,14 +471,26 @@ function eliminate(S, id, cause, ev, delay = 0) {
   const p = player(S, id);
   if (!p || !p.alive) return;
   if (p.king) { p.king = false; p.place = withKing(S).length + 1; p.cause = cause; S.log.push({ round: S.round, id, san: { time: 'время вышло', left: 'сдался' }[cause] || 'выбыл', kind: 'kill', sqs: [] }); }
-  p.alive = false; p.doom = 3;
-  const pieces = piecesOf(S, id).map(o => ({ id: o.id, x: o.x, y: o.y, kind: o.kind })), pawns = pawnsOf(S, id).map(w => ({ id: w.id, x: w.x, y: w.y }));
+  p.alive = false;
+  const keepFarms = !!S.teams;
+  const pieces = piecesOf(S, id).map(o => ({ id: o.id, x: o.x, y: o.y, kind: o.kind })), pawns = keepFarms ? [] : pawnsOf(S, id).map(w => ({ id: w.id, x: w.x, y: w.y }));
   const walls = wallsOf(S, id).map(w => ({ id: w.id, x: w.x, y: w.y })), structs = structsOf(S, id).map(w => ({ id: w.id, x: w.x, y: w.y }));
-  S.pieces = S.pieces.filter(o => o.owner !== id); S.pawns = S.pawns.filter(w => w.owner !== id); S.walls = S.walls.filter(w => w.owner !== id);
+  S.pieces = S.pieces.filter(o => o.owner !== id); if (!keepFarms) S.pawns = S.pawns.filter(w => w.owner !== id); S.walls = S.walls.filter(w => w.owner !== id);
+  for (const c of S.cities || []) if (c.owner === id) c.owner = null;
+  if (keepFarms) pickHeirs(S);
   S.structs = S.structs.filter(w => w.owner !== id); S.strikes = S.strikes.filter(w => w.owner !== id); delete S.mem[id];
   ev.push({ type: 'dissolve', id, pieces, pawns, walls, structs, delay, cause });
 }
 
+/** Фермы выбывших союзников: 50% их дохода получает живой союзник с наименьшим числом монет. */
+function pickHeirs(S) {
+  if (!S.teams) return;
+  for (const d of S.players) {
+    if (d.alive) continue;
+    const heirs = S.players.filter(q => q.alive && q.team === d.team).sort((a, b) => a.blocks - b.blocks);
+    d.heir = heirs.length ? heirs[0].id : null;
+  }
+}
 function checkWin(S, ev) {
   if (S.over) return;
   let k = withKing(S);
@@ -490,11 +529,6 @@ export function resign(S, id, cause = 'time') {
 
 function endTurn(S, ev, actor) {
   if (actor) actor.turns = (actor.turns || 0) + 1;
-  // «серые» фигуры: после каждого своего хода темнеют, после второго — исчезают
-  if (actor && actor.alive && actor.doom > 0) {
-    if (actor.doom >= S.cfg.doomTurns) eliminate(S, actor.id, actor.cause || 'captured', ev, 1500);
-    else { actor.doom++; ev.push({ type: 'doom', id: actor.id, doom: actor.doom }); }
-  }
   S.turnNo++;
   for (let guard = 0; guard < 200 && !S.over; guard++) {
     if (!living(S).length) return;
@@ -510,6 +544,7 @@ function endTurn(S, ev, actor) {
 function processRound(S, ev) {
   const cfg = S.cfg; S._fallen = [];
   S.scorch = (S.scorch || []).filter(o => o.until > S.round);
+  pickHeirs(S);
   ev.push({ type: 'round', round: S.round, fogOff: S.rts && S.round === cfg.fogLiftRound });
   for (const w of S.warn.filter(o => o.dropRound <= S.round)) {
     const cells = [];
@@ -523,6 +558,7 @@ function processRound(S, ev) {
     for (const p of living(S)) if (!piecesOf(S, p.id).length) eliminate(S, p.id, p.cause || 'void', ev);
     checkWin(S, ev);
     if (S.over) return;
+    updateCities(S, ev);
   }
   S.warn = S.warn.filter(o => o.dropRound > S.round);
   if (cfg.shrink && S.round >= cfg.shrinkStartRound && (S.round - cfg.shrinkStartRound) % cfg.shrinkEvery === 0 && S.nextRing < S.ringsTotal) {
@@ -544,6 +580,9 @@ export function beginTurn(S, ev) {
     if (S.over || !p.alive) return;
   }
   const pawns = pawnsOf(S, p.id).map(w => ({ id: w.id, x: w.x, y: w.y, amount: pawnIncomeOf(S, w) }));
+  // фермы выбывших союзников приносят половину дохода
+  for (const d of S.players) if (!d.alive && d.heir === p.id) for (const w of pawnsOf(S, d.id)) pawns.push({ id: w.id, x: w.x, y: w.y, amount: pawnIncomeOf(S, w) * 0.5, inherit: true });
+  for (const c of citiesOf(S, p.id)) pawns.push({ city: c.id, x: c.x, y: c.y, amount: cfg.cityIncome });
   const pawnSum = pawns.reduce((a, w) => a + w.amount, 0);
   p.frac = (p.frac || 0) + pawnSum;
   const whole = Math.floor(p.frac + 1e-9); p.frac -= whole;
@@ -564,14 +603,18 @@ function resolveStrike(S, st, ev) {
   const cfg = S.cfg, owner = player(S, st.owner), area = strikeArea(S, st.x, st.y);
   const cells = []; const pool = [...area];
   for (let i = 0; i < cfg.salvo; i++) { if (!pool.length) pool.push(...area); cells.push(pool.splice(Math.floor(rand(S) * pool.length), 1)[0]); }
-  // ПВО врагов: каждая пушка сбивает до aaCap ракет, чей путь проходит через её зону 5×5
-  const guns = (S.structs || []).filter(o => o.type === 'aa' && !ally(S, o.owner, st.owner)).map(o => ({ o, left: cfg.aaCap }));
+  // ПВО врагов: пушка, над зоной которой летят ракеты, бросает кубик: «1» — собьёт одну ракету, иначе две (80%)
+  const inZone = (g, x, y) => Math.abs(x - g.x) <= cfg.aaRadius + 0.5 && Math.abs(y - g.y) <= cfg.aaRadius + 0.5 && Math.hypot(x - st.from[0], y - st.from[1]) > 0.6;
+  const rolls = [];
+  const guns = (S.structs || []).filter(o => o.type === 'aa' && !ally(S, o.owner, st.owner))
+    .filter(o => cells.some(to => pathPoints(st.from, to).some(([x, y]) => inZone(o, x, y))))
+    .map(o => { const two = rand(S) < cfg.aaTwoChance, face = two ? 2 + Math.floor(rand(S) * 5) : 1; rolls.push({ aa: o.id, aaPos: [o.x, o.y], owner: o.owner, face, cap: two ? 2 : 1 }); return { o, left: two ? 2 : 1 }; });
   const missiles = cells.map(to => {
     const pts = pathPoints(st.from, to);
     let pick = null;
     for (const g of guns) {
       if (!g.left) continue;
-      const hit = pts.find(([x, y]) => Math.abs(x - g.o.x) <= cfg.aaRadius + 0.5 && Math.abs(y - g.o.y) <= cfg.aaRadius + 0.5 && Math.hypot(x - st.from[0], y - st.from[1]) > 0.6);
+      const hit = pts.find(([x, y]) => inZone(g.o, x, y));
       if (hit && (!pick || hit[2] < pick.pt[2])) pick = { g, pt: hit };
     }
     if (!pick) return { to, hit: true };
@@ -582,7 +625,7 @@ function resolveStrike(S, st, ev) {
     const crash = passed.length ? passed[Math.floor(rand(S) * passed.length)] : [Math.round(pick.pt[0]), Math.round(pick.pt[1])];
     return { to, hit: false, aa: pick.g.o.id, aaOwner: pick.g.o.owner, aaPos: [pick.g.o.x, pick.g.o.y], at: [+pick.pt[0].toFixed(2), +pick.pt[1].toFixed(2)], t: +pick.pt[2].toFixed(3), crash };
   });
-  ev.push({ type: 'strike', id: st.owner, strike: st.id, from: st.from, x: st.x, y: st.y, missiles });
+  ev.push({ type: 'strike', id: st.owner, strike: st.id, from: st.from, x: st.x, y: st.y, missiles, rolls });
   const until = S.round + cfg.scorchRounds;
   const burn = (x, y) => { if (!S.cells[y * S.size + x]) return; S.scorch = (S.scorch || []).filter(o => o.x !== x || o.y !== y); S.scorch.push({ x, y, until }); };
   for (const m of missiles) if (!m.hit) burn(...m.crash);
@@ -626,15 +669,13 @@ export function visionOf(S, pid) {
   for (const pc of piecesOf(S, pid)) {
     around(pc.x, pc.y);
     if (pc.kind === 1) for (const [dx, dy] of KNIGHT) add(pc.x + dx, pc.y + dy);
+    else if (pc.kind === 5) { for (const [fx, fy] of pawnDirs(pc)) add(pc.x + 2 * fx, pc.y + 2 * fy); }
     else if (pc.kind >= 2) {
       const dirs = DIR8.filter((_, i) => pc.kind === 4 || (pc.kind === 2 ? i % 2 === 1 : i % 2 === 0));
       for (const [dx, dy] of dirs) { let x = pc.x + dx, y = pc.y + dy; while (inGrid(S, x, y)) { add(x, y); if (!empty(S, x, y)) break; x += dx; y += dy; } }
     }
   }
-  for (const w of pawnsOf(S, pid)) {
-    around(w.x, w.y);
-    const [fx, fy] = DIR8[player(S, pid)?.fwd ?? 0]; add(w.x + 2 * fx, w.y + 2 * fy);
-  }
+  for (const w of pawnsOf(S, pid)) around(w.x, w.y);
   for (const o of structsOf(S, pid)) around(o.x, o.y, o.type === 'aa' ? S.cfg.aaRadius : 1);
   for (const o of wallsOf(S, pid)) add(o.x, o.y);
   return set;
@@ -685,10 +726,11 @@ export function eventsFor(S, pid, ev, vis) {
       case 'pawn_up': case 'brilliant': if (mine(e.id) || seen([e.x, e.y])) out.push(mine(e.id) ? e : { ...e, blocks: undefined }); break;
       case 'wall_hit': if (mine(e.id) || seen([e.x, e.y])) out.push(mine(e.id) || seen(e.from) ? e : { ...e, from: null }); break;
       case 'income': case 'give': if (mine(e.id)) out.push(e); break;
+      case 'city': out.push(e); break;
       case 'respawn': out.push(mine(e.id) || seen([e.piece.x, e.piece.y]) ? e : { ...e, piece: null }); break;
       case 'check': { const k = e.kings.filter(q => mine(q.id) || seen([q.x, q.y])); if (k.length) out.push({ ...e, kings: k }); break; }
       case 'launch': out.push(mine(e.id) || seen(e.from) ? e : { ...e, from: null }); break;
-      case 'strike': out.push(mine(e.id) ? e : { ...e, from: seen(e.from) ? e.from : null, missiles: e.missiles.map(m => m.hit || seen(m.aaPos) || mine(m.aaOwner) ? m : { ...m, aaPos: null }) }); break;
+      case 'strike': out.push(mine(e.id) ? e : { ...e, from: seen(e.from) ? e.from : null, missiles: e.missiles.map(m => m.hit || seen(m.aaPos) || mine(m.aaOwner) ? m : { ...m, aaPos: null }), rolls: (e.rolls || []).filter(r => seen(r.aaPos) || mine(r.owner)) }); break;
       case 'dissolve': out.push(mine(e.id) ? e : { ...e, pieces: e.pieces.filter(o => seen([o.x, o.y])), pawns: e.pawns.filter(o => seen([o.x, o.y])), walls: (e.walls || []).filter(o => seen([o.x, o.y])), structs: (e.structs || []).filter(o => seen([o.x, o.y])) }); break;
       default: out.push(e);
     }
@@ -699,26 +741,27 @@ export function eventsFor(S, pid, ev, vis) {
 // ---------- длительность анимаций (одинаковая на сервере и в браузере) ----------
 export function eventDuration(e) {
   switch (e.type) {
-    case 'move': { const d = Math.max(Math.abs(e.to[0] - e.from[0]), Math.abs(e.to[1] - e.from[1])); return (e.kind === 1 ? 520 : Math.min(700, 260 + d * 45)); }
+    case 'move': { if (!e.from || !e.to) return 250; const d = Math.max(Math.abs(e.to[0] - e.from[0]), Math.abs(e.to[1] - e.from[1])); return (e.kind === 1 ? 380 : Math.min(500, 190 + d * 32)); }
     case 'pawn_move': return 380;
     case 'wall': return 480;
     case 'wall_hit': return 520;
-    case 'check': return 450;
-    case 'brilliant': return 900;
-    case 'captured': return e.what === 'piece' && e.kind === 0 ? 700 : 380;
-    case 'king_down': return 900;
-    case 'doom': return 250;
-    case 'dissolve': return (e.delay || 0) + 900;
-    case 'buy': return 750;
-    case 'build': return 520;
-    case 'pawn_up': return 560;
-    case 'income': return 550;
+    case 'check': return 350;
+    case 'brilliant': return 750;
+    case 'captured': return e.what === 'piece' && e.kind === 0 ? 550 : 280;
+    case 'king_down': return 700;
+    case 'doom': return 200;
+    case 'dissolve': return (e.delay || 0) + 750;
+    case 'buy': return 520;
+    case 'build': return 400;
+    case 'pawn_up': return 450;
+    case 'income': return 420;
+    case 'city': return 550;
     case 'ring_warn': return 700;
     case 'ring_drop': return 1400;
     case 'pass': case 'hidden_move': return 250;
-    case 'struct': return 600;
-    case 'launch': return 1500;
-    case 'strike': return 2300;
+    case 'struct': return 450;
+    case 'launch': return 550;
+    case 'strike': return (e.rolls && e.rolls.length ? 1100 : 0) + 2400;
     case 'give': return 700;
     case 'respawn': return 950;
     default: return 0;

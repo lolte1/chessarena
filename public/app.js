@@ -1,6 +1,6 @@
 import * as E from './engine.js';
 import { pieceSVG, pieceURL, loadPieces, badgeSVG, ICON, PIECE_KEYS, BADGES } from './pieces.js';
-import { initSound, play, playAny, menuMusic, soundState, setVolume, setMuted, setMusic, setNoVoices } from './sound.js';
+import { initSound, play, playAny, menuMusic, ambient, soundState, setVolume, setMuted, setMusic, setNoVoices, setAmbient } from './sound.js';
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -15,11 +15,11 @@ let ws = null, me = null, code = null, room = null, S = null;
 let clocks = {}, running = false, clockRef = 0, turnCur = null;
 let marks = [];
 let mode = null, sel = null, buyKind = 0, pending = false, dropTo = null, popEl = null;
-let calm = false;   // режим «меньше анимаций» убран из интерфейса
+let calm = localStorage.getItem('ca.calm') === '1';   // «меньше анимаций» — для теста
 let s = 38;
 const N = 20;
-const pcs = new Map(), pws = new Map(), lts = new Map(), wls = new Map(), sts = new Map();
-let aimAt = null, premove = null;   // премув: { t: 'pc'|'pw', id, x, y }
+const pcs = new Map(), pws = new Map(), lts = new Map(), wls = new Map(), sts = new Map(), cts = new Map();
+let aimAt = null, premove = null;   // премув: { t: 'pc', id, x, y } или { t: 'buy', kind, x, y }
 const canPlan = () => S && !S.over && myP()?.alive && !canAct();
 let Q = Promise.resolve();
 const enqueue = f => { Q = Q.then(f).catch(e => console.error(e)); };
@@ -44,6 +44,9 @@ function initTop() {
   $('vol').oninput = e => setVolume(+e.target.value);
   $('chkMusic').onchange = e => setMusic(e.target.checked);
   $('chkVoices').onchange = e => setNoVoices(e.target.checked);
+  $('chkAmb').checked = st.ambOn; $('chkAmb').onchange = e => setAmbient(e.target.checked);
+  $('chkCalm').checked = calm; $('chkCalm').onchange = e => { calm = e.target.checked; localStorage.setItem('ca.calm', calm ? '1' : '0'); document.body.classList.toggle('calm', calm); };
+  document.body.classList.toggle('calm', calm);
 }
 
 // ======================= ГЛАВНАЯ =======================
@@ -111,22 +114,23 @@ function onMsg(m) {
     case 'room': room = m; if (room.phase === 'lobby') { menuMusic(true); if (!S) showLobbyBanner(); } renderPanel(); renderCards(); renderPlayersTab(); break;
     case 'chatlog': $('chatList').innerHTML = ''; m.items.forEach(i => addChat(i, true)); break;
     case 'chat': addChat(m.item); break;
+    case 'emote': showEmote(m.id, m.e); break;
     case 'marks': marks = m.marks; renderMarks(m); break;
     case 'admin_ok': toast(m.msg); if (m.sqs) setTimeout(() => { for (const [x, y] of m.sqs) { const d = document.createElement('div'); d.className = 'hl flash'; d.style.transform = T(x, y); $('layerHl').appendChild(d); setTimeout(() => d.remove(), 1600); } }, 400); break;
     case 'error': pending = false; play('illegal'); toast(m.msg, 'err'); renderPanel(); break;
     case 'kicked': toast('Хозяин убрал тебя из комнаты', 'err'); code = null; history.pushState({}, '', '/'); route(); break;
     case 'start': enqueue(() => onStart(m)); break;
-    case 'state': enqueue(() => { S = m.state; clocks = m.clocks; running = m.running; clockRef = performance.now(); turnCur = running ? E.currentId(S) : null; menuMusic(false); hideBanner(); applyState(); }); break;
+    case 'state': enqueue(() => { S = m.state; clocks = m.clocks; running = m.running; clockRef = performance.now(); turnCur = running ? E.currentId(S) : null; menuMusic(false); ambient(!S.over); hideBanner(); applyState(); }); break;
     case 'events': enqueue(() => onEvents(m)); break;
     case 'turn': enqueue(() => onTurn(m)); break;
     case 'over': enqueue(() => onOver(m)); break;
-    case 'lobby': enqueue(() => { marks = []; renderMarks(); S = null; running = false; turnCur = null; clearBoard(); closeModal(); showLobbyBanner(); menuMusic(true); renderAll(); }); break;
+    case 'lobby': enqueue(() => { marks = []; renderMarks(); S = null; running = false; turnCur = null; clearBoard(); closeModal(); showLobbyBanner(); menuMusic(true); ambient(false); renderAll(); }); break;
   }
 }
 
 // ======================= РАЗМЕТКА ДОСКИ =======================
 function layout() {
-  const h = innerHeight - 48 - 28 - 2 * 56, w = innerWidth - 430 - 22 - 40;
+  const h = innerHeight - 48 - 28 - 2 * 56, w = innerWidth - 430 - 210 - 44 - 40;
   s = Math.max(22, Math.floor(Math.min(h, w) / N));
   $('board').style.setProperty('--s', s + 'px');
   const cv = $('fx'), dpr = devicePixelRatio || 1;
@@ -168,7 +172,7 @@ function updateView(instant) {
   w.style.setProperty('--k', nv.k);
   view = { ...nv, key };
 }
-const toGrid = (ev, rect) => { const wx = (ev.clientX - rect.left) / view.k + view.ox * s, wy = (ev.clientY - rect.top) / view.k + view.oy * s; return { wx, wy, gx: Math.floor(wx / s), gy: Math.floor(wy / s) }; };
+const toGrid = (ev, rect) => { const f = rect.width / (N * s) || 1, wx = (ev.clientX - rect.left) / f / view.k + view.ox * s, wy = (ev.clientY - rect.top) / f / view.k + view.oy * s; return { wx, wy, gx: Math.floor(wx / s), gy: Math.floor(wy / s) }; };
 const sqEl = (x, y) => $('squares').children[y * N + x];
 const T = (x, y) => `translate(${x * s}px,${y * s}px)`;
 
@@ -190,8 +194,14 @@ function updPiece(o, pc) {
   o.el.style.transform = T(pc.x, pc.y); o.el.style.zIndex = 10 + pc.y * 2;
   const p = E.player(S, pc.owner);
   o.el.classList.toggle('mine', pc.owner === me);
-  o.el.classList.toggle('doom1', p.doom === 1); o.el.classList.toggle('doom2', p.doom >= 2);
   o.el.querySelector('.nm').style.background = pc.owner === me ? '#4b6b2d' : '';
+  if (pc.kind === 5) {
+    let ar = o.el.querySelector('.parrow');
+    if (!ar) { ar = document.createElement('div'); ar.className = 'parrow'; o.el.appendChild(ar); }
+    const key = pc.dir == null ? 'all' : String(pc.dir);
+    if (ar.dataset.k !== key) { ar.dataset.k = key; ar.innerHTML = (pc.dir == null ? [0, 1, 2, 3] : [pc.dir]).map(d => `<i style="--d:${d * 90}deg"></i>`).join(''); }
+  }
+  void p;
   let bd = o.el.querySelector('.badge');
   if (pc.brilliant && !bd) { bd = document.createElement('div'); bd.className = 'badge'; bd.innerHTML = badgeSVG(4); o.el.appendChild(bd); }
   else if (!pc.brilliant && bd) bd.remove();
@@ -199,7 +209,7 @@ function updPiece(o, pc) {
 function makePawn(w) {
   const el = document.createElement('div');
   el.className = 'obj pw'; el.dataset.id = w.id;
-  el.innerHTML = `<div class="body">${pieceSVG('pawn', colorOf(w.owner))}</div><div class="badge"></div>`;
+  el.innerHTML = `<div class="body">${pieceSVG('farm', colorOf(w.owner))}</div><div class="badge"></div>`;
   el.addEventListener('pointerdown', onObjPointer);
   $('layerObj').appendChild(el);
   const o = { el, badge: el.querySelector('.badge'), level: 0, owner: w.owner, x: w.x, y: w.y };
@@ -212,7 +222,29 @@ function updPawn(o, w) {
   o.el.style.transform = T(w.x, w.y); o.el.style.zIndex = 9 + w.y * 2;
   const p = E.player(S, w.owner);
   o.el.classList.toggle('mine', w.owner === me);
-  o.el.classList.toggle('doom1', p.doom === 1); o.el.classList.toggle('doom2', p.doom >= 2);
+  o.el.classList.toggle('orphan', !p || !p.alive);   // ферма выбывшего союзника
+}
+// ---------- города ----------
+function makeCity(c) {
+  const el = document.createElement('div');
+  el.className = 'obj city'; el.dataset.cid = c.id;
+  el.innerHTML = '<div class="zone"></div><div class="body"></div><div class="flag"></div>';
+  $('layerObj').appendChild(el);
+  const o = { el, owner: undefined, x: c.x, y: c.y };
+  cts.set(c.id, o);
+  return o;
+}
+function updCity(o, c) {
+  o.el.style.transform = T(c.x, c.y); o.el.style.zIndex = 8 + c.y * 2;
+  if (o.owner !== c.owner) {
+    o.owner = c.owner;
+    const col = c.owner ? colorOf(c.owner) : '#e9e6df';
+    o.el.querySelector('.body').innerHTML = pieceSVG('city', col);
+    o.el.style.setProperty('--c', c.owner ? col : 'rgba(255,255,255,.55)');
+    o.el.classList.toggle('owned', !!c.owner); o.el.classList.toggle('mine', c.owner === me);
+    o.el.querySelector('.flag').textContent = c.owner ? `+${S.cfg.cityIncome}` : '';
+  }
+  o.el.classList.toggle('gone', !S.cells[c.y * N + c.x]);
 }
 function makeWall(w) {
   const el = document.createElement('div');
@@ -254,7 +286,7 @@ function placeAll() {
   renderHl(); renderHints();
 }
 function clearBoard() {
-  for (const m of [pcs, pws, lts, wls, sts]) { for (const o of m.values()) o.el.remove(); m.clear(); }
+  for (const m of [pcs, pws, lts, wls, sts, cts]) { for (const o of m.values()) o.el.remove(); m.clear(); }
   $('layerHl').innerHTML = ''; $('layerHint').innerHTML = ''; $('layerScorch').innerHTML = '';
   for (const c of $('squares').children) { c.classList.remove('void', 'warn', 'soon', 'water', 'fog'); c.querySelector('.cnt')?.remove(); }
   closePop();
@@ -268,7 +300,7 @@ function applyState() {
   $('board').classList.toggle('fogged', !!vis);
   for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
     const v = S.cells[y * N + x], el = sqEl(x, y), on = v === 1, r = E.ringOf(S, x, y);
-    el.classList.toggle('void', v === 0); el.classList.toggle('water', v === 2);
+    el.classList.toggle('void', v === 0); el.classList.toggle('water', v === 2); el.classList.toggle('citycell', v === 3);
     el.classList.toggle('fog', !!vis && !vis.has(y * N + x));
     if (v === 2) {
       el.style.setProperty('--gx', x); el.style.setProperty('--gy', y);
@@ -286,7 +318,7 @@ function applyState() {
     const left = v !== 0 && warnRing.has(r) ? warnRing.get(r) : 0;
     el.classList.toggle('warn', left > 0); el.classList.toggle('soon', left > 0 && left <= 1);
     let cnt = el.querySelector('.cnt');
-    if (left > 0) { if (!cnt) { cnt = document.createElement('span'); cnt.className = 'cnt'; el.appendChild(cnt); } if (cnt.textContent !== String(left)) { cnt.textContent = left; cnt.animate([{ transform: 'scale(1.6)', opacity: 0 }, { transform: 'scale(1)', opacity: 1 }], { duration: 350, delay: (x + y) * 8, fill: 'backwards' }); } }
+    if (left > 0) { if (!cnt) { cnt = document.createElement('span'); cnt.className = 'cnt'; el.appendChild(cnt); } if (cnt.textContent !== String(left)) { cnt.textContent = left; cnt.animate([{ transform: 'scale(1.6)', opacity: 0 }, { transform: 'scale(1)', opacity: 1 }], { duration: 262, delay: (x + y) * 8, fill: 'backwards' }); } }
     else if (cnt) cnt.remove();
   }
   const ids = new Set(S.pieces.map(o => o.id));
@@ -301,10 +333,11 @@ function applyState() {
   const sids = new Set((S.structs || []).map(w => w.id));
   for (const w of S.structs || []) updStruct(sts.get(w.id) || makeStruct(w), w);
   for (const [id, o] of sts) if (!sids.has(id)) { o.el.remove(); sts.delete(id); }
+  for (const c of S.cities || []) updCity(cts.get(c.id) || makeCity(c), c);
   renderScorch();
   if (sel && !selObj()) sel = null;
   if (mode !== 'move') for (const o of [...pcs.values(), ...pws.values()]) o.el.classList.remove('lift');
-  if (mode && !canAct() && !(mode === 'move' && canPlan())) setMode(null);
+  if (mode && !canAct() && !((mode === 'move' || mode === 'buy') && canPlan())) setMode(null);
   if (premove && !canPlan() && !canAct()) premove = null;
   refreshTurnMarks();
   updateView();
@@ -318,7 +351,7 @@ function renderScorch() {
     if (!d) d = addScorch(c.x, c.y); have.delete(k);
     d.style.opacity = Math.max(0.35, Math.min(1, (c.until - S.round) / (S.cfg.scorchRounds || 3)));
   }
-  for (const d of have.values()) d.animate([{ opacity: d.style.opacity }, { opacity: 0 }], { duration: 600 }).finished.then(() => d.remove());
+  for (const d of have.values()) d.animate([{ opacity: d.style.opacity }, { opacity: 0 }], { duration: 450 }).finished.then(() => d.remove());
 }
 function addScorch(x, y) {
   const L = $('layerScorch'), k = x + ',' + y;
@@ -349,8 +382,11 @@ function renderHl() {
   const sp = selObj();
   if (mode === 'move' && sp) add(sp.x, sp.y, canAct() ? 'sel' : 'premove');
   if (premove && S) {
-    const o = premove.t === 'pw' ? S.pawns.find(w => w.id === premove.id) : S.pieces.find(q => q.id === premove.id);
-    if (o) { add(o.x, o.y, 'premove'); const g = add(premove.x, premove.y, 'premove ghost'); g.innerHTML = pieceSVG(premove.t === 'pw' ? 'pawn' : PIECE_KEYS[o.kind], myP()?.color || '#fff'); }
+    if (premove.t === 'buy') { const g = add(premove.x, premove.y, 'premove ghost'); g.innerHTML = pieceSVG(PIECE_KEYS[premove.kind], myP()?.color || '#fff'); }
+    else {
+      const o = S.pieces.find(q => q.id === premove.id);
+      if (o) { add(o.x, o.y, 'premove'); const g = add(premove.x, premove.y, 'premove ghost'); g.innerHTML = pieceSVG(PIECE_KEYS[o.kind], myP()?.color || '#fff'); }
+    }
   }
   if ((mode === 'buy') && myP()?.king) { const k = E.kingOf(S, me); if (k) add(k.x, k.y, 'sel'); }
   if (mode === 'aim') { const si = S.structs.find(o => o.id === sel); if (si) add(si.x, si.y, 'sel'); if (aimAt) for (const [x, y] of E.strikeArea(S, aimAt[0], aimAt[1])) add(x, y, 'aimprev' + (x === aimAt[0] && y === aimAt[1] ? ' tgt' : '')); }
@@ -372,12 +408,10 @@ function renderHints() {
       add(x, y, !canAct() ? 'pre' + (t && t.owner !== me ? ' precap' : '') : cap ? 'cap' + (t && t.kind === 0 ? ' danger' : '') : '', i).onclick = () => doMove(sel, x, y);
     });
   } else if (mode === 'buy') {
-    E.buyTargets(S, me).forEach(([x, y], i) => add(x, y, 'spawn', i).onclick = () => sendAct({ type: 'buy', kind: buyKind, x, y }));
+    E.buyTargets(S, me).forEach(([x, y], i) => add(x, y, canAct() ? 'spawn' : 'spawn pre', i).onclick = () => canAct() ? sendAct({ type: 'buy', kind: buyKind, x, y }) : planBuy(buyKind, x, y));
   } else if (mode === 'build') {
     E.buildTargets(S, me).forEach(([x, y], i) => add(x, y, 'build', i).onclick = () => sendAct({ type: 'build', x, y }));
-  } else if (mode === 'wall') {
-    E.buildTargets(S, me).forEach(([x, y], i) => add(x, y, 'wallh', i).onclick = () => sendAct({ type: 'wall', x, y }));
-  } else if (mode === 'silo' || mode === 'aa' || mode === 'bag') {
+  } else if (mode === 'silo' || mode === 'aa' || mode === 'bag' || mode === 'house') {
     E.buildTargets(S, me).forEach(([x, y], i) => add(x, y, 'build', i).onclick = () => sendAct({ type: mode, x, y }));
   } else if (mode === 'aim') {
     const si = S.structs.find(o => o.id === sel); if (!si) return;
@@ -393,10 +427,11 @@ function setMode(m, opt) {
   closePop();
   mode = m;
   if (m !== 'move') { sel = null; for (const o of [...pcs.values(), ...pws.values()]) o.el.classList.remove('lift'); }
+  void 0;
   aimAt = null;
   if (m === 'aim') sel = opt;
   if (m === 'buy') buyKind = opt;
-  if (m === 'move') { sel = opt; for (const [id, o] of pcs) o.el.classList.toggle('lift', opt.t === 'pc' && id === opt.id); for (const [id, o] of pws) o.el.classList.toggle('lift', opt.t === 'pw' && id === opt.id); }
+  if (m === 'move') { sel = opt; for (const [id, o] of pcs) o.el.classList.toggle('lift', id === opt.id); }
   renderHl(); renderHints(); renderPanel();
 }
 
@@ -492,6 +527,7 @@ function onObjPointer(e) {
   if (o && !isPw && o.owner !== me && canAct() && e.button === 0 && E.canGive(S, me, o.owner) && E.kingOf(S, o.owner)?.id === id) { e.preventDefault(); e.stopPropagation(); return showGivePop(o.owner); }
   if (!o || o.owner !== me || e.button !== 0 || !(canAct() || canPlan())) return;
   e.preventDefault(); e.stopPropagation();
+  if (isPw) { if (canAct()) showPawnPop(id); return; }   // фермы не ходят — по клику улучшение
   if (premove && premove.t === (isPw ? 'pw' : 'pc') && premove.id === id) { premove = null; setMode(null); toast('Премув отменён'); return; }
   const rect = $('board').getBoundingClientRect();
   const key = { t: isPw ? 'pw' : 'pc', id };
@@ -518,10 +554,11 @@ function onObjPointer(e) {
     if (cur0 && !canAct() && selMoves().some(([x, y]) => x === gx && y === gy)) { o.el.style.transform = T(cur0.x, cur0.y); doMove(key, gx, gy); }
     else if (cur0 && selMoves().some(([x, y]) => x === gx && y === gy)) { o.el.style.transform = T(gx, gy); o.el.style.zIndex = (isPw ? 9 : 10) + gy * 2; void o.el.offsetWidth; dropTo = { t: key.t, id, x: gx, y: gy }; doMove(key, gx, gy); }
     else if (cur0) {
-      const cur = new DOMMatrix(getComputedStyle(o.el).transform);
-      o.el.animate([{ transform: `translate(${cur.e}px,${cur.f}px)` }, { transform: T(cur0.x, cur0.y) }], { duration: 180, easing: 'ease-out' });
-      o.el.style.transform = T(cur0.x, cur0.y);
-      if ((gx !== cur0.x || gy !== cur0.y) && canAct()) { play('illegal'); toast(isPw ? 'Пешка ходит только к центру, а бьёт по диагонали' : 'Так эта фигура не ходит', 'err'); }
+      // неверная клетка: фигура сразу возвращается домой, выбор остаётся — можно ходить снова
+      o.el.getAnimations().forEach(a => a.cancel());
+      o.el.style.transform = T(cur0.x, cur0.y); o.el.style.zIndex = 10 + cur0.y * 2;
+      for (const h of $('layerHint').children) h.classList.remove('dragover');
+      if (gx !== cur0.x || gy !== cur0.y) { play('illegal'); if (canAct()) toast(cur0.kind === 5 ? 'Пешка ходит вперёд, а бьёт по диагонали вперёд' : 'Так эта фигура не ходит', 'err'); }
     }
   };
 }
@@ -559,17 +596,18 @@ function clickTarget(x, y) {
 function doMove(o, x, y) {
   if (!canAct()) { premove = { t: o.t, id: o.id, x, y }; setMode(null); play('move-self', 0.5); renderHl(); return; }
   premove = null;
-  sendAct(o.t === 'pw' ? { type: 'pawn_move', pawn: o.id, x, y } : { type: 'move', piece: o.id, x, y }); }
-const selObj = () => !sel || !S ? null : sel.t === 'pw' ? S.pawns.find(w => w.id === sel.id && w.owner === me) : S.pieces.find(o => o.id === sel.id && o.owner === me);
-const selMoves = () => { const o = selObj(); return !o ? [] : !canAct() ? preMoves(sel.t, o) : sel.t === 'pw' ? E.pawnMoves(S, o) : E.legalMoves(S, o); };
+  sendAct({ type: 'move', piece: o.id, x, y }); }
+const selObj = () => !sel || !S || sel.t !== 'pc' ? null : S.pieces.find(o => o.id === sel.id && o.owner === me);
+const selMoves = () => { const o = selObj(); return !o ? [] : !canAct() ? preMoves(sel.t, o) : E.legalMoves(S, o); };
 /** Куда можно поставить премув: все клетки, куда фигура в принципе могла бы пойти (сквозь фигуры, но не через воду и пропасть). */
 function preMoves(t, o) {
   const out = [], land = (x, y) => x >= 0 && y >= 0 && x < N && y < N && S.cells[y * N + x] === 1;
   const push = (x, y) => { if (land(x, y)) out.push([x, y, false]); };
-  if (t === 'pw') {
-    const [fx, fy] = E.DIR8[myP().fwd ?? 0];
-    push(o.x + fx, o.y + fy); if (!o.moved && land(o.x + fx, o.y + fy)) push(o.x + 2 * fx, o.y + 2 * fy);
-    for (const [dx, dy] of fx === 0 ? [[-1, fy], [1, fy]] : [[fx, -1], [fx, 1]]) push(o.x + dx, o.y + dy);
+  if (o.kind === 5) {
+    for (const [fx, fy] of E.pawnDirs(o)) {
+      push(o.x + fx, o.y + fy); if (!o.moved && land(o.x + fx, o.y + fy)) push(o.x + 2 * fx, o.y + 2 * fy);
+      for (const [dx, dy] of fx === 0 ? [[-1, fy], [1, fy]] : [[fx, -1], [fx, 1]]) push(o.x + dx, o.y + dy);
+    }
     return out;
   }
   const K = [[1, -2], [2, -1], [2, 1], [1, 2], [-1, 2], [-2, 1], [-2, -1], [-1, -2]];
@@ -582,12 +620,27 @@ function preMoves(t, o) {
 function tryPremove() {
   const pm = premove; premove = null; renderHl();
   if (!pm) return;
-  const o = pm.t === 'pw' ? S.pawns.find(w => w.id === pm.id && w.owner === me) : S.pieces.find(q => q.id === pm.id && q.owner === me);
+  const k = E.kingOf(S, me);
+  if (k && E.kingsInCheck(S).some(q => q.id === k.id)) { play('illegal'); return toast('Премув отменён: твой король под шахом', 'warn'); }
+  if (pm.t === 'buy') {
+    if (!E.canBuy(S, me, pm.kind)) { play('illegal'); return toast(myP().blocks < S.cfg.buy[pm.kind] ? 'Премув покупки отменён: не хватает монет' : 'Премув покупки отменён: купить нельзя', 'warn'); }
+    if (!E.buyTargets(S, me).some(([x, y]) => x === pm.x && y === pm.y)) { play('illegal'); return toast('Премув покупки отменён: клетка занята', 'warn'); }
+    return sendAct({ type: 'buy', kind: pm.kind, x: pm.x, y: pm.y });
+  }
+  const o = S.pieces.find(q => q.id === pm.id && q.owner === me);
   if (!o) { play('illegal'); return toast('Премув отменён: этой фигуры больше нет', 'warn'); }
-  const ok = (pm.t === 'pw' ? E.pawnMoves(S, o) : E.legalMoves(S, o)).some(([x, y]) => x === pm.x && y === pm.y);
+  const ok = E.legalMoves(S, o).some(([x, y]) => x === pm.x && y === pm.y);
   if (!ok) { play('illegal'); return toast('Премув отменён: этот ход уже невозможен', 'warn'); }
-  sel = { t: pm.t, id: pm.id }; dropTo = null;
-  sendAct(pm.t === 'pw' ? { type: 'pawn_move', pawn: pm.id, x: pm.x, y: pm.y } : { type: 'move', piece: pm.id, x: pm.x, y: pm.y });
+  sel = { t: 'pc', id: pm.id }; dropTo = null;
+  sendAct({ type: 'move', piece: pm.id, x: pm.x, y: pm.y });
+}
+/** Монеты в начале следующего своего хода — для премува покупки. */
+const coinsNextTurn = () => { const p = myP(); return p ? p.blocks + Math.floor(E.incomeOf(S, me) + (p.frac || 0)) : 0; };
+/** Премув покупки: ставим, если на следующем ходу денег хватит. */
+function planBuy(kind, x, y) {
+  if (!E.canBuy(S, me, kind, coinsNextTurn())) { play('illegal'); return toast(`К следующему ходу будет ${coinsNextTurn()} монет — на эту фигуру не хватит`, 'err'); }
+  premove = { t: 'buy', kind, x, y }; setMode(null); play('move-self', 0.5); renderHl();
+  toast(`Премув: купить ${E.PIECE_ACC[kind]} в начале хода`);
 }
 function sendAct(a) {
   if (!canAct()) return;
@@ -604,7 +657,7 @@ function showPawnPop(id) {
   const p = myP(), cost = w.level < 4 ? E.pawnUpCost(S, w) : null, inc = S.cfg.pawnIncome;
   if (popEl) popEl.remove();
   const pop = document.createElement('div'); pop.className = 'pop';
-  pop.innerHTML = `<h5><i>${badgeSVG(w.level)}</i>Пешка, уровень ${w.level}</h5>` + (cost == null
+  pop.innerHTML = `<h5><i>${badgeSVG(w.level)}</i>Ферма, уровень ${w.level}</h5>` + (cost == null
     ? `<p>Максимальный уровень. Приносит +${inc[3]} за ход.</p>`
     : `<p>Доход +${inc[w.level - 1]} → <b style="color:#fff">+${inc[w.level]}</b> монет за ход.</p><button class="btn green sm" ${p.blocks < cost ? 'disabled' : ''}>Улучшить до <span style="display:inline-block;width:18px;height:18px">${badgeSVG(w.level + 1)}</span> за ${cost}</button>`);
   pop.style.left = Math.min((w.x + 1 - view.ox) * s * view.k, N * s - 230) + 'px'; pop.style.top = Math.max(0, (w.y - view.oy) * s * view.k - 40) + 'px';
@@ -617,11 +670,11 @@ $('board').addEventListener('click', e => { if (e.target.closest('.sq')) { if (p
 document.addEventListener('keydown', e => {
   if (e.target.tagName === 'INPUT') return;
   if (e.key === 'Escape') { if (premove) { premove = null; renderHl(); toast('Премув отменён'); } return setMode(null); }
-  if (!canAct()) return;
   const k = e.key.toLowerCase();
-  if (['1', '2', '3', '4'].includes(k)) toggleBuy(+k);
+  if (!canAct()) { if (canPlan() && ['1', '2', '3', '4', '5'].includes(k)) toggleBuy(+k); return; }
+  if (['1', '2', '3', '4', '5'].includes(k)) toggleBuy(+k);
   else if (k === 'z' || k === 'я') toggleBuild();
-  else if (k === 'x' || k === 'ч') toggleWall();
+  else if (k === 'x' || k === 'ч') toggleStruct('house');
   else if (k === 'c' || k === 'с') { const si = E.structsOf(S, me, 'silo')[0]; if (si) onStructKey(si); else toggleStruct('silo'); }
   else if (k === 'v' || k === 'м') toggleStruct('aa');
   else if (k === 'b' || k === 'и') toggleStruct('bag');
@@ -636,33 +689,29 @@ function toggleStruct(type) {
   setMode(mode === type ? null : type);
 }
 function toggleBuy(kind) {
+  if (!canAct()) {   // премув покупки
+    if (!E.canBuy(S, me, kind, coinsNextTurn())) return play('illegal'), toast(`К следующему ходу будет ${coinsNextTurn()} монет — не хватит`, 'err');
+    return setMode(mode === 'buy' && buyKind === kind ? null : 'buy', kind);
+  }
   if (!E.canBuy(S, me, kind)) return play('illegal'), toast(!myP().king ? 'Без короля покупать нельзя' : E.piecesOf(S, me).length >= S.cfg.maxPieces ? `Не больше ${S.cfg.maxPieces} фигур` : !E.buyTargets(S, me).length ? 'Вокруг короля нет места' : 'Не хватает монет', 'err');
   setMode(mode === 'buy' && buyKind === kind ? null : 'buy', kind);
 }
-function toggleWall() {
-  const p = myP();
-  if (!p.king) return play('illegal'), toast('Без короля строить нельзя', 'err');
-  if (E.wallsOf(S, me).length >= S.cfg.maxWalls) return play('illegal'), toast(`Не больше ${S.cfg.maxWalls} стен`, 'err');
-  if (p.blocks < S.cfg.wallCost) return play('illegal'), toast('Не хватает монет на стену', 'err');
-  if (!E.buildTargets(S, me).length) return play('illegal'), toast('Некуда поставить стену', 'err');
-  setMode(mode === 'wall' ? null : 'wall');
-}
 function toggleBuild() {
-  if (!E.canBuild(S, me)) return play('illegal'), toast(!myP().king ? 'Без короля строить нельзя' : 'Не хватает монет или места', 'err');
+  if (!E.canBuild(S, me)) return play('illegal'), toast(!myP().king ? 'Без короля строить нельзя' : E.pawnsOf(S, me).length >= E.farmCap(S, me) ? `Не больше ${E.farmCap(S, me)} ферм — построй дом (X), чтобы ставить больше` : 'Не хватает монет или места', 'err');
   setMode(mode === 'build' ? null : 'build');
 }
 
 // ======================= ХОД ПАРТИИ =======================
 async function onStart(m) {
   S = m.state; clocks = m.clocks; running = false; turnCur = null; pending = false; mode = null; sel = null;
-  closeModal(); clearBoard(); menuMusic(false);
+  closeModal(); clearBoard(); menuMusic(false); ambient(true);
   applyState();
   play('start');
   const bb = $('boardBanner');
   bb.classList.remove('hidden');
   for (const n of [3, 2, 1]) { bb.innerHTML = `<div class="bb"><p>Партия начинается</p><div class="count">${n}</div><p class="bbmode"><img src="/${m.mode}.png" alt="">${esc(E.MODES[m.mode].name)} · ${esc(E.MODES[m.mode].label)}</p></div>`; await sleep(500); }
   hideBanner();
-  for (const o of pcs.values()) o.el.animate([{ transform: o.el.style.transform + ' translateY(-60%) scale(0)', opacity: 0 }, { transform: o.el.style.transform, opacity: 1 }], { duration: 450, easing: 'cubic-bezier(.3,1.6,.5,1)' });
+  for (const o of pcs.values()) o.el.animate([{ transform: o.el.style.transform + ' translateY(-60%) scale(0)', opacity: 0 }, { transform: o.el.style.transform, opacity: 1 }], { duration: 338, easing: 'cubic-bezier(.3,0,.3,1)' });
 }
 async function onEvents(m) {
   running = m.keepRunning || false; clocks = m.clocks; clockRef = performance.now();
@@ -677,7 +726,7 @@ function onTurn(m) {
   running = true; clocks = m.clocks; clockRef = performance.now(); turnCur = m.cur; pending = false;
   applyState();
   if (m.cur === me && premove) return tryPremove();
-  if (m.cur === me) for (const o of pcs.values()) if (o.owner === me) o.body.animate([{ transform: 'none' }, { transform: 'translateY(-12%)' }, { transform: 'none' }], { duration: 380, delay: Math.random() * 120, easing: 'ease-out' });
+  if (m.cur === me) for (const o of pcs.values()) if (o.owner === me) o.body.animate([{ transform: 'none' }, { transform: 'translateY(-12%)' }, { transform: 'none' }], { duration: 285, delay: Math.random() * 120, easing: 'ease-out' });
 }
 function onOver(m) {
   S = m.state; clocks = m.clocks; running = false; turnCur = null;
@@ -752,11 +801,11 @@ const FX = {
     if (o) {
       let bd = o.el.querySelector('.badge');
       if (!bd) { bd = document.createElement('div'); bd.className = 'badge'; bd.innerHTML = badgeSVG(4); o.el.appendChild(bd); }
-      bd.animate([{ transform: 'scale(0) rotate(-140deg)' }, { transform: 'scale(1.7) rotate(12deg)', offset: 0.6 }, { transform: 'none' }], { duration: 600, easing: 'ease-out' });
-      o.body.animate([{ transform: 'none' }, { transform: 'translateY(-18%) scale(1.12)' }, { transform: 'none' }], { duration: 500, easing: 'ease-out' });
+      bd.animate([{ transform: 'scale(0) rotate(-140deg)' }, { transform: 'scale(1.7) rotate(12deg)', offset: 0.6 }, { transform: 'none' }], { duration: 450, easing: 'ease-out' });
+      o.body.animate([{ transform: 'none' }, { transform: 'translateY(-18%) scale(1.12)' }, { transform: 'none' }], { duration: 375, easing: 'ease-out' });
     }
     const d = document.createElement('div'); d.className = 'hl brill'; d.style.transform = T(e.x, e.y); $('layerHl').appendChild(d);
-    d.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 300 });
+    d.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 225 });
     burst((e.x + 0.85) * s, (e.y + 0.15) * s, '#1bada6', calm ? 12 : 44, 4.5, { star: true });
     burst(...center(e.x, e.y), '#ffffff', 14, 3);
     shake(1);
@@ -768,7 +817,7 @@ const FX = {
     if (o) {
       const tr = T(e.x, e.y);
       o.el.style.zIndex = 950;
-      o.el.animate([{ transform: tr, opacity: 1 }, { transform: tr + ' scale(1.3) rotate(-14deg)', offset: 0.25 }, { transform: tr + ' translateY(-40%) scale(0) rotate(50deg)', opacity: 0 }], { duration: 460, easing: 'ease-in' }).finished.then(() => o.el.remove());
+      o.el.animate([{ transform: tr, opacity: 1 }, { transform: tr + ' scale(1.3) rotate(-14deg)', offset: 0.25 }, { transform: tr + ' translateY(-40%) scale(0) rotate(50deg)', opacity: 0 }], { duration: 345, easing: 'ease-in' }).finished.then(() => o.el.remove());
       MAP.delete(e.id);
     }
     const king = e.what === 'piece' && e.kind === 0;
@@ -783,13 +832,9 @@ const FX = {
   },
   king_down(e) {
     const p = S && E.player(S, e.id);
-    if (p) { p.king = false; p.doom = 1; }
-    for (const o of [...pcs.values(), ...pws.values()]) if (o.owner === e.id) {
-      o.el.classList.add('doom1');
-      o.el.animate([{ transform: o.el.style.transform }, { transform: o.el.style.transform + ' translateY(-12%)' }, { transform: o.el.style.transform }], { duration: 400, delay: Math.random() * 200 });
-    }
+    if (p) p.king = false;
     const by = e.by ? E.player(S, e.by) : null;
-    if (e.id === me) toast(by ? `${by.name} взял твоего короля! У тебя ${S.cfg.doomTurns} хода, потом армия исчезнет` : 'Твой король пал!', 'err');
+    if (e.id === me) toast(by ? `${by.name} взял твоего короля — ты выбываешь${S.teams ? '. Твои фермы теперь кормят союзника' : ''}` : 'Твой король пал!', 'err');
     else toast(`Король ${p ? p.name : ''} пал${by ? ' — его взял ' + by.name : ''}`, 'warn');
     if (!calm) { flashScreen('rgba(255,255,255,.12)'); }
     renderPlayersTab(); renderCards();
@@ -805,7 +850,7 @@ const FX = {
         const o = it.m.get(it.key);
         if (o) {
           const tr = o.el.style.transform;
-          o.el.animate([{ transform: tr, opacity: 1, filter: 'none' }, { transform: tr + ' translateY(-30%) scale(1.08)', opacity: 0, filter: 'blur(3px) brightness(2)' }], { duration: 700, easing: 'ease-in', fill: 'forwards' }).finished.then(() => o.el.remove());
+          o.el.animate([{ transform: tr, opacity: 1, filter: 'none' }, { transform: tr + ' translateY(-30%) scale(1.08)', opacity: 0, filter: 'blur(3px) brightness(2)' }], { duration: 525, easing: 'ease-in', fill: 'forwards' }).finished.then(() => o.el.remove());
           it.m.delete(it.key);
         }
         dust(it.x, it.y, col);
@@ -819,9 +864,9 @@ const FX = {
     const o = pcs.get(pc.id) || makePiece(pc);
     updPiece(o, pc);
     const tr = T(pc.x, pc.y);
-    o.el.animate([{ transform: tr + ' translateY(-160%) scale(.4)', opacity: 0 }, { transform: tr + ' translateY(8%) scale(1.15,.85)', opacity: 1, offset: 0.6 }, { transform: tr + ' translateY(-8%) scale(.95,1.06)', offset: 0.8 }, { transform: tr }], { duration: 620, easing: 'ease-in' });
-    setTimeout(() => { burst(...center(pc.x, pc.y), '#ffd34d', calm ? 8 : 26, 4, { star: true }); burst(...center(pc.x, pc.y), colorOf(pc.owner), 16, 3); shake(0.8); }, 380);
-    play('promote-' + PIECE_KEYS[pc.kind]);
+    o.el.animate([{ transform: tr + ' translateY(-110%)', opacity: 0 }, { transform: tr, opacity: 1 }], { duration: 225, easing: 'cubic-bezier(.4,0,.6,1)' });
+    setTimeout(() => { burst(...center(pc.x, pc.y), '#ffd34d', calm ? 8 : 20, 3.5, { star: true }); burst(...center(pc.x, pc.y), colorOf(pc.owner), 12, 3); shake(0.6); }, 260);
+    playAny(['promote-' + PIECE_KEYS[pc.kind]]) || play(e.id === me ? 'move-self' : 'move-opponent');
     floatText(pc.x, pc.y - 0.7, E.PIECE_NAMES[pc.kind] + '!', '#ffd34d', 0.8);
     bumpBlocks(e.id, e.blocks);
     lastHl([[pc.x, pc.y]]);
@@ -831,9 +876,9 @@ const FX = {
     if (!S.pawns.find(o => o.id === w.id)) S.pawns.push({ ...w });
     const o = pws.get(w.id) || makePawn(w);
     updPawn(o, w);
-    o.el.animate([{ transform: T(w.x, w.y) + ' translateY(25%) scale(0)' }, { transform: T(w.x, w.y) + ' translateY(-12%) scale(1.18)', offset: 0.65 }, { transform: T(w.x, w.y) }], { duration: 480, easing: 'cubic-bezier(.3,1.3,.5,1)' });
+    o.el.animate([{ transform: T(w.x, w.y) + ' translateY(25%) scale(0)' }, { transform: T(w.x, w.y) }], { duration: 360, easing: 'cubic-bezier(.3,1,.5,1)' });
     flashBadge(o);
-    o.badge.animate([{ transform: 'scale(0)' }, { transform: 'scale(0)', offset: 0.6 }, { transform: 'scale(1.3)', offset: 0.85 }, { transform: 'scale(1)' }], { duration: 520 });
+    o.badge.animate([{ transform: 'scale(0)' }, { transform: 'scale(0)', offset: 0.6 }, { transform: 'scale(1.3)', offset: 0.85 }, { transform: 'scale(1)' }], { duration: 390 });
     burst(...center(w.x, w.y), '#9ad84b', 14, 2.6);
     if (e.id === me) play('build');
     bumpBlocks(e.id, e.blocks);
@@ -843,8 +888,8 @@ const FX = {
     const o = pws.get(e.pawn);
     if (o) {
       o.badge.innerHTML = badgeSVG(e.level); o.level = e.level; flashBadge(o);
-      o.badge.animate([{ transform: 'scale(0) rotate(-120deg)' }, { transform: 'scale(1.6) rotate(10deg)', offset: 0.6 }, { transform: 'scale(1) rotate(0)' }], { duration: 520, easing: 'ease-out' });
-      o.el.querySelector('.body').animate([{ transform: 'none' }, { transform: 'translateY(-22%)' }, { transform: 'none' }], { duration: 380, easing: 'ease-out' });
+      o.badge.animate([{ transform: 'scale(0) rotate(-120deg)' }, { transform: 'scale(1.6) rotate(10deg)', offset: 0.6 }, { transform: 'scale(1) rotate(0)' }], { duration: 390, easing: 'ease-out' });
+      o.el.querySelector('.body').animate([{ transform: 'none' }, { transform: 'translateY(-22%)' }, { transform: 'none' }], { duration: 285, easing: 'ease-out' });
     }
     const b = BADGES[e.level - 1];
     burst((e.x + 0.9) * s, (e.y + 0.1) * s, b.color, e.level === 4 ? 40 : 18, e.level === 4 ? 4.5 : 3, { star: true });
@@ -854,8 +899,8 @@ const FX = {
   },
   income(e) {
     for (const w of e.pawns) {
-      for (let k = 0; k < Math.min(4, w.amount); k++) flyBrick(w.x, w.y, e.x, e.y, k * 70 + Math.random() * 60);
-      floatText(w.x, w.y - 0.2, '+' + w.amount, '#c8ffb0', 0.7);
+      for (let k = 0; k < Math.min(4, w.amount); k++) flyBrick(w.x, w.y, e.x, e.y, k * 55 + Math.random() * 50);
+      floatText(w.x, w.y - 0.2, '+' + fmtInc(w.amount), w.city ? '#ffd34d' : w.inherit ? '#9fd3ff' : '#c8ffb0', 0.7);
     }
     setTimeout(() => { floatText(e.x, e.y - 0.55, `+${e.amount}${ic('brick')}`, '#a8f08a', 0.95); bumpBlocks(e.id, e.blocks); }, e.pawns.length ? 360 : 0);
   },
@@ -870,14 +915,14 @@ const FX = {
     for (const [x, y] of e.cells) {
       const el = sqEl(x, y), ang = Math.atan2(y - c, x - c), delay = ((ang + Math.PI) / (Math.PI * 2)) * 650, rot = (Math.random() - 0.5) * 50;
       el.classList.remove('warn', 'soon'); el.style.zIndex = 2;
-      el.animate([{ transform: 'none', opacity: 1 }, { transform: `translateY(-8%) rotate(${rot * 0.2}deg)`, offset: 0.25 }, { transform: `translateY(60%) scale(.55) rotate(${rot}deg)`, opacity: 0 }], { duration: 650, delay, easing: 'ease-in', fill: 'forwards' })
+      el.animate([{ transform: 'none', opacity: 1 }, { transform: `translateY(-8%) rotate(${rot * 0.2}deg)`, offset: 0.25 }, { transform: `translateY(60%) scale(.55) rotate(${rot}deg)`, opacity: 0 }], { duration: 488, delay, easing: 'ease-in', fill: 'forwards' })
         .finished.then(() => { el.classList.add('void'); el.getAnimations().forEach(a => a.cancel()); el.style.zIndex = ''; });
       setTimeout(() => { if (!calm || Math.random() < 0.3) burst(...center(x, y), '#8c7a5a', 3, 1.6, { g: 0.05, life: 40 }); }, delay + 200);
     }
-    for (const id of e.pieces) { const o = pcs.get(id); if (o) { o.el.animate([{ transform: o.el.style.transform }, { transform: o.el.style.transform + ' scale(.3) rotate(90deg)', opacity: 0 }], { duration: 700, delay: 300, fill: 'forwards' }).finished.then(() => o.el.remove()); pcs.delete(id); if (o.owner === me) play('hurt'); } }
+    for (const id of e.pieces) { const o = pcs.get(id); if (o) { o.el.animate([{ transform: o.el.style.transform }, { transform: o.el.style.transform + ' scale(.3) rotate(90deg)', opacity: 0 }], { duration: 525, delay: 300, fill: 'forwards' }).finished.then(() => o.el.remove()); pcs.delete(id); if (o.owner === me) play('hurt'); } }
     for (const id of e.pawns) setTimeout(() => poofPawn(id, '#8c7a5a'), 300);
-    for (const id of e.structs || []) { const o = sts.get(id); if (o) { o.el.animate([{ opacity: 1 }, { opacity: 0, transform: o.el.style.transform + ' scale(.4)' }], { duration: 600, delay: 300, fill: 'forwards' }).finished.then(() => o.el.remove()); sts.delete(id); } }
-    for (const id of e.walls || []) { const o = wls.get(id); if (o) { o.el.animate([{ opacity: 1 }, { opacity: 0, transform: o.el.style.transform + ' scale(.4)' }], { duration: 600, delay: 300, fill: 'forwards' }).finished.then(() => o.el.remove()); wls.delete(id); } }
+    for (const id of e.structs || []) { const o = sts.get(id); if (o) { o.el.animate([{ opacity: 1 }, { opacity: 0, transform: o.el.style.transform + ' scale(.4)' }], { duration: 450, delay: 300, fill: 'forwards' }).finished.then(() => o.el.remove()); sts.delete(id); } }
+    for (const id of e.walls || []) { const o = wls.get(id); if (o) { o.el.animate([{ opacity: 1 }, { opacity: 0, transform: o.el.style.transform + ' scale(.4)' }], { duration: 450, delay: 300, fill: 'forwards' }).finished.then(() => o.el.remove()); wls.delete(id); } }
   },
   pass(e) { floatText(e.x, e.y - 0.4, 'пропуск', '#c8c7c5', 0.75); },
   wall(e) {
@@ -885,7 +930,7 @@ const FX = {
     if (!S.walls.find(o => o.id === w.id)) S.walls.push({ ...w });
     const o = wls.get(w.id) || makeWall(w);
     updWall(o, w);
-    o.el.animate([{ transform: T(w.x, w.y) + ' translateY(30%) scaleY(0)', opacity: 0 }, { transform: T(w.x, w.y) + ' translateY(-6%) scaleY(1.12)', opacity: 1, offset: 0.7 }, { transform: T(w.x, w.y) }], { duration: 460, easing: 'cubic-bezier(.3,1.3,.5,1)' });
+    o.el.animate([{ transform: T(w.x, w.y) + ' translateY(30%) scaleY(0)', opacity: 0 }, { transform: T(w.x, w.y) }], { duration: 345, easing: 'cubic-bezier(.3,1,.5,1)' });
     burst(...center(w.x, w.y), '#b9b4aa', 14, 2.6);
     if (e.id === me) play('build');
     bumpBlocks(e.id, e.blocks);
@@ -897,11 +942,11 @@ const FX = {
     if (att) {
       const [fx, fy] = e.from, dx = (e.x - fx), dy = (e.y - fy), len = Math.hypot(dx, dy) || 1, k = Math.min(0.45, (len - 0.6) / len);
       att.el.style.zIndex = 900;
-      att.el.animate([{ transform: T(fx, fy) }, { transform: `translate(${(fx + dx * k) * s}px,${(fy + dy * k) * s}px)`, offset: 0.45 }, { transform: T(fx, fy) }], { duration: 480, easing: 'ease-in-out' });
+      att.el.animate([{ transform: T(fx, fy) }, { transform: `translate(${(fx + dx * k) * s}px,${(fy + dy * k) * s}px)`, offset: 0.45 }, { transform: T(fx, fy) }], { duration: 360, easing: 'ease-in-out' });
       setTimeout(() => { att.el.style.zIndex = 10 + fy * 2; }, 500);
     }
     setTimeout(() => {
-      if (o) { o.el.classList.add('cracked'); o.el.querySelector('.stone').animate([{ transform: 'none' }, { transform: 'translateX(-7%) rotate(-3deg)' }, { transform: 'translateX(6%) rotate(2deg)' }, { transform: 'none' }], { duration: 260 }); }
+      if (o) { o.el.classList.add('cracked'); o.el.querySelector('.stone').animate([{ transform: 'none' }, { transform: 'translateX(-7%) rotate(-3deg)' }, { transform: 'translateX(6%) rotate(2deg)' }, { transform: 'none' }], { duration: 195 }); }
       burst(...center(e.x, e.y), '#a8a39a', 16, 3.2);
       shake(0.8); play('hurt');
     }, 210);
@@ -911,10 +956,10 @@ const FX = {
     play('check');
     for (const k of e.kings) {
       const d = document.createElement('div'); d.className = 'hl check'; d.style.transform = T(k.x, k.y); $('layerHl').appendChild(d);
-      d.animate([{ opacity: 0, transform: T(k.x, k.y) + ' scale(1.6)' }, { opacity: 1, transform: T(k.x, k.y) }], { duration: 300, easing: 'ease-out' });
+      d.animate([{ opacity: 0, transform: T(k.x, k.y) + ' scale(1.6)' }, { opacity: 1, transform: T(k.x, k.y) }], { duration: 225, easing: 'ease-out' });
       floatText(k.x, k.y - 0.6, 'Шах!', '#ff6b6b', 0.85);
       const o = [...pcs.values()].find(q => q.x === k.x && q.y === k.y);
-      if (o) o.body.animate([{ transform: 'none' }, { transform: 'translateX(-8%)' }, { transform: 'translateX(7%)' }, { transform: 'none' }], { duration: 320 });
+      if (o) o.body.animate([{ transform: 'none' }, { transform: 'translateX(-8%)' }, { transform: 'translateX(7%)' }, { transform: 'none' }], { duration: 240 });
       if (k.id === me) toast('Тебе шах!', 'err');
     }
   },
@@ -922,7 +967,7 @@ const FX = {
   hidden_move() { play('move-opponent'); },
   respawn(e) {
     const bo = sts.get(e.bag);
-    if (bo) { bo.el.animate([{ opacity: 1 }, { opacity: 0, transform: bo.el.style.transform + ' scale(1.3)' }], { duration: 400, fill: 'forwards' }).finished.then(() => bo.el.remove()); sts.delete(e.bag); }
+    if (bo) { bo.el.animate([{ opacity: 1 }, { opacity: 0, transform: bo.el.style.transform + ' scale(1.3)' }], { duration: 300, fill: 'forwards' }).finished.then(() => bo.el.remove()); sts.delete(e.bag); }
     const p = E.player(S, e.id);
     if (p) p.blocks = 0;
     bumpBlocks(e.id, 0);
@@ -930,7 +975,7 @@ const FX = {
     const k = e.piece;
     if (!S.pieces.find(o => o.id === k.id)) S.pieces.push({ ...k });
     const o = pcs.get(k.id) || makePiece(k); updPiece(o, k);
-    o.el.animate([{ transform: T(k.x, k.y) + ' scale(.2)', opacity: 0, filter: 'brightness(3) blur(3px)' }, { transform: T(k.x, k.y) + ' scale(1.25)', opacity: 1, offset: 0.6 }, { transform: T(k.x, k.y), filter: 'none' }], { duration: 700, delay: 200, easing: 'ease-out', fill: 'backwards' });
+    o.el.animate([{ transform: T(k.x, k.y) + ' scale(.2)', opacity: 0, filter: 'brightness(3) blur(3px)' }, { transform: T(k.x, k.y) + ' scale(1.25)', opacity: 1, offset: 0.6 }, { transform: T(k.x, k.y), filter: 'none' }], { duration: 525, delay: 200, easing: 'ease-out', fill: 'backwards' });
     setTimeout(() => { burst(...center(k.x, k.y), '#ffffff', 26, 3.5, { star: true }); burst(...center(k.x, k.y), colorOf(e.id), 18, 3); }, 350);
     floatText(k.x, k.y - 0.7, 'Король спасён!', '#9ad84b', 0.75);
     lastHl([[k.x, k.y]]);
@@ -943,7 +988,7 @@ const FX = {
     if (!S.structs.find(o => o.id === w.id)) S.structs.push({ ...w });
     const o = sts.get(w.id) || makeStruct(w);
     updStruct(o, w);
-    o.el.animate([{ transform: T(w.x, w.y) + ' translateY(-140%) scale(.5)', opacity: 0 }, { transform: T(w.x, w.y) + ' translateY(6%) scale(1.12,.88)', opacity: 1, offset: 0.65 }, { transform: T(w.x, w.y) }], { duration: 560, easing: 'ease-in' });
+    o.el.animate([{ transform: T(w.x, w.y) + ' translateY(-140%) scale(.5)', opacity: 0 }, { transform: T(w.x, w.y) }], { duration: 420, easing: 'ease-in' });
     setTimeout(() => { burst(...center(w.x, w.y), '#b9b4aa', 22, 3.2); shake(0.8); }, 360);
     if (e.id === me) play('build');
     floatText(w.x, w.y - 0.7, E.STRUCT[w.type].name, '#ffd34d', 0.62);
@@ -951,35 +996,41 @@ const FX = {
     lastHl([[w.x, w.y]]);
   },
   launch(e) {
+    // в момент выбора цели — только зона; ракеты взлетают в ход удара
     zoneFlash(e.x, e.y, e.id === me);
     if (e.from) lastHl([e.from, [e.x, e.y]]);
-    playAny(['rocket', 'launch']) || play(e.id === me ? 'move-self' : 'move-opponent');
-    if (!e.from) return;
-    const so = [...sts.values()].find(o => o.x === e.from[0] && o.y === e.from[1]);
-    if (so) so.el.querySelector('.body').animate([{ transform: 'none' }, { transform: 'translateY(8%) scaleY(.9)' }, { transform: 'none' }], { duration: 260, iterations: e.n || 4 });
-    for (let i = 0; i < (e.n || 4); i++) {
-      const tgt = [e.x + ((i % 3) - 1) * 0.6, e.y + ((i >> 1) % 2 ? 0.5 : -0.5)], seed = rseed(e.strike, i);
-      setTimeout(() => {
-        burst(...center(...e.from), '#ffb347', 10, 2.4, { g: 0.05, life: 22 });
-        puff(...center(...e.from), 10, 1.6);
-        flyRocket(rocketPath(e.from, tgt, seed), 0, 0.26, 950, { fadeOut: true });
-      }, i * 190);
-    }
+    playAny(['lock', 'target']) || play(e.id === me ? 'move-self' : 'move-opponent');
+    const so = e.from && [...sts.values()].find(o => o.x === e.from[0] && o.y === e.from[1]);
+    if (so) so.el.querySelector('.body').animate([{ filter: 'none' }, { filter: 'drop-shadow(0 0 6px #ff5a3d) brightness(1.2)' }, { filter: 'none' }], { duration: 450 });
   },
   strike(e) {
+    const rolls = e.rolls || [], pre = rolls.length ? 1100 : 0;
+    rolls.forEach((r, i) => setTimeout(() => rollDice(r), i * 120));
     const from = e.from || [e.x - 7, e.y - 9];
-    e.missiles.forEach((m, i) => {
-      const seed = rseed(e.strike, i), path = rocketPath(from, m.to, seed);
-      const end = m.hit ? 1 : m.t, start = Math.max(0, Math.min(0.26, end - 0.3)), dur = Math.max(750, 1050 * (end - start) / 0.74);
-      setTimeout(() => {
-        if (!m.hit && m.aaPos) setTimeout(() => aaFire(m.aaPos, path(end)), Math.max(0, dur - 320));
-        flyRocket(path, start, end, dur, { fadeIn: true }).then(pt => {
-          if (m.hit) explode(m.to[0], m.to[1]);
-          else airBurst(pt, m.crash);
-        });
-      }, i * 220);
-    });
-    setTimeout(() => { for (const z of $('layerHl').querySelectorAll('.zoneflash')) z.remove(); }, 2200);
+    setTimeout(() => {
+      e.missiles.forEach((m, i) => {
+        const seed = rseed(e.strike, i), path = rocketPath(from, m.to, seed);
+        const end = m.hit ? 1 : m.t, start = e.from ? 0 : Math.max(0, Math.min(0.3, end - 0.3)), dur = Math.max(450, 1300 * (end - start));
+        setTimeout(() => {
+          if (e.from) { burst(...center(...from), '#ffb347', 10, 2.4, { g: 0.05, life: 18 }); puff(...center(...from), 10, 1.6); }
+          if (i === 0 || i === 2) playAny(['rocket', 'launch']);
+          const so = e.from && [...sts.values()].find(o => o.x === from[0] && o.y === from[1]);
+          if (so) so.el.querySelector('.body').animate([{ transform: 'none' }, { transform: 'translateY(6%)' }, { transform: 'none' }], { duration: 160 });
+          if (!m.hit && m.aaPos) setTimeout(() => aaFire(m.aaPos, path(end)), Math.max(0, dur - 260));
+          flyRocket(path, start, end, dur, { fadeIn: !e.from }).then(pt => { if (m.hit) explode(m.to[0], m.to[1]); else airBurst(pt, m.crash); });
+        }, i * 200);
+      });
+    }, pre);
+    setTimeout(() => { for (const z of $('layerHl').querySelectorAll('.zoneflash')) z.remove(); }, pre + 2300);
+  },
+  city(e) {
+    const o = cts.get(e.city), col = colorOf(e.owner), p = E.player(S, e.owner);
+    const c = S.cities.find(q => q.id === e.city); if (c) c.owner = e.owner;
+    if (o && c) { updCity(o, c); o.el.animate([{ transform: T(e.x, e.y) + ' scale(1.2)', filter: 'brightness(1.6)' }, { transform: T(e.x, e.y), filter: 'none' }], { duration: 400 }); }
+    burst(...center(e.x, e.y), col, 22, 3.5); burst(...center(e.x, e.y), '#ffd34d', 10, 2.5, { star: true });
+    floatText(e.x, e.y - 0.75, 'Город захвачен!', col, 0.75);
+    if (e.owner === me) { play('build'); toast(`Город твой: +${S.cfg.cityIncome} монеты каждый ход`); }
+    else if (e.prev === me) { play('illegal'); toast(`${p ? p.name : 'Враг'} отбил твой город`, 'warn'); }
   },
   give(e) {
     for (let k = 0; k < Math.min(8, e.amount); k++) flyBrick(e.from[0], e.from[1], e.at[0], e.at[1], k * 60);
@@ -989,15 +1040,76 @@ const FX = {
     if (e.to === me) toast(`${E.player(S, e.id)?.name} передал тебе ${e.amount} монет`);
   },
 };
+// ---------- кубик ПВО ----------
+const PIPS = { 1: [4], 2: [0, 8], 3: [0, 4, 8], 4: [0, 2, 6, 8], 5: [0, 2, 4, 6, 8], 6: [0, 2, 3, 5, 6, 8] };
+const FACE_ROT = { 1: 'rotateX(0deg) rotateY(0deg)', 6: 'rotateY(180deg)', 2: 'rotateY(-90deg)', 5: 'rotateY(90deg)', 3: 'rotateX(-90deg)', 4: 'rotateX(90deg)' };
+function rollDice(r) {
+  if (!r.aaPos) return;
+  const [ax, ay] = center(...r.aaPos), size = s * 0.78;
+  const tx = ax + s * 0.9, ty = ay - s * 0.2;
+  const w = document.createElement('div'); w.className = 'dice'; w.style.setProperty('--ds', size + 'px');
+  w.innerHTML = `<div class="dshadow"></div><div class="cube">${[1, 2, 3, 4, 5, 6].map(f => `<div class="df f${f}">${[...Array(9)].map((_, i) => `<i class="${PIPS[f].includes(i) ? 'on' : ''}"></i>`).join('')}</div>`).join('')}</div>`;
+  $('layerFloat').appendChild(w);
+  const cube = w.querySelector('.cube'), sh = w.querySelector('.dshadow');
+  const spinA = `rotateX(${720 + Math.floor(Math.random() * 3) * 90}deg) rotateY(${540 + Math.floor(Math.random() * 3) * 90}deg) rotateZ(${Math.random() * 90}deg)`;
+  const fin = FACE_ROT[r.face] + ` rotateZ(${(Math.random() - 0.5) * 30}deg)`;
+  const fromX = tx - s * 3, fromY = ty - s * 4;
+  w.animate([
+    { transform: `translate(${fromX - size / 2}px,${fromY - size / 2}px) scale(1.6)`, opacity: 0 },
+    { transform: `translate(${tx - size / 2}px,${ty - size / 2}px) scale(1)`, opacity: 1, offset: 0.55 },
+    { transform: `translate(${tx + s * 0.25 - size / 2}px,${ty - s * 0.35 - size / 2}px) scale(1.08)`, offset: 0.72 },
+    { transform: `translate(${tx + s * 0.35 - size / 2}px,${ty - size / 2}px) scale(1)` },
+  ], { duration: 820, easing: 'cubic-bezier(.3,.1,.5,1)', fill: 'forwards' });
+  cube.animate([{ transform: spinA }, { transform: fin }], { duration: 820, easing: 'cubic-bezier(.2,.6,.3,1)', fill: 'forwards' });
+  sh.animate([{ opacity: 0, transform: 'scale(.4)' }, { opacity: 0.45, transform: 'scale(1)' }], { duration: 820, fill: 'forwards' });
+  playAny(['dice', 'roll']) || play('move-opponent', 0.7);
+  setTimeout(() => {
+    const ok2 = r.cap === 2;
+    floatText(r.aaPos[0] + 1.25, r.aaPos[1] - 0.9, ok2 ? 'ПВО ×2' : 'ПВО ×1', ok2 ? '#9ad84b' : '#ffb347', 0.75);
+    burst(tx + s * 0.35, ty, ok2 ? '#9ad84b' : '#ffb347', 10, 2.2, { g: 0, life: 14 });
+  }, 830);
+  setTimeout(() => w.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 400, fill: 'forwards' }).finished.then(() => w.remove()), 2600);
+}
+// ---------- эмоции ----------
+const EMOTE_NAMES = ['Привет', 'Хм…', 'Ха-ха!', 'Повезло', 'Фью~', 'Улыбка', 'Подмигнуть', 'Есть!', 'Класс!', 'Цветы', 'Бе-бе', 'Круто'];
+let emoteReady = 0;
+function showEmote(id, e) {
+  const k = S && E.kingOf(S, id);
+  if (!k) return;
+  const o = pcs.get(k.id); if (!o) return;
+  o.el.querySelector('.emote')?.remove();
+  const b = document.createElement('div'); b.className = 'emote';
+  b.innerHTML = `<img src="/emotes/e${e}.png" alt="" draggable="false">`;
+  o.el.appendChild(b);
+  b.animate([{ transform: 'translate(-50%, 20%) scale(.2)', opacity: 0 }, { transform: 'translate(-50%, -6%) scale(1.08)', opacity: 1, offset: 0.6 }, { transform: 'translate(-50%, 0) scale(1)' }], { duration: 320, easing: 'ease-out' });
+  b.querySelector('img').animate([{ transform: 'rotate(-6deg)' }, { transform: 'rotate(6deg)' }], { duration: 700, iterations: 3, direction: 'alternate', easing: 'ease-in-out' });
+  playAny(['emote-' + e, 'emote']) || play('move-opponent', 0.6);
+  setTimeout(() => b.animate([{ opacity: 1, transform: 'translate(-50%, 0) scale(1)' }, { opacity: 0, transform: 'translate(-50%, -30%) scale(.9)' }], { duration: 300, fill: 'forwards' }).finished.then(() => b.remove()), 2600);
+}
+function openEmotes() {
+  if (!S || !myP()?.alive || !myP()?.king) return toast('Эмоции доступны, пока жив твой король', 'err');
+  const left = Math.ceil((emoteReady - Date.now()) / 1000);
+  closePop();
+  const pop = document.createElement('div'); pop.className = 'pop emotes';
+  pop.innerHTML = `<h5>Эмоции${left > 0 ? ` <small>через ${left} с</small>` : ''}</h5><div class="egrid">${EMOTE_NAMES.map((n, i) => `<button title="${n}" data-e="${i + 1}" ${left > 0 ? 'disabled' : ''}><img src="/emotes/e${i + 1}.png" alt="${n}"></button>`).join('')}</div>`;
+  $('emoteBtn').parentElement.appendChild(pop); popEl = pop;
+  pop.querySelectorAll('[data-e]').forEach(b => b.onclick = () => { send({ t: 'emote', e: +b.dataset.e }); emoteReady = Date.now() + 20000; closePop(); updEmoteBtn(); });
+}
+function updEmoteBtn() {
+  const b = $('emoteBtn'); if (!b) return;
+  const left = Math.ceil((emoteReady - Date.now()) / 1000);
+  b.classList.toggle('cd', left > 0); b.dataset.cd = left > 0 ? left : '';
+}
+setInterval(updEmoteBtn, 500);
 // ---------- туман: фигура вышла из тумана или ушла в него ----------
 function fogMove(o, e, map, create) {
   if (e.to && !o && create) { o = create(); }
   if (e.to && o) {
     o.x = e.to[0]; o.y = e.to[1]; o.el.style.transform = T(...e.to);
-    o.el.animate([{ opacity: 0, filter: 'blur(4px)' }, { opacity: 1, filter: 'none' }], { duration: 350 });
+    o.el.animate([{ opacity: 0, filter: 'blur(4px)' }, { opacity: 1, filter: 'none' }], { duration: 262 });
     lastHl([e.to]);
   } else if (!e.to && o) {
-    o.el.animate([{ opacity: 1 }, { opacity: 0, filter: 'blur(4px)' }], { duration: 300, fill: 'forwards' }).finished.then(() => o.el.remove());
+    o.el.animate([{ opacity: 1 }, { opacity: 0, filter: 'blur(4px)' }], { duration: 225, fill: 'forwards' }).finished.then(() => o.el.remove());
     map.delete([...map.entries()].find(([, v]) => v === o)?.[0]);
   }
 }
@@ -1043,29 +1155,29 @@ function puff(x, y, n = 6, power = 1, sc = 1) {
 function zoneFlash(x, y, own) {
   for (const [X, Y] of E.strikeArea(S, x, y)) {
     const d = document.createElement('div'); d.className = 'hl strike zoneflash' + (own ? ' own' : '') + (X === x && Y === y ? ' tgt' : ''); d.style.transform = T(X, Y); $('layerHl').appendChild(d);
-    d.animate([{ opacity: 0, transform: T(X, Y) + ' scale(.4)' }, { opacity: 1, transform: T(X, Y) }], { duration: 380, delay: (Math.abs(X - x) + Math.abs(Y - y)) * 70, easing: 'ease-out', fill: 'backwards' });
+    d.animate([{ opacity: 0, transform: T(X, Y) + ' scale(.4)' }, { opacity: 1, transform: T(X, Y) }], { duration: 285, delay: (Math.abs(X - x) + Math.abs(Y - y)) * 70, easing: 'ease-out', fill: 'backwards' });
   }
 }
 function explode(x, y) {
   const [cx, cy] = center(x, y);
   const ring = document.createElement('div'); ring.className = 'boom'; ring.style.left = cx + 'px'; ring.style.top = cy + 'px'; ring.style.width = ring.style.height = s * 1.6 + 'px';
-  $('layerFloat').appendChild(ring); ring.animate([{ transform: 'translate(-50%,-50%) scale(.2)', opacity: 1 }, { transform: 'translate(-50%,-50%) scale(1.15)', opacity: 0 }], { duration: 520, easing: 'ease-out' }).finished.then(() => ring.remove());
+  $('layerFloat').appendChild(ring); ring.animate([{ transform: 'translate(-50%,-50%) scale(.2)', opacity: 1 }, { transform: 'translate(-50%,-50%) scale(1.15)', opacity: 0 }], { duration: 390, easing: 'ease-out' }).finished.then(() => ring.remove());
   burst(cx, cy, '#ffcf4d', 26, 5, { size: 5, life: 30 }); burst(cx, cy, '#ff6a2b', 22, 4, { size: 6, life: 26 }); burst(cx, cy, '#3b3631', 14, 3.5, { size: 4 });
   puff(cx, cy, 16, 1.4, 1.3);
   if (S.cells[y * N + x] === 2) burst(cx, cy, '#cfe9ff', 26, 4.5, { size: 4 });
-  else addScorch(x, y).animate([{ opacity: 0 }, { opacity: 1 }], { duration: 300 });
+  else addScorch(x, y).animate([{ opacity: 0 }, { opacity: 1 }], { duration: 225 });
   shake(2.4); playAny(['explosion', 'boom']) || play('hurt');
 }
 function aaFire(aa, pt) {
   const [ax, ay] = center(...aa), tx = pt.gx, ty = pt.gy - pt.h;
   const o = [...sts.values()].find(q => q.x === aa[0] && q.y === aa[1]);
-  if (o) o.el.querySelector('.body').animate([{ transform: 'none' }, { transform: `translate(${-(tx - ax) / 40}px,${-(ty - ay) / 40}px) scale(.94)` }, { transform: 'none' }], { duration: 120, iterations: 3 });
+  if (o) o.el.querySelector('.body').animate([{ transform: 'none' }, { transform: `translate(${-(tx - ax) / 40}px,${-(ty - ay) / 40}px) scale(.94)` }, { transform: 'none' }], { duration: 90, iterations: 3 });
   for (let k = 0; k < 3; k++) setTimeout(() => {
     burst(ax, ay - s * 0.25, '#ffe08a', 8, 2.5, { g: 0, life: 10, size: 3 }); puff(ax, ay - s * 0.25, 3, 0.6, 0.7);
     const l = document.createElement('div'); l.className = 'tracer';
     const jx = tx + (Math.random() - 0.5) * s * 0.4, jy = ty + (Math.random() - 0.5) * s * 0.4, len = Math.hypot(jx - ax, jy - ay);
     l.style.width = len + 'px'; l.style.left = ax + 'px'; l.style.top = (ay - s * 0.25) + 'px'; l.style.transform = `rotate(${Math.atan2(jy - ay + s * 0.25, jx - ax)}rad)`;
-    $('layerFloat').appendChild(l); l.animate([{ opacity: 1, clipPath: 'inset(0 100% 0 0)' }, { opacity: 1, clipPath: 'inset(0 0 0 0)', offset: 0.4 }, { opacity: 0, clipPath: 'inset(0 0 0 60%)' }], { duration: 220 }).finished.then(() => l.remove());
+    $('layerFloat').appendChild(l); l.animate([{ opacity: 1, clipPath: 'inset(0 100% 0 0)' }, { opacity: 1, clipPath: 'inset(0 0 0 0)', offset: 0.4 }, { opacity: 0, clipPath: 'inset(0 0 0 60%)' }], { duration: 165 }).finished.then(() => l.remove());
   }, k * 90);
   playAny(['aa', 'flak']) || play('move-opponent', 0.8);
 }
@@ -1073,7 +1185,7 @@ function airBurst(pt, crash) {
   const x = pt.x, y = pt.y;
   burst(x, y, '#ffcf4d', 18, 4, { g: 0.02, life: 22 }); burst(x, y, '#ffffff', 8, 3, { g: 0, life: 12 }); puff(x, y, 10, 1, 1.1);
   const fl = document.createElement('div'); fl.className = 'boom small'; fl.style.left = x + 'px'; fl.style.top = y + 'px'; fl.style.width = fl.style.height = s + 'px';
-  $('layerFloat').appendChild(fl); fl.animate([{ transform: 'translate(-50%,-50%) scale(.3)', opacity: 1 }, { transform: 'translate(-50%,-50%) scale(1)', opacity: 0 }], { duration: 380 }).finished.then(() => fl.remove());
+  $('layerFloat').appendChild(fl); fl.animate([{ transform: 'translate(-50%,-50%) scale(.3)', opacity: 1 }, { transform: 'translate(-50%,-50%) scale(1)', opacity: 0 }], { duration: 285 }).finished.then(() => fl.remove());
   play('hurt', 0.6);
   // обломки падают на клетку под траекторией
   const [cx, cy] = center(...crash), deb = document.createElement('div'); deb.className = 'rocket debris'; deb.innerHTML = ROCKET;
@@ -1100,14 +1212,14 @@ function poofPawn(id, col) {
   const o = pws.get(id); if (!o) return;
   const m = new DOMMatrix(getComputedStyle(o.el).transform);
   burst(m.e + s / 2, m.f + s / 2, col, 16, 3);
-  o.el.animate([{ transform: o.el.style.transform, opacity: 1 }, { transform: o.el.style.transform + ' scale(1.4)', opacity: 0 }], { duration: 300 }).finished.then(() => o.el.remove());
+  o.el.animate([{ transform: o.el.style.transform, opacity: 1 }, { transform: o.el.style.transform + ' scale(1.4)', opacity: 0 }], { duration: 225 }).finished.then(() => o.el.remove());
   pws.delete(id);
 }
 function lastHl(sqs) { lastSqs = sqs; const L = $('layerHl'); L.querySelectorAll('.last').forEach(x => x.remove()); for (const [x, y] of sqs) { const d = document.createElement('div'); d.className = 'hl last'; d.style.transform = T(x, y); L.appendChild(d); } }
 function bumpBlocks(id, v) {
   if (v == null) return;
   if (S) { const p = E.player(S, id); if (p) p.blocks = v; }
-  document.querySelectorAll(`[data-blocks="${id}"]`).forEach(el => { el.textContent = v; el.animate([{ transform: 'scale(1.5)', color: '#ffd34d' }, { transform: 'scale(1)' }], { duration: 400 }); });
+  document.querySelectorAll(`[data-blocks="${id}"]`).forEach(el => { el.textContent = v; el.animate([{ transform: 'scale(1.5)', color: '#ffd34d' }, { transform: 'scale(1)' }], { duration: 300 }); });
 }
 function floatText(x, y, html, color = '#fff', size = 1) {
   const d = document.createElement('div'); d.className = 'float';
@@ -1119,16 +1231,16 @@ function flyBrick(fx, fy, tx, ty, delay) {
   d.innerHTML = ic('brick'); d.style.fontSize = s * 0.38 + 'px'; d.style.left = '0'; d.style.top = '0';
   $('layerFloat').appendChild(d);
   const [ax, ay] = center(fx, fy), [bx, by] = center(tx, ty), mx = (ax + bx) / 2, my = Math.min(ay, by) - s * 1.4;
-  d.animate([{ transform: `translate(${ax}px,${ay}px) translate(-50%,-50%) scale(.4)`, opacity: 0 }, { transform: `translate(${mx}px,${my}px) translate(-50%,-50%) scale(1)`, opacity: 1, offset: 0.5 }, { transform: `translate(${bx}px,${by}px) translate(-50%,-50%) scale(.5)`, opacity: 0.2 }], { duration: 520, delay, easing: 'ease-in-out', fill: 'backwards' }).finished.then(() => d.remove());
+  d.animate([{ transform: `translate(${ax}px,${ay}px) translate(-50%,-50%) scale(.4)`, opacity: 0 }, { transform: `translate(${mx}px,${my}px) translate(-50%,-50%) scale(1)`, opacity: 1, offset: 0.5 }, { transform: `translate(${bx}px,${by}px) translate(-50%,-50%) scale(.5)`, opacity: 0.2 }], { duration: 390, delay, easing: 'ease-in-out', fill: 'backwards' }).finished.then(() => d.remove());
 }
 function shake(level) {
   if (calm) return;
   const b = $('boardWrap'), k = level * 2;
-  b.animate([{ transform: 'none' }, { transform: `translate(${-k}px,${k / 2}px)` }, { transform: `translate(${k}px,${-k / 2}px)` }, { transform: `translate(${-k / 2}px,${-k / 3}px)` }, { transform: 'none' }], { duration: 320 });
+  b.animate([{ transform: 'none' }, { transform: `translate(${-k}px,${k / 2}px)` }, { transform: `translate(${k}px,${-k / 2}px)` }, { transform: `translate(${-k / 2}px,${-k / 3}px)` }, { transform: 'none' }], { duration: 240 });
 }
 function flashScreen(col) {
   const d = document.createElement('div'); d.style.cssText = `position:fixed;inset:0;background:${col};pointer-events:none;z-index:90`;
-  document.body.appendChild(d); d.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 500 }).finished.then(() => d.remove());
+  document.body.appendChild(d); d.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 375 }).finished.then(() => d.remove());
 }
 
 // ---------- частицы ----------
@@ -1216,68 +1328,126 @@ function cardHTML(p, cur) {
   const tag = !p.alive ? `<span class="tag-next">${p.place} место</span>` : !p.king ? '<span class="tag-next kingdead">король пал</span>' : p.id === cur && !S.over ? '<span class="tag-turn">ХОДИТ</span>' : p.id === nx && !S.over ? '<span class="tag-next">ДАЛЕЕ</span>' : '';
   return `<div class="av" style="background:#3a3835">${pieceSVG('king', p.king ? p.color : '#777')}</div>
     <div class="who"><div class="nm">${esc(p.name)}${p.id === me ? ' <small>(ты)</small>' : ''} ${S.teams ? teamChip(p.team) : ''} ${tag}</div>
-    <div class="meta">${p.hidden ? '<span class="fogtxt">скрыто туманом</span>' : `${armyHTML(p.id)}<span class="bk"><i>${ICON.brick}</i><span data-blocks="${p.id}">${coins(p)}</span></span><span>+${fmtInc(E.incomeOf(S, p.id))}/ход</span><span>пешек ${E.pawnsOf(S, p.id).length}/${S.cfg.maxPawns}</span>`}</div></div>
+    <div class="meta">${p.hidden ? '<span class="fogtxt">скрыто туманом</span>' : p.id === me ? `${armyHTML(p.id)}<span class="mutedtxt">казна — слева</span>` : `${armyHTML(p.id)}<span class="bk"><i>${ICON.brick}</i><span data-blocks="${p.id}">${coins(p)}</span></span><span>+${fmtInc(E.incomeOf(S, p.id))}/ход</span><span>ферм ${E.pawnsOf(S, p.id).length}/${E.farmCap(S, p.id)}</span>`}</div></div>
     <div class="clock" data-clock="${p.id}"><span class="ci">${ICON.clock}</span><span class="ct">${fmtClock(clockMs(p.id))}</span></div>`;
 }
 
 // ======================= ПАНЕЛЬ =======================
 function renderPanel() {
-  const el = $('tab-game');
+  const el = $('gameTop');
+  renderEco();
   if (!room) { el.innerHTML = '<div class="waiting">Подключаюсь…</div>'; return; }
-  if (!S) return renderLobby(el);
+  if (!S) { $('gameNav').innerHTML = ''; $('gameMid').classList.add('lobby'); return renderLobby(el); }
+  $('gameMid').classList.remove('lobby');
   $('phTitle').textContent = S.over ? 'Партия окончена' : 'Игра';
   const p = myP(), cur = E.current(S), my = canAct();
   let coach;
   if (S.over) coach = S.teams ? (S.winTeam != null ? `Победила команда <b>${E.TEAM_NAMES[S.winTeam]}</b>. Хозяин может начать реванш.` : 'Ничья.') : S.winner ? `Победил <b>${esc(E.player(S, S.winner).name)}</b>. Хозяин может начать реванш.` : 'Ничья.';
   else if (!p) coach = `Ты смотришь партию. Ходит <b>${esc(cur.name)}</b>.`;
   else if (!p.alive) coach = `Ты выбыл (${p.place} место). Можно смотреть и писать в чат.`;
-  else if (!p.king && turnCur === me) coach = `<b>Король пал.</b> ${p.doom >= S.cfg.doomTurns ? 'Это последний ход твоей армии' : 'Осталось ' + (S.cfg.doomTurns - p.doom + 1) + ' хода'} — забери с собой кого-нибудь!`;
   else if (turnCur !== me) {
     const alive = S.order.filter(id => E.player(S, id).alive), dist = (alive.indexOf(me) - alive.indexOf(cur.id) + alive.length) % alive.length;
-    coach = `Ходит <b>${esc(cur.name)}</b>. ${dist === 1 ? 'Ты следующий — готовься!' : `Твой ход через ${dist}.`}${p.king ? '' : ' Твой король пал: армия скоро исчезнет.'}`;
+    coach = `Ходит <b>${esc(cur.name)}</b>. ${dist === 1 ? 'Ты следующий — готовься!' : `Твой ход через ${dist}.`} Можно поставить премув: выбери фигуру или покупку заранее.`;
   } else if (pending) coach = 'Отправляю ход…';
-  else if (mode === 'move') { const pc = selObj(); coach = !pc ? '' : sel.t === 'pw' ? `Пешка ходит к центру на 1 клетку${pc.moved ? '' : ' (первый ход — до 2)'} и бьёт по диагонали вперёд. Улучшение — в окошке рядом.` : `${E.PIECE_NAMES[pc.kind]}: выбери клетку. Серое кольцо — взятие, красное — взятие короля.`; }
+  else if (mode === 'move') { const pc = selObj(); coach = !pc ? '' : pc.kind === 5 ? `Пешка ходит вперёд на 1 клетку${pc.moved ? '' : ' (первый ход — до 2, в любую из 4 сторон; потом она идёт только туда)'} и бьёт по диагонали вперёд.` : `${E.PIECE_NAMES[pc.kind]}: выбери клетку. Серое кольцо — взятие, красное — взятие короля.`; }
   else if (mode === 'buy') coach = `Куда поставить <b>${E.PIECE_ACC[buyKind]}</b>? Зелёные клетки — рядом с королём.`;
-  else if (mode === 'build') coach = 'Выбери клетку рядом со своей фигурой для пешки-фермы.';
+  else if (mode === 'build') coach = `Ферма приносит монеты каждый ход, её можно улучшать кликом. Сейчас ${E.pawnsOf(S, me).length}/${E.farmCap(S, me)} — дом даёт +${S.cfg.housePawns} к лимиту.`;
+  else if (mode === 'house') coach = `Дом увеличивает лимит ферм на ${S.cfg.housePawns}. Можно до ${S.cfg.maxHouses} домов. Выбери клетку рядом со своей фигурой.`;
   else if (mode === 'silo') coach = `Ракетная станция раз в ${S.cfg.siloCooldown} хода запускает залп из ${S.cfg.salvo} ракет на расстояние до ${S.cfg.siloRange} клеток. Выбери клетку рядом со своей фигурой.`;
   else if (mode === 'bag') coach = `Спальный мешок спасает короля: если его возьмут, он появится на мешке, но все твои монеты достанутся тому, кто его взял. Мешок один на доске, за партию — ${S.cfg.bagsPerGame}.`;
-  else if (mode === 'aa') coach = `Пушка ПВО сбивает до ${S.cfg.aaCap} вражеских ракет, которые пролетают над квадратом 5×5 вокруг неё. Две пушки рядом сбивают весь залп.`;
-  else if (mode === 'aim') coach = `Наведи на клетку — красный квадрат 3×3 покажет зону удара. ${S.cfg.salvo} ракеты упадут в случайные клетки зоны в начале твоего следующего хода и уничтожат всё, что там стоит, даже своих.`;
-  else if (mode === 'wall') coach = `Стена перекрывает дорогу всем, кроме коня. Чтобы сломать её, врагу нужно ${S.cfg.wallHp} удара. Выбери клетку рядом со своей фигурой.`;
+  else if (mode === 'aa') coach = `Когда над её зоной 5×5 летят вражеские ракеты, пушка ПВО бросает кубик: «1» — собьёт одну ракету, иначе две (шанс 80%).`;
+  else if (mode === 'aim') coach = `Наведи на клетку — красный квадрат 3×3 покажет зону удара. ${S.cfg.salvo} ракеты взлетят в начале твоего следующего хода и уничтожат всё, что стоит в зоне, даже своих.`;
   else coach = `<b>Твой ход!</b> Перетащи фигуру или купи новую. Взятие короля выбивает игрока. Доход: +${fmtInc(E.incomeOf(S, me))} монет в начале хода.${S.teams && S.players.some(q => E.canGive(S, me, q.id)) ? ' Нажми на короля союзника, чтобы передать ему монеты.' : ''}`;
 
   let acts = '';
   if (p && p.alive && !S.over) {
     const dis = c => (!my || c) ? 'disabled' : '';
-    acts = `<div class="shop">${[1, 2, 3, 4].map(k => `<button class="shopbtn ${mode === 'buy' && buyKind === k ? 'on' : ''}" data-buy="${k}" ${dis(!E.canBuy(S, me, k))}><span class="si">${pieceSVG(PIECE_KEYS[k], p.color)}</span><b>${E.PIECE_NAMES[k]}</b><small>${S.cfg.buy[k]} ${ic('brick')}</small><kbd>${k}</kbd></button>`).join('')}</div>
+    const shopOk = k => my ? E.canBuy(S, me, k) : canPlan() && E.canBuy(S, me, k, coinsNextTurn());
+    acts = `<div class="shop">${[5, 1, 2, 3, 4].map(k => `<button class="shopbtn ${mode === 'buy' && buyKind === k ? 'on' : ''} ${!my ? 'plan' : ''}" data-buy="${k}" ${shopOk(k) ? '' : 'disabled'}><span class="si">${pieceSVG(PIECE_KEYS[k], p.color)}</span><b>${E.PIECE_NAMES[k]}</b><small>${S.cfg.buy[k]} ${ic('brick')}</small><kbd>${k}</kbd></button>`).join('')}</div>
       <div class="acts">
-      <button class="act ${mode === 'build' ? 'on' : ''}" data-a="build" ${dis(!E.canBuild(S, me))}><span class="ai">${pieceSVG('pawn', p.color)}</span><span class="at"><b>Пешка-ферма</b><small>${S.cfg.pawnCost} ${ic('brick')} · ${E.pawnsOf(S, me).length}/${S.cfg.maxPawns}</small></span><kbd>Z</kbd></button>
-      <button class="act ${mode === 'wall' ? 'on' : ''}" data-a="wall" ${dis(!p.king || p.blocks < S.cfg.wallCost || E.wallsOf(S, me).length >= S.cfg.maxWalls || !E.buildTargets(S, me).length)}><span class="ai"><span class="wlicon"></span></span><span class="at"><b>Стена</b><small>${S.cfg.wallCost} ${ic('brick')} · ${E.wallsOf(S, me).length}/${S.cfg.maxWalls}</small></span><kbd>X</kbd></button>
+      <button class="act ${mode === 'build' ? 'on' : ''}" data-a="build" ${dis(!E.canBuild(S, me))}><span class="ai">${pieceSVG('farm', p.color)}</span><span class="at"><b>Ферма</b><small>${S.cfg.pawnCost} ${ic('brick')} · ${E.pawnsOf(S, me).length}/${E.farmCap(S, me)}</small></span><kbd>Z</kbd></button>
+      <button class="act ${mode === 'house' ? 'on' : ''}" data-a="house" ${dis(!E.canStruct(S, me, 'house'))}><span class="ai">${pieceSVG('house', p.color)}</span><span class="at"><b>Дом</b><small>${S.cfg.houseCost} ${ic('brick')} · ${E.structsOf(S, me, 'house').length}/${S.cfg.maxHouses}</small></span><kbd>X</kbd></button>
       ${siloBtn(p, dis)}
       <button class="act ${mode === 'aa' ? 'on' : ''}" data-a="aa" ${dis(!E.canStruct(S, me, 'aa'))}><span class="ai">${pieceSVG('aa', p.color)}</span><span class="at"><b>Пушка ПВО</b><small>${S.cfg.aaCost} ${ic('brick')} · ${E.structsOf(S, me, 'aa').length}/${S.cfg.maxAA}</small></span><kbd>V</kbd></button>
       <button class="act ${mode === 'bag' ? 'on' : ''}" data-a="bag" ${dis(!E.canStruct(S, me, 'bag'))}><span class="ai">${pieceSVG('bag', p.color)}</span><span class="at"><b>Спальный мешок</b><small>${S.cfg.bagCost} ${ic('brick')} · осталось ${E.bagsLeft(S, me)}</small></span><kbd>B</kbd></button>
     </div>`;
   }
   const isMe = turnCur === me && !S.over;
+  document.body.classList.toggle('myturn', canAct() || (isMe && !!myP()?.alive && running));
   el.innerHTML = `<div class="turnbar ${isMe ? 'me' : ''}"><span class="dot" style="background:${cur.color}"></span>${S.over ? 'Партия окончена' : isMe ? 'Твой ход' : 'Ходит ' + esc(cur.name)}<span class="sub">${S.fog ? `туман до ${S.cfg.fogLiftRound} круга · ` : ''}Круг ${S.round}${S.warn.length ? ' · обвал через ' + Math.min(...S.warn.map(w => w.dropRound - S.round)): ''}</span></div>
     <div class="coach"><div class="ava">${pieceSVG('knight', '#ffffff')}</div><div class="bub">${coach}</div></div>
-    ${acts}
-    <div class="movelist" id="moveList">${moveRows()}</div>
-    <div class="navbar">${p ? `<span class="stat">${ic('brick')}<span data-blocks="${p.id}">${p.blocks}</span></span><span class="stat">+${fmtInc(E.incomeOf(S, p.id))} за ход</span><span class="stat">фигур ${E.piecesOf(S, me).length}/${S.cfg.maxPieces}</span>` : '<span class="stat">Зритель</span>'}<span class="sp"></span>${p && p.alive && !S.over ? '<button class="btn gray" id="btnResign">' + ICON.flag.replace('<svg', '<svg width="14" height="14"') + ' Сдаться</button>' : ''}${!S.over && room.hostId === me ? '<button class="btn gray" id="btnAdmin">Админ</button>' : ''}${S.over && room.hostId === me ? '<button class="btn green sm" id="btnRe">Реванш</button>' : ''}</div>`;
+    ${acts}`;
+  $('moveList').innerHTML = moveRows();
+  $('gameNav').innerHTML = `<div class="navbar">${p && p.alive && !S.over ? `<button class="btn gray emobtn" id="emoteBtn" title="Эмоция над твоим королём (раз в 20 с)"><img src="/emotes/e6.png" alt="">Эмоции</button>` : p ? '' : '<span class="stat">Зритель</span>'}<span class="sp"></span>${p && p.alive && !S.over ? '<button class="btn gray" id="btnResign">' + ICON.flag.replace('<svg', '<svg width="14" height="14"') + ' Сдаться</button>' : ''}${!S.over && room.hostId === me ? '<button class="btn gray" id="btnAdmin">Админ</button>' : ''}${S.over && room.hostId === me ? '<button class="btn green sm" id="btnRe">Реванш</button>' : ''}</div>`;
+  if ($('emoteBtn')) { $('emoteBtn').onclick = e => { e.stopPropagation(); openEmotes(); }; $('emoteBtn').onpointerdown = e => e.stopPropagation(); updEmoteBtn(); }
   el.querySelectorAll('[data-buy]').forEach(b => b.onpointerdown = e => shopDrag(e, b, 'buy', +b.dataset.buy, () => toggleBuy(+b.dataset.buy)));
   el.querySelectorAll('.act').forEach(b => {
     const a = b.dataset.a;
-    const click = () => { if (a === 'wall') toggleWall(); else if (a === 'aa' || a === 'bag' || a === 'silo') toggleStruct(a); else if (a === 'fire') onStructKey(E.structsOf(S, me, 'silo')[0]); else toggleBuild(); };
+    const click = () => { if (a === 'aa' || a === 'bag' || a === 'silo' || a === 'house') toggleStruct(a); else if (a === 'fire') onStructKey(E.structsOf(S, me, 'silo')[0]); else toggleBuild(); };
     if (a === 'fire') b.onclick = click; else b.onpointerdown = e => shopDrag(e, b, a, null, click);
   });
   if ($('btnResign')) $('btnResign').onclick = () => { if (window.confirm('Сдаться и выйти из партии?')) send({ t: 'resign' }); };
   if ($('btnRe')) $('btnRe').onclick = () => send({ t: 'rematch' });
   if ($('btnAdmin')) $('btnAdmin').onclick = openAdmin;
-  const ml = $('moveList'); ml.scrollTop = ml.scrollHeight;
+  const ml = $('moveList'); if (!ml.classList.contains('hidden')) ml.scrollTop = ml.scrollHeight;
   ml.querySelectorAll('.mrow').forEach(r => r.onclick = () => {
     for (const [x, y] of JSON.parse(r.dataset.sqs)) { const d = document.createElement('div'); d.className = 'hl flash'; d.style.transform = T(x, y); $('layerHl').appendChild(d); setTimeout(() => d.remove(), 1600); }
   });
 }
+// ---------- левая панель экономики ----------
+function renderEco() {
+  const el = $('eco'); if (!el) return;
+  const p = myP();
+  if (!S || !p) { el.innerHTML = S ? '<div class="ecocard"><div class="eh">Зритель</div></div>' : ''; el.classList.toggle('empty', !S); return; }
+  const farms = E.pawnsOf(S, me), inc = E.incomeOf(S, me), cities = E.citiesOf(S, me).length, inh = E.inheritOf(S, me);
+  const row = (label, val, cls = '') => `<div class="er ${cls}"><span>${label}</span><b>${val}</b></div>`;
+  el.classList.remove('empty');
+  el.innerHTML = `<div class="ecocard">
+    <div class="eh">Казна</div>
+    <div class="coinsbig"><i>${ICON.brick}</i><span data-blocks="${me}">${p.blocks}</span></div>
+    <div class="incbig">+${fmtInc(inc)} <small>за ход</small></div>
+    <div class="ebreak">
+      ${row('Базовый доход', '+' + S.cfg.turnIncome)}
+      ${row(`Фермы (${farms.length})`, '+' + fmtInc(E.farmIncome(S, me)))}
+      ${cities ? row(`Города (${cities})`, '+' + cities * S.cfg.cityIncome, 'gold') : ''}
+      ${inh ? row('Фермы союзников', '+' + fmtInc(inh), 'blue') : ''}
+    </div>
+  </div>
+  <div class="ecocard">
+    <div class="er big"><span>Фермы</span><b>${farms.length}<small>/${E.farmCap(S, me)}</small></b></div>
+    <div class="farmbar">${[...Array(E.farmCap(S, me))].map((_, i) => `<i class="${farms[i] ? 'on l' + farms[i].level : ''}"></i>`).join('')}</div>
+    ${row('Дома', `${E.structsOf(S, me, 'house').length}/${S.cfg.maxHouses}`)}
+    ${row('Фигуры', `${E.piecesOf(S, me).length}/${S.cfg.maxPieces}`)}
+    ${row('Города', `${cities}/${(S.cities || []).length}`)}
+  </div>
+  ${!canAct() && canPlan() ? `<div class="ecocard dim">${row('К след. ходу', coinsNextTurn() + ' ' + ICON.brick)}</div>` : ''}`;
+}
+// ---------- подсказки: меняются раз в 15 секунд ----------
+const TIPS = [
+  'Фигуры можно перетаскивать мышкой — так быстрее, чем кликать.',
+  'Пока ходят другие, выбери фигуру и клетку — это премув, ход сыграется сам.',
+  'Премув покупки учитывает доход: можно заранее заказать фигуру на деньги следующего хода.',
+  'Спальный мешок спасает короля: он проснётся на мешке, но все монеты уйдут тому, кто его взял.',
+  'Ракетная станция бьёт залпом из 4 ракет по квадрату 3×3 на расстоянии до 12 клеток.',
+  'ПВО бросает кубик: «1» — сбивает одну ракету, иначе две.',
+  'Держи больше фигур рядом с городом, чтобы захватить его: +3 монеты каждый ход.',
+  'Дом добавляет +2 к лимиту ферм. Домов можно до трёх.',
+  'Пешка стоит 5 монет. Первым ходом она выбирает сторону — дальше идёт только туда.',
+  'Наведи мышь на пешку — стрелка покажет, куда она ходит.',
+  'Ферму можно улучшать кликом по ней: до 4 уровня.',
+  'Правый клик по клетке ставит метку, её видят все.',
+  'Конь, который бьёт короля и тяжёлую фигуру сразу, — бриллиантовый ход!',
+  'Кнопка «Эмоции» внизу панели — облачко над твоим королём.',
+];
+let tipI = Math.floor(Math.random() * TIPS.length);
+function showTip() {
+  tipI = (tipI + 1 + Math.floor(Math.random() * (TIPS.length - 1))) % TIPS.length;
+  for (const id of ['tipTop', 'tipLobby']) {
+    const el = $(id); if (!el) continue;
+    el.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 250 }).finished.then(() => { el.innerHTML = `<span class="tb">Совет</span>${esc(TIPS[tipI])}`; el.animate([{ opacity: 0, transform: 'translateY(4px)' }, { opacity: 1, transform: 'none' }], { duration: 300 }); });
+  }
+}
+showTip(); setInterval(showTip, 15000);
 function siloBtn(p, dis) {
   const si = E.structsOf(S, me, 'silo')[0];
   if (!si) return `<button class="act ${mode === 'silo' ? 'on' : ''}" data-a="silo" ${dis(!E.canStruct(S, me, 'silo'))}><span class="ai">${pieceSVG('silo', p.color)}</span><span class="at"><b>Ракетная станция</b><small>${S.cfg.siloCost} ${ic('brick')} · 0/1</small></span><kbd>C</kbd></button>`;
@@ -1287,8 +1457,8 @@ function siloBtn(p, dis) {
 // ---------- перетаскивание прямо из магазина ----------
 const SHOP = {
   buy: { img: k => pieceSVG(PIECE_KEYS[k], myP().color), targets: () => E.buyTargets(S, me), act: (k, x, y) => ({ type: 'buy', kind: k, x, y }), ok: k => E.canBuy(S, me, k) },
-  build: { img: () => pieceSVG('pawn', myP().color), targets: () => E.buildTargets(S, me), act: (k, x, y) => ({ type: 'build', x, y }), ok: () => E.canBuild(S, me) },
-  wall: { img: () => '<div class="stone"><i></i></div>', targets: () => E.buildTargets(S, me), act: (k, x, y) => ({ type: 'wall', x, y }), ok: () => myP().king && myP().blocks >= S.cfg.wallCost && E.wallsOf(S, me).length < S.cfg.maxWalls },
+  build: { img: () => pieceSVG('farm', myP().color), targets: () => E.buildTargets(S, me), act: (k, x, y) => ({ type: 'build', x, y }), ok: () => E.canBuild(S, me) },
+  house: { img: () => pieceSVG('house', myP().color), targets: () => E.buildTargets(S, me), act: (k, x, y) => ({ type: 'house', x, y }), ok: () => E.canStruct(S, me, 'house') },
   silo: { img: () => pieceSVG('silo', myP().color), targets: () => E.buildTargets(S, me), act: (k, x, y) => ({ type: 'silo', x, y }), ok: () => E.canStruct(S, me, 'silo') },
   aa: { img: () => pieceSVG('aa', myP().color), targets: () => E.buildTargets(S, me), act: (k, x, y) => ({ type: 'aa', x, y }), ok: () => E.canStruct(S, me, 'aa') },
   bag: { img: () => pieceSVG('bag', myP().color), targets: () => E.buildTargets(S, me), act: (k, x, y) => ({ type: 'bag', x, y }), ok: () => E.canStruct(S, me, 'bag') },
@@ -1296,7 +1466,8 @@ const SHOP = {
 function shopDrag(e, btn, kind, k, click) {
   if (e.button !== 0 || btn.disabled) return;
   const spec = SHOP[kind];
-  if (!spec || !canAct() || !spec.ok(k)) return click();
+  const planning = !canAct() && kind === 'buy' && canPlan() && E.canBuy(S, me, k, coinsNextTurn());
+  if (!spec || (!(canAct() && spec.ok(k)) && !planning)) return click();
   e.preventDefault();
   const sx = e.clientX, sy = e.clientY, targets = spec.targets(), key = t => t[0] + ',' + t[1];
   const set = new Set(targets.map(key));
@@ -1326,6 +1497,7 @@ function shopDrag(e, btn, kind, k, click) {
     if (ghost) ghost.remove(); if (preview) preview.remove();
     if (!moved) return click();
     if (cell && canAct()) sendAct(spec.act(k, ...cell));
+    else if (cell && planning) planBuy(k, ...cell);
     else setMode(null);
   };
   addEventListener('pointermove', move); addEventListener('pointerup', up);
@@ -1353,6 +1525,7 @@ function renderLobby(el) {
   const link = location.origin + '/r/' + room.code;
   const modeIcon = { bullet: '<img class="pz" src="/bullet.png" alt="">', blitz: '<img class="pz" src="/blitz.png" alt="">', rapid: '<img class="pz" src="/rapid.png" alt="">' };
   el.innerHTML = `<div class="tscroll">
+    <div class="tipline lobbytip" id="tipLobby"><span class="tb">Совет</span>${esc(TIPS[tipI])}</div>
     <div class="sect"><h4>Комната</h4><div class="roomcode"><b>${esc(room.code)}</b><button class="btn gray sm" id="btnCopy"><span style="width:16px;height:16px;display:inline-block">${ICON.copy}</span>Ссылка</button></div></div>
     <div class="sect"><h4>Контроль времени</h4><div class="modes">${Object.entries(E.MODES).map(([k, v]) => `<button class="mode ${room.settings.mode === k ? 'on' : ''}" data-mode="${k}" ${host ? '' : 'disabled'}><div class="mi">${modeIcon[k]}</div><b>${v.name}</b><span>${v.label}</span></button>`).join('')}</div>
       <div class="optrow"><span>Сжатие доски${room.settings.rts ? ' <small>(в RTS выключено)</small>' : ''}</span><input type="checkbox" id="optShrink" ${room.settings.shrink && !room.settings.rts ? 'checked' : ''} ${host && !room.settings.rts ? '' : 'disabled'} style="accent-color:var(--green);width:18px;height:18px"></div>
@@ -1418,14 +1591,23 @@ function addChat(i, quiet) {
   const d = document.createElement('div'); d.className = 'cm' + (i.sys ? ' sys' : '');
   d.innerHTML = i.sys ? esc(i.text) : `<b style="color:${i.color}">${esc(i.name)}</b>${esc(i.text)}`;
   const L = $('chatList'); L.appendChild(d); L.scrollTop = L.scrollHeight;
-  if (!quiet && !i.sys && !$('tab-chat').classList.contains('on')) $('chatBadge').classList.remove('hidden');
+  if (!quiet && !i.sys && (!$('tab-game').classList.contains('on') || $('chatBox').classList.contains('hidden'))) $('chatBadge').classList.remove('hidden');
   void unread;
 }
 $('chatForm').onsubmit = e => { e.preventDefault(); const t = $('chatInput').value.trim(); if (t) send({ t: 'chat', text: t }); $('chatInput').value = ''; };
+let showMoves = false;
+function setMoves(on) {
+  showMoves = on;
+  $('moveList').classList.toggle('hidden', !on); $('chatBox').classList.toggle('hidden', on);
+  $('tabMovesTxt').textContent = on ? 'Чат' : 'Ходы';
+  if (on) { const ml = $('moveList'); ml.scrollTop = ml.scrollHeight; } else { $('chatBadge').classList.add('hidden'); const L = $('chatList'); L.scrollTop = L.scrollHeight; }
+}
 document.querySelectorAll('#tabs button').forEach(b => b.onclick = () => {
-  document.querySelectorAll('#tabs button').forEach(x => x.classList.toggle('on', x === b));
-  document.querySelectorAll('.tab').forEach(x => x.classList.toggle('on', x.id === 'tab-' + b.dataset.tab));
-  if (b.dataset.tab === 'chat') { $('chatBadge').classList.add('hidden'); $('chatInput').focus(); }
+  // кнопка «Ходы/Чат» переключает нижнюю часть вкладки «Игра»: чат или таблица ходов
+  const tab = b.dataset.tab === 'moves' ? 'game' : b.dataset.tab;
+  if (b.dataset.tab === 'moves') setMoves($('tab-game').classList.contains('on') ? !showMoves : true);
+  document.querySelectorAll('#tabs button').forEach(x => x.classList.toggle('on', x.dataset.tab === tab));
+  document.querySelectorAll('.tab').forEach(x => x.classList.toggle('on', x.id === 'tab-' + tab));
 });
 function toast(text, kind = '') {
   const d = document.createElement('div'); d.className = 'toast ' + kind;
@@ -1441,27 +1623,28 @@ function renderAll() { renderPanel(); renderCards(); renderPlayersTab(); }
 
 function renderRules() {
   const cfg = E.CFG;
-  const rows = [['king', 'Король', '1 клетка в любую сторону', 'есть с начала'], ['knight', 'Конь', 'буквой «Г», перепрыгивает', cfg.buy[1]], ['bishop', 'Слон', 'по диагонали сколько угодно', cfg.buy[2]], ['rook', 'Ладья', 'по прямой сколько угодно', cfg.buy[3]], ['queen', 'Ферзь', 'в любую сторону сколько угодно', cfg.buy[4]]];
+  const rows = [['king', 'Король', '1 клетка в любую сторону', 'есть с начала'], ['pawn', 'Пешка', 'вперёд на 1 (первый ход до 2, в любую из 4 сторон), бьёт по диагонали вперёд', cfg.buy[5]], ['knight', 'Конь', 'буквой «Г», перепрыгивает', cfg.buy[1]], ['bishop', 'Слон', 'по диагонали сколько угодно', cfg.buy[2]], ['rook', 'Ладья', 'по прямой сколько угодно', cfg.buy[3]], ['queen', 'Ферзь', 'в любую сторону сколько угодно', cfg.buy[4]]];
   $('tab-rules').innerHTML = `<div class="tscroll rules">
     <h3>Цель</h3><p>Сохранить своего короля, когда все остальные потеряли своих. Доска 20×20, игроки ходят по очереди.</p>
     <h3>Фигуры</h3><table>${rows.map(r => `<tr><td><div class="rp">${pieceSVG(r[0], '#f4f4f4')}</div></td><td><b>${r[1]}</b></td><td>${r[2]}</td><td>${r[3]}${typeof r[3] === 'number' ? ' монет' : ''}</td></tr>`).join('')}</table>
-    <p>Купленная фигура появляется на свободной клетке рядом с королём. Всего не больше ${cfg.maxPieces} фигур вместе с королём.</p>
-    <h3>Ход</h3><p>За ход одно действие: сходить фигурой или пешкой, купить фигуру, поставить или улучшить пешку, поставить стену. В начале хода: +${cfg.turnIncome} монеты и доход пешек.</p>
-    <h3>Взятие</h3><p>Встал на клетку врага — забрал фигуру. У всех фигур одна жизнь. За взятие фигуры получаешь половину её цены, за пешку +${cfg.pawnReward}, за короля — половину монет его хозяина.</p>
-    <h3>Король пал</h3><p>Если твоего короля взяли, армия сереет. Ты делаешь ещё ${cfg.doomTurns} хода (покупать и строить уже нельзя), после этого фигуры растворяются.</p>
-    <h3>Стены</h3><p>${cfg.wallCost} монет, ставится рядом с любой своей фигурой, до ${cfg.maxWalls} штук (клавиша X). Сквозь стену не пройти и не проскользить — только конь перепрыгивает. Чтобы сломать чужую стену, нужно ${cfg.wallHp} удара: после первого она трескается, после второго фигура встаёт на её место. </p>
-    <h3>Вода</h3><p>Озёра каждый раз разные. На воду нельзя встать, ладья, слон и ферзь через неё не скользят, конь перепрыгивает. В центре доски воды не бывает.</p>
-    <h3>Шах</h3><p>Король под ударом подсвечивается красным. Если взять короля, его армия сереет и через два хода исчезает.</p>
-    <h3>Пешки-фермы</h3><p>${cfg.pawnCost} монет, ставится рядом с любой своей фигурой, до ${cfg.maxPawns} штук. Ходит только к центру доски (направление у каждого игрока своё и не меняется, пешка может пройти центр до края): на 1 клетку, первый ход — до 2. Бьёт по диагонали вперёд. Нажми на свою пешку — увидишь ходы и окошко улучшения.</p>
+    <p>Купленная фигура появляется на свободной клетке рядом с королём. Всего не больше ${cfg.maxPieces} фигур вместе с королём. Пешка первым ходом выбирает сторону и дальше идёт только туда — наведи на неё мышь, стрелка покажет направление.</p>
+    <h3>Ход</h3><p>За ход одно действие: сходить фигурой, купить фигуру, поставить или улучшить ферму, построить постройку, дать залп. В начале хода: +${cfg.turnIncome} монеты, доход ферм и городов.</p>
+    <h3>Взятие</h3><p>Встал на клетку врага — забрал фигуру или постройку. У всех одна жизнь. За фигуру получаешь половину её цены, за ферму +${cfg.pawnReward}, за постройку — половину цены, за короля — половину монет его хозяина.</p>
+    <h3>Король пал</h3><p>Если твоего короля взяли, ты сразу выбываешь и армия исчезает. В командном режиме твои фермы остаются и приносят 50% дохода союзнику, у которого меньше всего монет.</p>
+    <h3>Фермы</h3><p>${cfg.pawnCost} монет, ставится рядом с любой своей фигурой (клавиша Z). Не ходит, приносит монеты каждый ход. Нажми на ферму — откроется улучшение. Без домов можно ${cfg.maxPawns} ферм${cfg.rtsMaxPawns !== cfg.maxPawns ? ` (в RTS — ${cfg.rtsMaxPawns})` : ''}, каждый дом добавляет ещё ${cfg.housePawns}.</p>
     <table>${BADGES.map((b, i) => `<tr><td><span class="bdg">${badgeSVG(i + 1)}</span></td><td>Уровень ${i + 1}</td><td>+${cfg.pawnIncome[i]} за ход</td><td>${i === 0 ? cfg.pawnCost + ' (постройка)' : cfg.pawnUp[i - 1]}</td></tr>`).join('')}</table>
-    <h3>Ракетная станция</h3><p>${cfg.siloCost} монет, одна на игрока. Раз в ${cfg.siloCooldown} хода даёт залп из ${cfg.salvo} ракет в квадрат 3×3 на расстоянии до ${cfg.siloRange} клеток (клавиша C, или нажми на станцию). Зона подсвечивается красным для всех, король в ней получает шах. Ракеты падают в случайные клетки зоны в начале твоего следующего хода и уничтожают всё, что там стоит, даже своих. Стене снимают один удар. На клетках остаётся гарь на ${cfg.scorchRounds} круга.</p>
-    <h3>Пушка ПВО</h3><p>${cfg.aaCost} монет, до ${cfg.maxAA} штук (клавиша V). Сбивает до ${cfg.aaCap} вражеских ракет, чья дорога от станции до цели проходит над квадратом 5×5 вокруг пушки. Две пушки с общей зоной сбивают весь залп. Обломки падают на клетку под траекторией и ничего не ломают. Наведи мышь на пушку — увидишь её зону. Станцию и пушку можно взять, как пешку.</p>
-    <h3>Спальный мешок</h3><p>${cfg.bagCost} монет (клавиша B). На доске может стоять один мешок, за партию — не больше ${cfg.bagsPerGame}. Если твоего короля возьмут (или он упадёт с доски, или его накроет ракетой), он появится на мешке и игра продолжится, но все твои монеты достанутся тому, кто взял короля. Мешок при этом исчезает. Враг может взять мешок, как любую постройку.</p>
-    <h3>Командный режим</h3><p>Две команды, союзники появляются рядом и ходят по очереди с соперниками. Монеты у каждого свои. Бить фигуры союзника нельзя. Если твой король стоит вплотную к королю союзника, нажми на его короля и передай сколько угодно монет — ход на это не тратится. Побеждает команда, у которой остался хотя бы один король.</p>
-    <h3>RTS</h3><p>Только вместе с командным режимом. Туман войны: видны клетки, куда твои и союзные фигуры могут сходить или ударить, и соседние с ними. Если фигура ушла, то, что она видела, остаётся видно ещё ход. С ${cfg.fogLiftRound}-го круга туман пропадает. Доска не сужается, пешек можно до ${cfg.rtsMaxPawns}, но приносят они вдвое меньше.</p>
-    <h3>Сжатие</h3><p>С ${cfg.shrinkStartRound}-го круга края доски краснеют и через ${cfg.warnRounds} круга обваливаются вместе со всем, что на них стоит. Доска обваливается до самого центра. Если последние короли падают одновременно, побеждает тот, у кого сильнее армия.</p>
-    <h3>Часы</h3><p>У каждого свои часы на партию. Пуля 30 с +1, Блиц 1 мин +2, Рапид 1,5 мин +3 за ход. Часы краснеют, когда остаётся 10 с (Пуля), 15 с (Блиц) или 20 с (Рапид). Время вышло — ты выбыл.</p>
-    <h3>Управление</h3><p>Перетащи фигуру или нажми на неё и выбери точку. Правая кнопка — отметить клетку оранжевым для всех (у каждого до 2 меток, повторный клик убирает; выбывшие и зрители метки не ставят). 1–4 — купить коня, слона, ладью, ферзя (кнопки магазина можно перетаскивать прямо на доску). Z — пешка, X — стена, C — ракетная станция или залп, V — пушка ПВО, B — спальный мешок. Esc — отмена. Пока ходят другие, можно поставить премув: выбери фигуру и клетку — ход сделается сам в начале твоего хода, а если он станет невозможен, появится сообщение.</p></div>`;
+    <h3>Дом</h3><p>${cfg.houseCost} монет, до ${cfg.maxHouses} штук (клавиша X). Каждый дом +${cfg.housePawns} к лимиту ферм.</p>
+    <h3>Города</h3><p>На карте 3–4 города, далеко от королей. На клетку города встать нельзя. У кого в квадрате 3×3 вокруг города больше фигур, тот его захватывает и получает +${cfg.cityIncome} монеты каждый ход. Город остаётся за владельцем, пока кто-то не поставит рядом больше фигур.</p>
+    <h3>Вода</h3><p>Озёра каждый раз разные. На воду нельзя встать, ладья, слон и ферзь через неё не скользят, конь перепрыгивает. В центре доски воды не бывает.</p>
+    <h3>Шах</h3><p>Король под ударом подсвечивается красным. Пока король под шахом, премув не сыграется.</p>
+    <h3>Ракетная станция</h3><p>${cfg.siloCost} монет, одна на игрока (клавиша C, или нажми на станцию). Раз в ${cfg.siloCooldown} хода: выбираешь квадрат 3×3 на расстоянии до ${cfg.siloRange} клеток — он краснеет для всех, король в нём получает шах. В начале твоего следующего хода ${cfg.salvo} ракеты взлетают и падают в случайные клетки зоны, уничтожая всё, даже своих. Остаётся гарь на ${cfg.scorchRounds} круга.</p>
+    <h3>Пушка ПВО</h3><p>${cfg.aaCost} монет, до ${cfg.maxAA} штук (клавиша V). Если над её зоной 5×5 летят вражеские ракеты, пушка бросает кубик: «1» — сбивает одну ракету, иначе две (шанс 80%). Обломки падают под траекторией и ничего не ломают.</p>
+    <h3>Спальный мешок</h3><p>${cfg.bagCost} монет (клавиша B). На доске один мешок, за партию — не больше ${cfg.bagsPerGame}. Если короля возьмут, он появится на мешке, но все твои монеты достанутся тому, кто его взял.</p>
+    <h3>Командный режим</h3><p>Две команды, союзники появляются рядом. Бить фигуры союзника нельзя. Король вплотную к королю союзника — нажми на его короля и передай монеты, ход не тратится. Побеждает команда, у которой остался хотя бы один король.</p>
+    <h3>RTS</h3><p>Только с командами. Туман войны до ${cfg.fogLiftRound}-го круга: видны клетки, куда твои и союзные фигуры могут сходить или ударить, и соседние. Доска не сужается, ферм можно до ${cfg.rtsMaxPawns} без домов.</p>
+    <h3>Сжатие</h3><p>С ${cfg.shrinkStartRound}-го круга края доски краснеют и через ${cfg.warnRounds} круга обваливаются вместе со всем, что на них стоит. Если последние короли падают одновременно, побеждает тот, у кого сильнее армия.</p>
+    <h3>Часы</h3><p>Пуля 30 с +1, Блиц 1 мин +2, Рапид 1,5 мин +3 за ход. Время вышло — ты выбыл.</p>
+    <h3>Управление</h3><p>Перетащи фигуру или нажми на неё и выбери клетку; выбрал фигуру — можно кликнуть по врагу, чтобы взять. 1–5 — купить коня, слона, ладью, ферзя, пешку (кнопки магазина можно тащить на доску). Z — ферма, X — дом, C — станция или залп, V — ПВО, B — мешок. Правая кнопка — метка для всех. Esc — отмена. Пока ходят другие — премув хода или покупки. «Эмоции» — облачко над твоим королём раз в 20 секунд.</p></div>`;
 }
 
 // ======================= СТАРТ =======================

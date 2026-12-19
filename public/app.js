@@ -192,6 +192,7 @@ function makePiece(pc) {
   return o;
 }
 function updPiece(o, pc) {
+  if (drag && drag.o === o) { o.x = pc.x; o.y = pc.y; return; }   // сейчас её тащат — на место встанет при отпускании
   if (o.kind !== pc.kind) { o.body.innerHTML = pieceSVG(PIECE_KEYS[pc.kind], colorOf(pc.owner)); o.kind = pc.kind; }
   o.x = pc.x; o.y = pc.y;
   o.el.style.transform = T(pc.x, pc.y); o.el.style.zIndex = 10 + pc.y * 2;
@@ -547,22 +548,34 @@ function onObjPointer(e) {
     o.el.style.transform = `translate(${wx - s / 2}px,${wy - s / 2}px)`;
     for (const h of $('layerHint').children) h.classList.toggle('dragover', +h.dataset.x === gx && +h.dataset.y === gy);
   };
+  const snapHome = (ev, illegal) => {
+    // фигура всегда возвращается на свою клетку — мгновенно
+    const pc = S && S.pieces.find(q => q.id === id);
+    o.el.getAnimations().forEach(a => a.cancel());
+    o.el.classList.remove('dragging');
+    for (const h of $('layerHint').children) h.classList.remove('dragover');
+    if (!pc) { o.el.remove(); pcs.delete(id); return; }
+    o.el.style.transform = T(pc.x, pc.y); o.el.style.zIndex = 10 + pc.y * 2;
+    if (illegal) { play('illegal'); if (canAct()) toast(pc.kind === 5 ? 'Пешка ходит вперёд, а бьёт по диагонали вперёд' : 'Так эта фигура не ходит', 'err'); }
+  };
+  o.el.onpointercancel = o.el.onlostpointercapture = () => { if (drag && drag.o === o) { drag = null; o.el.onpointermove = o.el.onpointerup = null; snapHome(null, false); } };
   o.el.onpointerup = ev => {
-    o.el.onpointermove = o.el.onpointerup = null;
+    o.el.onpointermove = o.el.onpointerup = o.el.onpointercancel = o.el.onlostpointercapture = null;
     const d = drag; drag = null;
     o.el.classList.remove('dragging');
-    if (!d) return;
-    if (!d.moved) { if (d.wasSel) setMode(null); else if (isPw && canAct()) showPawnPop(id); return; }
+    if (!d) return snapHome(ev, false);
+    if (!d.moved) { if (d.wasSel) setMode(null); return; }
     const { gx, gy } = toGrid(ev, rect);
-    const cur0 = selObj();
-    if (cur0 && !canAct() && selMoves().some(([x, y]) => x === gx && y === gy)) { o.el.style.transform = T(cur0.x, cur0.y); doMove(key, gx, gy); }
-    else if (cur0 && selMoves().some(([x, y]) => x === gx && y === gy)) { o.el.style.transform = T(gx, gy); o.el.style.zIndex = (isPw ? 9 : 10) + gy * 2; void o.el.offsetWidth; dropTo = { t: key.t, id, x: gx, y: gy }; doMove(key, gx, gy); }
-    else if (cur0) {
-      // неверная клетка: фигура сразу возвращается домой, выбор остаётся — можно ходить снова
-      o.el.getAnimations().forEach(a => a.cancel());
-      o.el.style.transform = T(cur0.x, cur0.y); o.el.style.zIndex = 10 + cur0.y * 2;
-      for (const h of $('layerHint').children) h.classList.remove('dragover');
-      if (gx !== cur0.x || gy !== cur0.y) { play('illegal'); if (canAct()) toast(cur0.kind === 5 ? 'Пешка ходит вперёд, а бьёт по диагонали вперёд' : 'Так эта фигура не ходит', 'err'); }
+    const pc = S && S.pieces.find(q => q.id === id && q.owner === me);
+    if (!pc) return snapHome(ev, false);
+    // ходы считаем по актуальному состоянию, даже если за время перетаскивания ход сменился
+    const moves = canAct() ? E.legalMoves(S, pc) : canPlan() ? preMoves('pc', pc) : [];
+    const ok = moves.some(([x, y]) => x === gx && y === gy);
+    if (ok && !canAct()) { snapHome(ev, false); doMove(key, gx, gy); }
+    else if (ok) { o.el.style.transform = T(gx, gy); o.el.style.zIndex = 10 + gy * 2; void o.el.offsetWidth; dropTo = { t: key.t, id, x: gx, y: gy }; doMove(key, gx, gy); }
+    else {
+      snapHome(ev, gx !== pc.x || gy !== pc.y);
+      if (canAct() || canPlan()) setMode('move', key);   // выбор остаётся — можно сразу сходить снова
     }
   };
 }
@@ -615,10 +628,21 @@ function preMoves(t, o) {
     return out;
   }
   const K = [[1, -2], [2, -1], [2, 1], [1, 2], [-1, 2], [-2, 1], [-2, -1], [-1, -2]];
-  if (o.kind === 0) { for (const [dx, dy] of E.DIR8) push(o.x + dx, o.y + dy); return out; }
+  if (o.kind === 0) { const att = enemyAttacks(); for (const [dx, dy] of E.DIR8) if (!att.has((o.x + dx) + ',' + (o.y + dy))) push(o.x + dx, o.y + dy); return out; }
   if (o.kind === 1) { for (const [dx, dy] of K) push(o.x + dx, o.y + dy); return out; }
   E.DIR8.forEach(([dx, dy], i) => { if (!(o.kind === 4 || (o.kind === 2 ? i % 2 === 1 : i % 2 === 0))) return; let x = o.x + dx, y = o.y + dy; while (land(x, y)) { push(x, y); x += dx; y += dy; } });
   return out;
+}
+/** Клетки, которые бьют чужие фигуры (пешки — только по диагонали вперёд). */
+function enemyAttacks() {
+  const set = new Set();
+  for (const q of S.pieces) {
+    if (E.ally(S, q.owner, me)) continue;
+    if (q.kind === 5) { for (const [fx, fy] of E.pawnDirs(q)) for (const [dx, dy] of fx === 0 ? [[-1, fy], [1, fy]] : [[fx, -1], [fx, 1]]) set.add((q.x + dx) + ',' + (q.y + dy)); continue; }
+    if (q.kind === 0) { for (const [dx, dy] of E.DIR8) set.add((q.x + dx) + ',' + (q.y + dy)); continue; }
+    for (const [x, y] of E.legalMoves(S, q)) set.add(x + ',' + y);
+  }
+  return set;
 }
 /** В начале своего хода пробуем выполнить премув. */
 function tryPremove() {
@@ -639,6 +663,7 @@ function tryPremove() {
   }
   const o = S.pieces.find(q => q.id === pm.id && q.owner === me);
   if (!o) { play('illegal'); return toast('Премув отменён: этой фигуры больше нет', 'warn'); }
+  if (o.kind === 0 && enemyAttacks().has(pm.x + ',' + pm.y)) { play('illegal'); return toast('Премув отменён: король встал бы под шах', 'warn'); }
   const ok = E.legalMoves(S, o).some(([x, y]) => x === pm.x && y === pm.y);
   if (!ok) { play('illegal'); return toast('Премув отменён: этот ход уже невозможен', 'warn'); }
   sel = { t: 'pc', id: pm.id }; dropTo = null;
@@ -755,7 +780,7 @@ async function onEvents(m) {
   running = m.keepRunning || false; clocks = m.clocks; clockRef = performance.now();
   if (!m.keepRunning) { turnCur = null; refreshTurnMarks(); }
   pending = false;
-  if (mode) setMode(null);
+  if (mode && !drag) setMode(null);
   await animateEvents(m.events);
   S = m.state; dropTo = null;
   applyState();
@@ -1725,7 +1750,7 @@ function renderRules() {
 
 // ======================= ВЕРСИЯ =======================
 // Меняй при каждом обновлении: номер и три слова о главном.
-const VERSION = { n: 9, note: 'премув построек, фикс' };
+const VERSION = { n: 10, note: 'фигуры всегда на месте' };
 $('ver').textContent = `version ${VERSION.n}: ${VERSION.note}`;
 
 // ======================= СТАРТ =======================

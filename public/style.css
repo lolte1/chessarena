@@ -763,7 +763,7 @@ body.calm.lowtime #turnGlow::after{animation:none}
 .monster .slime{position:absolute;left:10%;right:10%;bottom:4%;height:16%;border-radius:50%;background:rgba(150,210,80,.45);filter:blur(2px)}
 .slimetrail{position:absolute;left:0;top:0;width:var(--s);height:var(--s);background:radial-gradient(ellipse at 50% 75%,rgba(150,210,80,.5) 0 30%,transparent 60%);pointer-events:none}
 .scpsvg{width:100%;height:100%;overflow:visible}
-.monster.scp .mfig{left:-30%;right:-30%;height:165%;filter:drop-shadow(0 3px 3px rgba(0,0,0,.5))}
+.monster.scp .mfig{left:-40%;right:-40%;height:175%;filter:drop-shadow(0 3px 3px rgba(0,0,0,.5))}
 .monster.scp .pose{display:none}
 .monster.scp.idle .crouch,.monster.scp.rest .crouch{display:inline}
 .monster.scp.rage .stand{display:inline}
@@ -773,7 +773,6 @@ body.calm.lowtime #turnGlow::after{animation:none}
 .monster.scp .tears .t2{animation-delay:.6s}
 .monster.scp.rest .tears{display:none}
 @keyframes tear{0%{transform:translateY(0);opacity:0}15%{opacity:1}100%{transform:translateY(34px);opacity:0}}
-.monster.scp.rage .stand{animation:jitter .11s steps(2) infinite}
 @keyframes jitter{0%{transform:translate(-1px,0)}50%{transform:translate(1.5px,-1px)}100%{transform:translate(-1px,1px)}}
 .monster.scp.screaming .mouth{animation:mouth .25s ease-in-out infinite alternate;transform-origin:51px 34px}
 @keyframes mouth{to{transform:scaleY(1.35)}}
@@ -822,11 +821,33 @@ body.calm.lowtime #turnGlow::after{animation:none}
 .chaosban b{display:block;font-size:34px;font-weight:900;text-shadow:0 3px 0 #000;letter-spacing:.02em}
 .chaosban span{display:block;margin-top:6px;font-size:14px;color:#f3d9c4}
 
-/* SCP-096: стоячая поза — рисунок игрока */
-.monster.scp .mshadow{position:absolute;left:12%;right:12%;bottom:2%;height:16%;border-radius:50%;background:rgba(0,0,0,.38);filter:blur(1.5px)}
-.monster.scp .scpsvg{position:absolute;inset:0}
-.monster.scp .scpsvg ellipse[fill^="rgba(0,0,0"]{display:none}
-.monster.scp img.stand{position:absolute;left:50%;bottom:0;height:100%;width:auto;transform:translateX(-50%);display:none;pointer-events:none}
-.monster.scp.rage img.stand{display:block}
-.monster.scp.rage img.stand{animation:jit2 .11s steps(2) infinite}
-@keyframes jit2{0%{translate:-1px 0}50%{translate:1.5px -1px}100%{translate:-1px 1px}}
+
+/* SCP-096: векторная фигура по рисунку игрока */
+.monster.scp .mshadow{position:absolute;left:14%;right:14%;bottom:2%;height:15%;border-radius:50%;background:rgba(0,0,0,.4);filter:blur(1.5px)}
+.monster.scp .scpsvg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
+.monster.scp .pose{display:none}
+.monster.scp.idle .crouch,.monster.scp.rest .crouch{display:inline}
+.monster.scp.rage .stand{display:inline}
+.monster.scp.idle .sobber{animation:sob2 1.2s ease-in-out infinite}
+@keyframes sob2{0%,100%{transform:none}25%{transform:translateY(1.2px) rotate(1.5deg)}40%{transform:none}60%{transform:translateY(1px) rotate(1deg)}}
+.monster.scp .stand .armF,.monster.scp .stand .armB{animation:armsway 1.8s ease-in-out infinite alternate}
+.monster.scp .stand .armB{animation-delay:-.9s}
+@keyframes armsway{from{transform:rotate(-4deg)}to{transform:rotate(6deg)}}
+.monster.scp .stand .head{transform-origin:76px 44px;animation:twitch 2.6s steps(1) infinite}
+@keyframes twitch{0%,100%{transform:none}48%{transform:rotate(-6deg)}52%{transform:rotate(4deg)}56%{transform:none}}
+.monster.scp.walking .legB{animation:stepB .3s ease-in-out infinite alternate}
+.monster.scp.walking .legF{animation:stepB .3s ease-in-out infinite alternate-reverse}
+@keyframes stepB{from{transform:rotate(-16deg)}to{transform:rotate(18deg)}}
+.monster.scp.walking .armF{animation:swing2 .3s ease-in-out infinite alternate}
+.monster.scp.walking .armB{animation:swing2 .3s ease-in-out infinite alternate-reverse}
+@keyframes swing2{from{transform:rotate(-14deg)}to{transform:rotate(12deg)}}
+.monster.scp.walking .stand{animation:bob2 .15s ease-in-out infinite alternate}
+@keyframes bob2{to{transform:translateY(-1.5px)}}
+.monster.scp.screaming .stand .head{animation:none;transform:rotate(-18deg);transition:transform .15s}
+.monster.scp.screaming .jaw{animation:jawopen .14s ease-in-out infinite alternate}
+@keyframes jawopen{from{transform:scaleY(1.15)}to{transform:scaleY(1.5)}}
+.monster.scp.screaming .stand .armF,.monster.scp.screaming .stand .armB{animation:flail .12s linear infinite alternate}
+@keyframes flail{from{transform:rotate(-30deg)}to{transform:rotate(-10deg)}}
+.monster.scp.ripping .stand .armF,.monster.scp.ripping .stand .armB{animation:flail .08s linear infinite alternate}
+.monster.scp .drip{animation:drip 1.4s ease-in infinite}
+@keyframes drip{0%{stroke-dasharray:0 20}60%{stroke-dasharray:8 20}100%{stroke-dasharray:8 20;opacity:0}}

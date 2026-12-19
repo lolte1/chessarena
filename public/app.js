@@ -1242,6 +1242,7 @@ const FX = {
     if (e.from[0] !== e.to[0]) o.flip = e.to[0] < e.from[0];
     o.el.classList.toggle('flip', !!o.flip);
     const dur = e.kind === 'scp' ? 300 : 480;
+    if (e.kind === 'scp') { o.el.classList.add('walking'); clearTimeout(o.wt); o.wt = setTimeout(() => o.el.classList.remove('walking'), 420); }
     o.el.animate(e.kind === 'scp' ? [{ transform: T(...e.from) }, { transform: T(...e.to) }] : [{ transform: T(...e.from) }, { transform: T((e.from[0] + e.to[0]) / 2, (e.from[1] + e.to[1]) / 2) + ' scaleX(1.25) scaleY(.85)' }, { transform: T(...e.to) }], { duration: e.jump ? 600 : dur, easing: 'ease-in-out' });
     o.el.style.transform = T(...e.to); o.el.style.zIndex = 9 + e.to[1] * 2;
     const m = (S.monsters || []).find(q => q.id === e.monster); if (m) { m.x = e.to[0]; m.y = e.to[1]; }
@@ -1564,24 +1565,47 @@ const FX = {
 // ================= ХАОС: отрисовка =================
 const mns = new Map(), bloods = [];
 let heliEl = null, heliShadow = null, tornEl = null;
-const SCP_SVG = `<svg viewBox="0 0 100 150" class="scpsvg"><defs><linearGradient id="scpSkin" x1="0" x2="1"><stop offset="0" stop-color="#f3efe6"/><stop offset="1" stop-color="#c9c2b4"/></linearGradient></defs>
-<g class="pose crouch" stroke="#231f1c" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round" fill="url(#scpSkin)">
-  <ellipse cx="56" cy="146" rx="32" ry="3.5" fill="rgba(0,0,0,.35)" stroke="none"/>
-  <path d="M44 142 L69 101 L80 144" fill="none" stroke-width="5.5"/><path d="M44 142 L69 101 L80 144" fill="none" stroke="#ebe6dc" stroke-width="2.9"/>
-  <path d="M30 144 C26 122 32 100 48 88 C56 83 63 87 61 96 C55 108 47 124 45 144 Z"/>
-  <g fill="#231f1c" stroke="none" opacity=".55"><circle cx="33" cy="124" r="1.5"/><circle cx="35" cy="114" r="1.5"/><circle cx="38" cy="105" r="1.5"/><circle cx="42" cy="97" r="1.5"/><circle cx="47" cy="91" r="1.5"/></g>
-  <path d="M36 112 C40 110 44 110 47 112 M35 120 C39 118 43 118 46 120" fill="none" stroke-width="1" opacity=".5"/>
-  <path d="M48 143 L74 104 L86 145" fill="none" stroke-width="5.5"/><path d="M48 143 L74 104 L86 145" fill="none" stroke="#ebe6dc" stroke-width="2.9"/>
-  <path d="M77 144 L83 145 M83 145 L88 146" fill="none" stroke-width="1.6"/>
-  <g transform="rotate(32 66 92)"><ellipse cx="66" cy="92" rx="9" ry="13"/></g>
-  <path d="M53 94 C62 108 74 108 79 96" fill="none" stroke-width="5"/><path d="M53 94 C62 108 74 108 79 96" fill="none" stroke="#ebe6dc" stroke-width="2.4"/>
-  <path d="M79 96 L71 84 M80 96 L76 82 M81 96 L81 82 M81 97 L86 85" fill="none" stroke-width="1.7"/>
-  <path d="M50 97 C56 113 70 116 75 104" fill="none" stroke-width="5"/><path d="M50 97 C56 113 70 116 75 104" fill="none" stroke="#ebe6dc" stroke-width="2.4"/>
-  <path d="M75 104 L66 94 M76 104 L71 92 M77 104 L77 91" fill="none" stroke-width="1.6"/>
-  <g class="tears" stroke="none" fill="#7fc4ff"><circle class="t1" cx="71" cy="106" r="1.6"/><circle class="t2" cx="77" cy="108" r="1.4"/></g>
-</g>
-</svg>`;
-const SCP_STAND = `<img class="pose stand" src="/pieces/scp096.png" alt="" draggable="false">`;
+const SCP_SVG = `<svg viewBox="0 0 120 160" class="scpsvg"><g class="pose crouch"><g class="sobber" style="transform-origin:45px 152px">
+  <path d="M44 150 C54 138 62 126 70 112 C74 124 76 138 79 152 L88 154" fill="none" stroke="#1b1918" stroke-width="7.2" stroke-linecap="round" stroke-linejoin="round"/><path d="M44 150 C54 138 62 126 70 112 C74 124 76 138 79 152 L88 154" fill="none" stroke="#dcd8d3" stroke-width="4.4" stroke-linecap="round" stroke-linejoin="round"/>
+  <path class="torso" d="M36 154 C30 140 30 122 38 110 C44 100 54 96 62 98 C66 104 60 112 54 120 C48 130 46 142 47 154 Z" fill="#dcd8d3" stroke="#1b1918" stroke-width="1.9" stroke-linejoin="round"/>
+  <path d="M38 118 C40 120 43 120 45 118 M36 126 C38 128 41 128 43 126 M36 134 C38 136 41 136 43 134" fill="none" stroke="#1b1918" stroke-width=".9" opacity=".55"/>
+  <g fill="#1b1918" opacity=".5"><circle cx="34" cy="128" r="1.1"/><circle cx="35" cy="120" r="1.1"/><circle cx="38" cy="113" r="1.1"/><circle cx="43" cy="106" r="1.1"/></g>
+  <path d="M50 152 C60 140 68 130 76 118 C80 128 82 140 84 152 L93 154" fill="none" stroke="#1b1918" stroke-width="7.2" stroke-linecap="round" stroke-linejoin="round"/><path d="M50 152 C60 140 68 130 76 118 C80 128 82 140 84 152 L93 154" fill="none" stroke="#dcd8d3" stroke-width="4.4" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M64 100 C70 98 76 100 80 104 C84 110 82 118 76 120 C70 122 64 118 62 112 C61 106 62 102 64 100 Z" fill="#dcd8d3" stroke="#1b1918" stroke-width="1.8"/>
+  <path d="M58 102 C66 112 74 118 82 116 C86 112 86 104 82 98" fill="none" stroke="#1b1918" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/><path d="M58 102 C66 112 74 118 82 116 C86 112 86 104 82 98" fill="none" stroke="#dcd8d3" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/><g transform="translate(82 98) rotate(160)" fill="none" stroke="#1b1918" stroke-width="1.5" stroke-linecap="round">
+  <path d="M-1 1 C0 9 -2 17 -5 24"/><path d="M1 1 C3 10 2 18 0 26"/><path d="M3 1 C6 10 6 18 5 25"/><path d="M5 0 C9 7 11 14 12 20"/><path d="M-2 0 C-5 5 -7 10 -9 14"/>
+  <path d="M-1 1 C0 9 -2 17 -5 24" stroke="#e8c9c4" stroke-width=".7"/><path d="M1 1 C3 10 2 18 0 26" stroke="#e8c9c4" stroke-width=".7"/><path d="M3 1 C6 10 6 18 5 25" stroke="#e8c9c4" stroke-width=".7"/><path d="M5 0 C9 7 11 14 12 20" stroke="#e8c9c4" stroke-width=".7"/>
+  <path d="M-3 -2 C-1 -6 5 -6 7 -2 C7 2 3 4 1 4 C-2 4 -4 1 -3 -2 Z" fill="#dcc4c0" stroke="#1b1918" stroke-width="1.2"/></g>
+  <path d="M54 106 C60 120 70 126 80 124" fill="none" stroke="#1b1918" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/><path d="M54 106 C60 120 70 126 80 124" fill="none" stroke="#dcd8d3" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/><g transform="translate(80 124) rotate(-100)" fill="none" stroke="#1b1918" stroke-width="1.5" stroke-linecap="round">
+  <path d="M-1 1 C0 9 -2 17 -5 24"/><path d="M1 1 C3 10 2 18 0 26"/><path d="M3 1 C6 10 6 18 5 25"/><path d="M5 0 C9 7 11 14 12 20"/><path d="M-2 0 C-5 5 -7 10 -9 14"/>
+  <path d="M-1 1 C0 9 -2 17 -5 24" stroke="#e8c9c4" stroke-width=".7"/><path d="M1 1 C3 10 2 18 0 26" stroke="#e8c9c4" stroke-width=".7"/><path d="M3 1 C6 10 6 18 5 25" stroke="#e8c9c4" stroke-width=".7"/><path d="M5 0 C9 7 11 14 12 20" stroke="#e8c9c4" stroke-width=".7"/>
+  <path d="M-3 -2 C-1 -6 5 -6 7 -2 C7 2 3 4 1 4 C-2 4 -4 1 -3 -2 Z" fill="#dcc4c0" stroke="#1b1918" stroke-width="1.2"/></g>
+  <g class="tears" fill="#8fd0ff"><circle class="t1" cx="78" cy="121" r="1.5"/><circle class="t2" cx="74" cy="122" r="1.3"/></g>
+</g></g><g class="pose stand">
+  <g class="legB" style="transform-origin:52px 94px"><path d="M52 94 C48 104 44 112 41 121 C39 131 37 141 36 149 L47 153" fill="none" stroke="#1b1918" stroke-width="7.2" stroke-linecap="round" stroke-linejoin="round"/><path d="M52 94 C48 104 44 112 41 121 C39 131 37 141 36 149 L47 153" fill="none" stroke="#dcd8d3" stroke-width="4.4" stroke-linecap="round" stroke-linejoin="round"/></g>
+  <g class="armB" style="transform-origin:71px 52px"><path d="M71 52 C77 64 81 76 83 86 C86 96 88 106 89 114" fill="none" stroke="#1b1918" stroke-width="6.4" stroke-linecap="round" stroke-linejoin="round"/><path d="M71 52 C77 64 81 76 83 86 C86 96 88 106 89 114" fill="none" stroke="#dcd8d3" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"/><g transform="translate(89 115) rotate(-8)" fill="none" stroke="#1b1918" stroke-width="1.5" stroke-linecap="round">
+  <path d="M-1 1 C0 9 -2 17 -5 24"/><path d="M1 1 C3 10 2 18 0 26"/><path d="M3 1 C6 10 6 18 5 25"/><path d="M5 0 C9 7 11 14 12 20"/><path d="M-2 0 C-5 5 -7 10 -9 14"/>
+  <path d="M-1 1 C0 9 -2 17 -5 24" stroke="#e8c9c4" stroke-width=".7"/><path d="M1 1 C3 10 2 18 0 26" stroke="#e8c9c4" stroke-width=".7"/><path d="M3 1 C6 10 6 18 5 25" stroke="#e8c9c4" stroke-width=".7"/><path d="M5 0 C9 7 11 14 12 20" stroke="#e8c9c4" stroke-width=".7"/>
+  <path d="M-3 -2 C-1 -6 5 -6 7 -2 C7 2 3 4 1 4 C-2 4 -4 1 -3 -2 Z" fill="#dcc4c0" stroke="#1b1918" stroke-width="1.2"/></g></g>
+  <path class="torso" d="M47 98 C44 84 50 66 60 54 C65 48 72 44 78 45 C81 50 77 60 70 72 C64 82 60 92 58 100 Z" fill="#dcd8d3" stroke="#1b1918" stroke-width="1.9" stroke-linejoin="round"/>
+  <path d="M60 60 C63 62 66 62 68 60 M57 67 C60 69 63 69 66 67 M55 74 C58 76 61 76 63 74" fill="none" stroke="#1b1918" stroke-width=".9" opacity=".55"/>
+  <path d="M74 47 C71 52 66 56 62 58" fill="none" stroke="#c7aaa6" stroke-width="3" opacity=".6"/>
+  <g class="legF" style="transform-origin:56px 96px"><path d="M56 96 C62 104 68 112 72 119 C71 129 68 140 66 149 L78 153" fill="none" stroke="#1b1918" stroke-width="7.2" stroke-linecap="round" stroke-linejoin="round"/><path d="M56 96 C62 104 68 112 72 119 C71 129 68 140 66 149 L78 153" fill="none" stroke="#dcd8d3" stroke-width="4.4" stroke-linecap="round" stroke-linejoin="round"/></g>
+  <g class="head">
+  <path d="M74 44 C78 40 81 36 84 33" fill="none" stroke="#1b1918" stroke-width="6.4" stroke-linecap="round"/><path d="M74 44 C78 40 81 36 84 33" fill="none" stroke="#dcd8d3" stroke-width="3.8" stroke-linecap="round"/>
+  <path d="M80 30 C78 18 86 9 95 10 C103 11 105 20 102 28 C100 33 98 35 97 40 L90 42 C85 40 81 36 80 30 Z" fill="#dcd8d3" stroke="#1b1918" stroke-width="1.8" stroke-linejoin="round"/>
+  <path d="M84 24 C84 27 85 28 86 28" fill="none" stroke="#1b1918" stroke-width="1"/><ellipse cx="85" cy="25" rx="2" ry="2.8" fill="#c7aaa6" stroke="#1b1918" stroke-width="1"/>
+  <ellipse class="eye" cx="99" cy="20" rx="1.4" ry="1.8" fill="#0d0b0b"/>
+  <path d="M102 24 C104 25 104 27 102 27" fill="none" stroke="#1b1918" stroke-width="1"/>
+  <g class="jaw" style="transform-origin:95px 31px"><path d="M96 31 C100 31 103 33 103 37 C103 44 101 52 97 55 C93 56 91 51 91 46 C91 40 92 33 96 31 Z" fill="#3a0606" stroke="#1b1918" stroke-width="1.6"/>
+    <path d="M95 34 C98 35 100 40 99 47 C98 51 96 52 95 50" fill="#8a0e0e"/>
+    <path d="M97 55 C97 58 96 61 97 63" stroke="#8a0e0e" stroke-width="1.6" fill="none" class="drip"/></g>
+  <path d="M93 39 C90 42 88 44 86 44" fill="none" stroke="#c7aaa6" stroke-width="2" opacity=".7"/></g>
+  <g class="armF" style="transform-origin:74px 54px"><path d="M74 54 C82 64 88 76 90 86 C93 96 96 104 98 112" fill="none" stroke="#1b1918" stroke-width="6.4" stroke-linecap="round" stroke-linejoin="round"/><path d="M74 54 C82 64 88 76 90 86 C93 96 96 104 98 112" fill="none" stroke="#dcd8d3" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"/><g transform="translate(98 113) rotate(-14)" fill="none" stroke="#1b1918" stroke-width="1.5" stroke-linecap="round">
+  <path d="M-1 1 C0 9 -2 17 -5 24"/><path d="M1 1 C3 10 2 18 0 26"/><path d="M3 1 C6 10 6 18 5 25"/><path d="M5 0 C9 7 11 14 12 20"/><path d="M-2 0 C-5 5 -7 10 -9 14"/>
+  <path d="M-1 1 C0 9 -2 17 -5 24" stroke="#e8c9c4" stroke-width=".7"/><path d="M1 1 C3 10 2 18 0 26" stroke="#e8c9c4" stroke-width=".7"/><path d="M3 1 C6 10 6 18 5 25" stroke="#e8c9c4" stroke-width=".7"/><path d="M5 0 C9 7 11 14 12 20" stroke="#e8c9c4" stroke-width=".7"/>
+  <path d="M-3 -2 C-1 -6 5 -6 7 -2 C7 2 3 4 1 4 C-2 4 -4 1 -3 -2 Z" fill="#dcc4c0" stroke="#1b1918" stroke-width="1.2"/></g></g>
+</g></svg>`;
 const HELI_SVG = `<svg viewBox="0 0 120 170" class="helisvg"><defs><linearGradient id="hgB" x1="0" x2="1"><stop offset="0" stop-color="#353a3f"/><stop offset=".5" stop-color="#5d646b"/><stop offset="1" stop-color="#33383d"/></linearGradient></defs>
 <g class="hbody" stroke="#16191c" stroke-linejoin="round">
   <path d="M45 30 L43 94 M77 30 L79 94" stroke="#202428" stroke-width="2.4" stroke-linecap="round"/>
@@ -1608,7 +1632,7 @@ const HELI_SVG = `<svg viewBox="0 0 120 170" class="helisvg"><defs><linearGradie
 function scpState(o, st) { o.el.classList.toggle('rage', st === 'rage'); o.el.classList.toggle('idle', st === 'idle' || st === 'rest'); o.el.classList.toggle('rest', st === 'rest'); }
 function makeMonster(m) {
   const el = document.createElement('div'); el.className = 'obj monster ' + m.kind;
-  el.innerHTML = m.kind === 'scp' ? `<div class="mshadow"></div><div class="mfig">${SCP_SVG}${SCP_STAND}</div>` : `<div class="slime"></div><div class="mfig">${pieceSVG('snail', '#a6d44f')}<i class="eye e1"></i><i class="eye e2"></i></div>`;
+  el.innerHTML = m.kind === 'scp' ? `<div class="mshadow"></div><div class="mfig">${SCP_SVG}</div>` : `<div class="slime"></div><div class="mfig">${pieceSVG('snail', '#a6d44f')}<i class="eye e1"></i><i class="eye e2"></i></div>`;
   $('layerObj').appendChild(el);
   const o = { el, kind: m.kind }; mns.set(m.id, o); return o;
 }

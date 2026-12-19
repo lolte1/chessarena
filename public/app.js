@@ -161,9 +161,13 @@ function relabel(minX, maxY) {
 }
 // ---------- вид: камера приближается к живой части доски ----------
 let view = { k: 1, ox: 0, oy: 0 };
-function updateView(instant) {
+let viewPending = false;
+function updateView(instant, cells) {
+  if (drag && !instant) { viewPending = true; return; }   // камера не двигается, пока игрок тащит фигуру
+  viewPending = false;
+  cells = cells || (S && S.cells);
   let minX = N, maxX = -1, minY = N, maxY = -1;
-  if (S) for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) if (S.cells[y * N + x] !== 0) { if (x < minX) minX = x; if (x > maxX) maxX = x; if (y < minY) minY = y; if (y > maxY) maxY = y; }
+  if (cells) for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) if (cells[y * N + x] !== 0) { if (x < minX) minX = x; if (x > maxX) maxX = x; if (y < minY) minY = y; if (y > maxY) maxY = y; }
   if (maxX < 0) { minX = 0; maxX = N - 1; minY = 0; maxY = N - 1; }
   const span = Math.max(maxX - minX, maxY - minY) + 1;
   const nv = { k: N / span, ox: minX - (span - (maxX - minX + 1)) / 2, oy: minY - (span - (maxY - minY + 1)) / 2 };
@@ -562,6 +566,7 @@ function onObjPointer(e) {
   o.el.onpointerup = ev => {
     o.el.onpointermove = o.el.onpointerup = o.el.onpointercancel = o.el.onlostpointercapture = null;
     const d = drag; drag = null;
+    if (viewPending) setTimeout(() => updateView(), 50);
     o.el.classList.remove('dragging');
     if (!d) return snapHome(ev, false);
     if (!d.moved) { if (d.wasSel) setMode(null); return; }
@@ -975,6 +980,9 @@ const FX = {
   ring_drop(e) {
     shake(3); toast('Край доски обвалился!', 'warn');
     const c = (N - 1) / 2, left = N - 2 * (e.ring + 1);
+    // камера приближается прямо во время обвала, до начала следующего хода
+    const after = S.cells.slice(); for (const [x, y] of e.cells) after[y * N + x] = 0;
+    setTimeout(() => updateView(false, after), left > 8 ? 0 : 500);
     // пока арена больше 8×8, клетки исчезают без поблочной анимации (оптимизация)
     if (left > 8) for (const [x, y] of e.cells) { const el = sqEl(x, y); el.classList.remove('warn', 'soon'); el.classList.add('void'); el.querySelector('.cnt')?.remove(); }
     else for (const [x, y] of e.cells) {
@@ -1389,6 +1397,8 @@ function clockBump(id) {
 }
 function tickClocks() {
   if (S && me && running && turnCur === me) { const ms = clockMs(me); if (ms < lowMs() && ms > 0 && !lowWarned) { lowWarned = true; play('lowtime'); } else if (ms >= lowMs()) lowWarned = false; }
+  const low = !!(S && me && running && turnCur === me && !S.over && clockMs(me) < lowMs());
+  if (document.body.classList.contains('lowtime') !== low) document.body.classList.toggle('lowtime', low);
   document.querySelectorAll('[data-clock]').forEach(el => {
     const id = el.dataset.clock, ms = clockMs(id), txt = fmtClock(ms);
     const t = el.querySelector('.ct') || el;
@@ -1750,7 +1760,7 @@ function renderRules() {
 
 // ======================= ВЕРСИЯ =======================
 // Меняй при каждом обновлении: номер и три слова о главном.
-const VERSION = { n: 10, note: 'фигуры всегда на месте' };
+const VERSION = { n: 11, note: 'сужение между ходами' };
 $('ver').textContent = `version ${VERSION.n}: ${VERSION.note}`;
 
 // ======================= СТАРТ =======================

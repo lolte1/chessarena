@@ -759,7 +759,7 @@ export function eventDuration(e) {
     case 'income': return 420;
     case 'city': return 550;
     case 'ring_warn': return 700;
-    case 'ring_drop': return e.left > 8 ? 600 : 1400;
+    case 'ring_drop': return e.left > 8 ? 800 : 1400;
     case 'pass': case 'hidden_move': return 250;
     case 'struct': return 450;
     case 'launch': return 550;

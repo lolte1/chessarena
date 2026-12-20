@@ -184,7 +184,7 @@ export function newGame(infos, opts = {}, seed = Date.now()) {
     while (taken.has(x + ',' + y)) x = (x + 1) % n;
     taken.add(x + ',' + y);
     const ddx = c - x, ddy = c - y, fwd = Math.abs(ddx) >= Math.abs(ddy) ? (ddx > 0 ? 2 : 6) : (ddy > 0 ? 4 : 0);
-    S.players.push({ id, name: info.name, color: info.color, team: teams ? (info.team | 0) : null, fwd, blocks: cfg.startBlocks, frac: 0, turns: 0, tech: {}, research: null, alive: true, king: true, doom: 0, place: 0, kills: 0, cause: null, stats: { captures: 0, lost: 0, earned: 0, bought: 0, built: 0, launched: 0, shot: 0 }, cards: [], cardUse: null });
+    S.players.push({ id, name: info.name, color: info.color, team: teams ? (info.team | 0) : null, fwd, blocks: cfg.startBlocks, frac: 0, turns: 0, tech: {}, research: null, alive: true, king: true, doom: 0, place: 0, kills: 0, cause: null, stats: { captures: 0, lost: 0, earned: 0, bought: 0, built: 0, launched: 0, shot: 0, cards: 0, sold: 0, peak: cfg.startBlocks, brill: 0, best: 0 }, cards: [], cardUse: null });
     S.pieces.push({ id: S.nid++, owner: id, kind: 0, x, y });
   });
   if (cfg.cardsStart) for (const pl of S.players) for (let k = 0; k < cfg.cardsStart; k++) drawCard(S, pl, true);
@@ -463,6 +463,11 @@ export function act(S, id, a) {
         // взял фигуру на чужом судне — судно тоже достаётся (и тонет)
         if (isWater(S, a.x, a.y) && boatAt(S, a.x, a.y) && boatAt(S, a.x, a.y).owner !== id) capture(S, a.x, a.y, p, ev, true);
         cap.events = ev.length - evBefore;
+        if (cap.info && cap.info.what === 'piece') {   // статистика: лучшая фигура партии и самая крупная добыча
+          pc.caps = (pc.caps || 0) + 1;
+          if (!S.mvp || pc.caps > S.mvp.caps) S.mvp = { id: pc.id, owner: id, kind: pc.kind, caps: pc.caps };
+          if ((cap.info.reward || 0) > (p.stats.best || 0)) p.stats.best = cap.info.reward;
+        }
       }
       if (pc.kind === 5 && !carrier) { if (pc.dir == null) pc.dir = pawnDirAfter(a.x - pc.x, a.y - pc.y); pc.moved = true; }
       const wolf = !m[2] && pc.kind === 0 ? (S.monsters || []).find(o => o.kind === 'wolf' && o.owner === id && o.x === a.x && o.y === a.y) : null;
@@ -472,7 +477,7 @@ export function act(S, id, a) {
       if (wolf) { ev.push({ type: 'monster_move', monster: wolf.id, kind: 'wolf', from: [a.x, a.y], to: from, swap: true, state: 'guard' }); wolf.x = from[0]; wolf.y = from[1]; }
       // «сакрифайс»: ладья/ферзь взяли фигуру слабее и встали под удар фигуры слабее себя — бриллиантовый ход
       if ((pc.kind === 3 || pc.kind === 4) && cap && cap.info.what === 'piece' && VALUE[cap.info.kind] < VALUE[pc.kind]
-        && S.pieces.some(q => hostile(S, q.owner, id) && VALUE[q.kind] < VALUE[pc.kind] && legalMoves(S, q).some(([x, y, c]) => c && x === a.x && y === a.y))) { mvEv.brilliant = true; brilliant = true; }
+        && S.pieces.some(q => hostile(S, q.owner, id) && VALUE[q.kind] < VALUE[pc.kind] && legalMoves(S, q).some(([x, y, c]) => c && x === a.x && y === a.y))) { mvEv.brilliant = true; brilliant = true; p.stats.brill = (p.stats.brill || 0) + 1; }
       // судно везёт фигуру: по воде — вместе с ней; сошла на берег — судно остаётся у берега
       if (carrier) {
         let to = null;
@@ -491,7 +496,7 @@ export function act(S, id, a) {
       pc.brilliant = false;
       if (!S.over && pc.kind === 1) {
         const victim = knightFork(S, pc);
-        if (victim) { pc.brilliant = true; san += ' !!'; ev.push({ type: 'brilliant', id, piece: pc.id, x: pc.x, y: pc.y, victim }); }
+        if (victim) { pc.brilliant = true; san += ' !!'; p.stats.brill = (p.stats.brill || 0) + 1; ev.push({ type: 'brilliant', id, piece: pc.id, x: pc.x, y: pc.y, victim }); }
       }
       checkWin(S, ev);
       break;
@@ -779,6 +784,7 @@ export function resign(S, id, cause = 'time') {
 }
 
 function endTurn(S, ev, actor) {
+  for (const q of S.players) if (q.blocks > (q.stats.peak || 0)) q.stats.peak = q.blocks;
   if (actor) actor.turns = (actor.turns || 0) + 1;
   if (actor) for (const pc of S.pieces) if (pc.owner === actor.id && pc.stun > 0) pc.stun--;
   // остановка времени: тот же игрок ходит ещё раз, круг не меняется
@@ -1060,6 +1066,7 @@ export function sell(S, id, x, y) {
   p.sellUse = p.sellUse && p.sellUse.turn === S.turnNo ? { turn: S.turnNo, n: p.sellUse.n + 1 } : { turn: S.turnNo, n: 1 };
   ev.push({ type: 'sell', id, what: inf.what, oid: o.id, kind: o.kind ?? o.type, x: +x, y: +y, gain, blocks: p.blocks });
   S.log.push({ round: S.round, id, san: `💰 продажа +${gain}`, kind: 'sell', sqs: [[+x, +y]] });
+  p.stats.sold = (p.stats.sold || 0) + 1;
   return { ok: true, events: ev };
 }
 /** Случайная карта: сначала редкость по шансам, потом карта этой редкости. Возвращает ключ. */
@@ -1290,6 +1297,7 @@ export function playCard(S, id, a) {
       break;
     }
   }
+  p.stats.cards = (p.stats.cards || 0) + 1;
   checkWin(S, ev);
   return { ok: true, events: ev };
 }

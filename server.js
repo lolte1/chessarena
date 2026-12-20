@@ -38,7 +38,7 @@ class Room {
   broadcast(msg) { const s = JSON.stringify(msg); for (const m of this.members.values()) if (m.ws && m.ws.readyState === 1) m.ws.send(s); }
   roomInfo() {
     return {
-      t: 'room', code: this.code, hostId: this.hostId, settings: this.settings, phase: this.phase,
+      t: 'room', code: this.code, hostId: this.hostId, settings: this.settings, phase: this.phase, replay: !!(this.replay && this.phase !== 'game'),
       members: [...this.members.values()].map(m => ({ id: m.id, name: m.name, color: m.color, role: m.role, connected: m.connected, bot: !!m.bot, team: m.team | 0 })),
     };
   }
@@ -46,6 +46,7 @@ class Room {
   smallTeam() { const c = [0, 0]; for (const m of this.players()) c[m.team | 0]++; return c[0] <= c[1] ? 0 : 1; }
   /** Рассылка состояния: каждый получает свою версию (в тумане войны — без невидимого). */
   emit(type, extra = {}, events = null) {
+    this.record(type, events);
     for (const m of this.members.values()) {
       if (!m.ws || m.ws.readyState !== 1) continue;
       const msg = { t: type, ...extra };
@@ -62,6 +63,19 @@ class Room {
     }
   }
   sync() { this.broadcast(this.roomInfo()); }
+  /** Повтор партии: после каждого шага — полное состояние (без тумана) и события, которые к нему привели. */
+  record(type, events) {
+    if (!this.S || !this.replay || !['start', 'events', 'over', 'state'].includes(type)) return;
+    const v = E.viewFor(this.S, null), logLen = (this.S.log || []).length; delete v.log;
+    v.players = this.S.players.map(q => ({ ...q, cards: [], cardCount: (q.cards || []).length }));
+    this.replay.frames.push(JSON.stringify({ k: type, l: logLen, e: events || null, s: v }));
+    if (this.replay.frames.length > 4000) this.replay.frames.splice(1, 1);   // защита памяти на очень длинных партиях
+  }
+  sendReplay(m) {
+    if (!this.replay || this.phase === 'game' || !this.replay.frames.length) return this.send(m, { t: 'error', msg: 'Повтора нет' });
+    const log = JSON.stringify(this.replay.log || (this.S ? this.S.log : []));
+    if (m.ws && m.ws.readyState === 1) m.ws.send(`{"t":"replay","log":${log},"frames":[${this.replay.frames.join(',')}]}`);
+  }
   liveClocks() {
     const c = { ...this.clocks };
     if (this.running && this.S) { const id = E.currentId(this.S); c[id] = Math.max(0, c[id] - (Date.now() - this.turnStart)); }
@@ -206,6 +220,7 @@ class Room {
         if (this.settings.mini && this.players().length > 6) return this.send(m, { t: 'error', msg: 'В мини-режиме максимум 6 игроков' });
         if (this.settings.teams && new Set(this.players().map(p => p.team | 0)).size < 2) return this.send(m, { t: 'error', msg: 'В каждой команде должен быть хотя бы один игрок' });
         return this.startGame();
+      case 'replay_req': return this.sendReplay(m);
       case 'rematch':
         if (!host || this.phase !== 'over') return;
         return this.toLobby();
@@ -284,6 +299,7 @@ class Room {
     const list = this.players();
     this.S = E.newGame(list.map(p => ({ id: p.id, name: p.name, color: p.color, team: p.team | 0 })), { teams: this.settings.teams, rts: this.settings.rts, turbo: this.settings.turbo || !!process.env.CA_TURBO, zombie: this.settings.zombie || !!process.env.CA_ZOMBIE, mini: this.settings.mini || !!process.env.CA_MINI, cards: process.env.CA_CARDS != null ? +process.env.CA_CARDS : this.settings.cards, chaos: this.settings.chaos || !!process.env.CA_CHAOS, chaosOrder: process.env.CA_CHAOS_ORDER ? process.env.CA_CHAOS_ORDER.split(',') : undefined, cfg: { shrink: this.settings.shrink, ...(process.env.CA_SHRINK_START ? { shrinkStartRound: +process.env.CA_SHRINK_START } : {}), ...(process.env.CA_CHAOS_EVERY ? { chaosEvery: +process.env.CA_CHAOS_EVERY } : {}) } }, crypto.randomInt(1e9));
     this.mode = E.MODES[this.settings.mode]; this.S.mode = this.settings.mode;
+    this.replay = { frames: [], log: null };
     this.clocks = Object.fromEntries(list.map(p => [p.id, this.mode.base]));
     this.phase = 'game'; this.running = false; this.marks = []; this.clearPause(); this.pauseDone = false;
     this.broadcast({ t: 'marks', marks: [] });
@@ -386,6 +402,7 @@ class Room {
   finish(ms) {
     this.stopClock(); this.clearPause();
     this.phase = 'over';
+    if (this.replay) this.replay.log = this.S.log;
     setTimeout(() => { this.emit('over', { clocks: this.clocks }); this.sync(); }, ms);
     const w = this.S.winner ? E.player(this.S, this.S.winner) : null;
     const txt = this.S.teams ? (this.S.winTeam != null ? `Победила команда «${E.TEAM_NAMES[this.S.winTeam]}»!` : 'Ничья') : w ? `Победил ${w.name}!` : 'Ничья';

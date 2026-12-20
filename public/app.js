@@ -26,7 +26,7 @@ const canPlan = () => S && !S.over && myP()?.alive && !canAct();
 let Q = Promise.resolve();
 const enqueue = f => { Q = Q.then(f).catch(e => console.error(e)); };
 const myP = () => S && me ? E.player(S, me) : null;
-const canAct = () => S && !S.over && running && turnCur === me && myP()?.alive && !pending;
+const canAct = () => !RP && S && !S.over && running && turnCur === me && myP()?.alive && !pending;
 const colorOf = id => (S && E.player(S, id)?.color) || '#999';
 const isAlly = id => S && me && E.ally(S, id, me);
 const teamChip = t => t == null ? '' : `<span class="team t${t}">${E.TEAM_NAMES[t]}</span>`;
@@ -124,7 +124,11 @@ function connect() {
 const send = o => { if (ws && ws.readyState === 1) ws.send(JSON.stringify(o)); };
 
 function onMsg(m) {
+  if (RP && ['state', 'events', 'turn', 'over', 'start', 'lobby'].includes(m.t)) {
+    if (m.t === 'start' || m.t === 'lobby') stopReplay(); else { RP.held.push(m); return; }
+  }
   switch (m.t) {
+    case 'replay': startReplay(m); break;
     case 'welcome': me = m.you; break;
     case 'room': room = m; if (room.phase === 'lobby') { menuMusic(true); if (!S) showLobbyBanner(); } renderPanel(); renderCards(); renderPlayersTab(); break;
     case 'chatlog': $('chatList').innerHTML = ''; m.items.forEach(i => addChat(i, true)); break;
@@ -1135,22 +1139,136 @@ function onOver(m) {
   const my = myP(), isHost = room && room.hostId === me;
   const head = S.teams ? (S.winTeam == null ? 'Ничья' : my ? (my.team === S.winTeam ? 'Твоя команда победила!' : `Победила команда «${E.TEAM_NAMES[S.winTeam]}»`) : `Победила команда «${E.TEAM_NAMES[S.winTeam]}»`) : w ? (w.id === me ? 'Ты победил!' : esc(w.name) + ' победил') : 'Ничья';
   const sub = S.teams ? `Партия длилась ${S.round} ${ru(S.round, 'круг', 'круга', 'кругов')}` : my ? (my.place === 1 ? 'Твой король остался последним' : `Твоё место: ${my.place} из ${S.players.length}`) : `Партия длилась ${S.round} ${ru(S.round, 'круг', 'круга', 'кругов')}`;
-  modal(`<div class="mhead"><div class="winbig"><div class="tw wl">${resBadge(!my || (S.teams ? my.team === S.winTeam : my.place === 1))}</div><h2>${head}</h2>
-      <p>${sub}</p></div></div>
-    <div class="mbody res">${rows}${my ? `<p style="color:var(--muted);font-size:13px;margin:12px 0 0">Взятий ${my.stats.captures}, потеряно фигур ${my.stats.lost} · куплено ${my.stats.bought}, пешек ${my.stats.built} · заработано монет ${my.stats.earned}</p>` : ''}</div>
-    <div class="mfoot">${isHost ? '<button class="btn green" id="mRe">Реванш</button>' : '<button class="btn gray" disabled>Ждём хозяина…</button>'}<button class="btn gray" id="mView">К доске</button></div>`);
+  overHTML = `<div class="mhead"><div class="winbig"><div class="tw wl">${resBadge(!my || (S.teams ? my.team === S.winTeam : my.place === 1))}</div><h2>${head}</h2>
+      <p>${sub}</p></div><div class="otabs"><button class="otab on" data-ot="res">Итог</button><button class="otab" data-ot="stats">Статистика</button></div></div>
+    <div class="mbody res" id="oRes">${rows}</div>
+    <div class="mbody ostats" id="oStats" hidden>${statsHTML(S)}</div>
+    <div class="mfoot">${isHost ? '<button class="btn green" id="mRe">Реванш</button>' : '<button class="btn gray" disabled>Ждём хозяина…</button>'}<button class="btn gray" id="mReplay">▶ Повтор</button><button class="btn gray" id="mView">К доске</button></div>`;
+  showOverModal();
+}
+let overHTML = '';
+function showOverModal(tab) {
+  if (!overHTML) return;
+  modal(overHTML);
+  const sw = t => { document.querySelectorAll('.otab').forEach(b => b.classList.toggle('on', b.dataset.ot === t)); $('oRes').hidden = t !== 'res'; $('oStats').hidden = t !== 'stats'; };
+  document.querySelectorAll('.otab').forEach(b => b.onclick = () => sw(b.dataset.ot));
+  if (tab) sw(tab);
   if ($('mRe')) $('mRe').onclick = () => send({ t: 'rematch' });
+  $('mReplay').onclick = () => { send({ t: 'replay_req' }); toast('Загружаю повтор…'); };
   $('mView').onclick = closeModal;
+}
+/** Статистика партии: таблица по игрокам и награды. */
+function statsHTML(S) {
+  const ps = [...S.players].sort((a, b) => (a.place || 99) - (b.place || 99)), st = p => p.stats || {};
+  const cols = [['Взятий', p => st(p).captures], ['Потерь', p => st(p).lost], ['Заработал', p => st(p).earned], ['Пик казны', p => st(p).peak], ['Купил', p => st(p).bought], ['Пешек', p => st(p).built], ['Карт', p => st(p).cards], ['Продал', p => st(p).sold], ['Ракет', p => st(p).launched], ['!!', p => st(p).brill]];
+  const best = cols.map(([, f]) => Math.max(0, ...ps.map(p => f(p) || 0)));
+  const table = `<div class="stwrap"><table class="sttab"><tr><th></th><th>#</th>${cols.map(c => `<th>${c[0]}</th>`).join('')}</tr>${ps.map(p => `<tr class="${p.id === me ? 'me' : ''}"><td class="stn"><span class="sw">${pieceSVG('king', p.color)}</span>${esc(p.name)}</td><td>${p.place || '—'}</td>${cols.map(([, f], i) => { const v = f(p) || 0; return `<td class="${v && v === best[i] && i !== 1 ? 'top' : ''}">${v}</td>`; }).join('')}</tr>`).join('')}</table></div>`;
+  const top = (f, min = 1) => { let b = null; for (const p of ps) if ((f(p) || 0) >= min && (!b || f(p) > f(b))) b = p; return b; };
+  const aw = [];
+  const award = (icon, title, p, val) => p && aw.push(`<div class="award"><div class="ai">${icon}</div><div><b>${title}</b><span style="color:color-mix(in srgb,${p.color} 65%,#fff)">${esc(p.name)}</span><small>${val}</small></div></div>`);
+  if (S.mvp) { const p = E.player(S, S.mvp.owner); if (p) aw.push(`<div class="award mvp"><div class="ai">${pieceSVG(PIECE_KEYS[S.mvp.kind], p.color)}</div><div><b>Фигура партии</b><span style="color:color-mix(in srgb,${p.color} 65%,#fff)">${E.PIECE_NAMES[S.mvp.kind]} · ${esc(p.name)}</span><small>${S.mvp.caps} ${ru(S.mvp.caps, 'взятие', 'взятия', 'взятий')}</small></div></div>`); }
+  let b;
+  b = top(p => st(p).captures); award('⚔️', 'Мясник', b, b && `${st(b).captures} ${ru(st(b).captures, 'взятие', 'взятия', 'взятий')}`);
+  b = top(p => st(p).earned); award('💰', 'Богач', b, b && `заработал ${st(b).earned}`);
+  b = top(p => st(p).best); award('🎯', 'Крупная добыча', b, b && `+${st(b).best} за одно взятие`);
+  b = top(p => st(p).brill); award('💎', 'Бриллиант', b, b && `${st(b).brill} ${ru(st(b).brill, 'ход', 'хода', 'ходов')} !!`);
+  b = top(p => st(p).bought); award('🏗️', 'Полководец', b, b && `купил ${st(b).bought} ${ru(st(b).bought, 'фигуру', 'фигуры', 'фигур')}`);
+  b = top(p => st(p).cards); award('🃏', 'Картёжник', b, b && `${st(b).cards} ${ru(st(b).cards, 'карта', 'карты', 'карт')}`);
+  b = top(p => st(p).launched); award('🚀', 'Ракетчик', b, b && `${st(b).launched} ${ru(st(b).launched, 'залп', 'залпа', 'залпов')}`);
+  return `<div class="awards">${aw.join('')}</div>${table}<p class="stnote">Партия: ${S.round} ${ru(S.round, 'круг', 'круга', 'кругов')}</p>`;
 }
 const resBadge = win => `<img class="pz" alt="" src="/badges/${win ? 'win' : 'loss'}.png">`;
 const causeText = c => ({ captured: 'король взят', void: 'король упал с доски', fire: 'король сгорел', rounds: 'лимит кругов', storm: 'шторм', time: 'время вышло', left: 'сдался', wiped: 'армия уничтожена' }[c] || '');
 
+// ======================= ПОВТОР ПАРТИИ =======================
+let RP = null;
+function rpClean() {
+  animEpoch++;
+  clearBoard();
+  for (const m of [crs, mns, coinBirds]) { for (const o of m.values()) (o.el || o)?.remove?.(); m.clear(); }
+  for (const id of ['layerFloat', 'layerChaos']) if ($(id)) $(id).innerHTML = '';
+  removeChinook(); if (heliEl) { heliEl.remove(); heliShadow?.remove(); heliEl = heliShadow = null; }
+  document.querySelectorAll('.caseopen,.chinloot,.cardreveal,.chaosban').forEach(x => x.remove());
+}
+function rpFrame(i) {
+  const f = RP.frames[i]; const st = structuredClone(f.s); st.log = RP.log.slice(0, f.l); return st;
+}
+function rpShow(i, clean = true) {
+  if (clean) rpClean();
+  RP.i = i; S = rpFrame(i); running = false; turnCur = null;
+  applyState(); renderAll(); rpBar();
+}
+function startReplay(m) {
+  if (!m.frames || m.frames.length < 2) return toast('Повтор пуст', 'warn');
+  closeModal(); hideBanner(); menuMusic(false);
+  RP = { frames: m.frames, log: m.log || [], i: 0, playing: false, speed: 2, held: [], saved: { S, running, turnCur, clocks }, tok: 0 };
+  document.body.classList.add('replaying');
+  const bar = document.createElement('div'); bar.id = 'replayBar'; document.body.appendChild(bar);
+  RP.rate = setInterval(() => { if (RP) for (const a of document.getAnimations()) if (a.playbackRate !== RP.speed && !a.effect?.target?.closest?.('#replayBar')) a.playbackRate = RP.speed; }, 120);
+  if (RP.frames.length > 1 && !RP.frames[0].e) rpShow(0);
+  rpPlay(true);
+}
+function stopReplay() {
+  if (!RP) return;
+  const held = RP.held, sv = RP.saved;
+  clearInterval(RP.rate); RP = null; animSpeed = 1;
+  document.body.classList.remove('replaying'); $('replayBar')?.remove();
+  rpClean();
+  S = sv.S; running = sv.running; turnCur = sv.turnCur; clocks = sv.clocks;
+  if (S) applyState(); else { showLobbyBanner(); menuMusic(true); }
+  renderAll();
+  for (const m of held) onMsg(m);
+}
+async function rpPlay(on) {
+  if (!RP) return;
+  RP.playing = on; RP.tok++; rpBar();
+  if (!on) return;
+  const tok = RP.tok;
+  if (RP.i >= RP.frames.length - 1) rpShow(0);
+  while (RP && RP.tok === tok && RP.i < RP.frames.length - 1) {
+    const nx = RP.frames[RP.i + 1];
+    animSpeed = RP.speed;
+    if (nx.e && nx.e.length) await animateEvents(nx.e);
+    if (!RP || RP.tok !== tok) return;
+    RP.i++; S = rpFrame(RP.i); applyState(); rpBar();
+    await sleep(nx.e && nx.e.length ? 260 / RP.speed : 20);
+  }
+  if (RP && RP.tok === tok) { RP.playing = false; rpBar(); }
+}
+function rpSeek(i) { if (!RP) return; RP.tok++; RP.playing = false; rpShow(Math.max(0, Math.min(RP.frames.length - 1, i))); }
+function rpBar() {
+  const b = $('replayBar'); if (!b || !RP) return;
+  const n = RP.frames.length - 1, f = RP.frames[RP.i], rd = f.s.round;
+  if (!b.dataset.built) {
+    b.dataset.built = 1;
+    b.innerHTML = `<span class="rpt">ПОВТОР</span><button data-rp="first" title="В начало">⏮</button><button data-rp="prev" title="Шаг назад">◀</button><button data-rp="play" class="rpplay"></button><button data-rp="next" title="Шаг вперёд">▶</button><button data-rp="last" title="В конец">⏭</button><input type="range" min="0" step="1" id="rpRange"><span class="rpl"></span><button data-rp="speed" class="rpspd"></button><button data-rp="exit" title="Выйти из повтора">✕</button>`;
+    b.querySelectorAll('[data-rp]').forEach(x => x.onclick = () => {
+      const a = x.dataset.rp;
+      if (a === 'play') rpPlay(!RP.playing);
+      else if (a === 'first') rpSeek(0);
+      else if (a === 'last') rpSeek(RP.frames.length - 1);
+      else if (a === 'prev') rpSeek(RP.i - 1);
+      else if (a === 'next') { if (RP.playing) rpSeek(RP.i + 1); else { const tok = ++RP.tok; const nx = RP.frames[RP.i + 1]; if (!nx) return; animSpeed = RP.speed; animateEvents(nx.e || []).then(() => { if (RP && RP.tok === tok) { RP.i++; S = rpFrame(RP.i); applyState(); rpBar(); } }); } }
+      else if (a === 'speed') { RP.speed = { 1: 2, 2: 4, 4: 8, 8: 1 }[RP.speed]; animSpeed = RP.speed; rpBar(); }
+      else if (a === 'exit') stopReplay();
+    });
+    $('rpRange').oninput = e => rpSeek(+e.target.value);
+  }
+  $('rpRange').max = n; $('rpRange').value = RP.i;
+  b.querySelector('.rpplay').textContent = RP.playing ? '⏸' : '▶';
+  b.querySelector('.rpspd').textContent = RP.speed + '×';
+  b.querySelector('.rpl').textContent = `круг ${rd} · ${RP.i}/${n}`;
+}
+
 // ======================= АНИМАЦИИ =======================
+let animSpeed = 1, animEpoch = 0;
 async function animateEvents(ev) {
+  const ep = animEpoch;
   for (const e of ev) {
+    if (ep !== animEpoch) return;
     const d = E.eventDuration(e);
     try { FX[e.type] && FX[e.type](e, d); } catch (err) { console.error(err); }
-    if (d && !document.hidden) await sleep(d);
+    if (d && !document.hidden) await sleep(d / animSpeed);
   }
 }
 const center = (x, y) => [(x + 0.5) * s, (y + 0.5) * s];
@@ -3048,7 +3166,9 @@ function renderPanel() {
     <div class="coach"><div class="ava">${pieceSVG('knight', '#ffffff')}</div><div class="bub">${coach}</div></div>
     ${acts}`;
   $('moveList').innerHTML = moveRows();
-  $('gameNav').innerHTML = `<div class="navbar">${p && p.alive && !S.over ? `<button class="btn gray emobtn" id="emoteBtn" title="Эмоция над твоим королём (раз в 20 с)"><img src="/emotes/e6.png" alt="">Эмоции</button>` : p ? '' : '<span class="stat">Зритель</span>'}<span class="sp"></span>${p && p.alive && !S.over ? '<button class="btn gray" id="btnResign">' + ICON.flag.replace('<svg', '<svg width="14" height="14"') + ' Сдаться</button>' : ''}${p && p.alive && !S.over ? '<button class="btn gray" id="btnSell" title="Продать фигуру или постройку рядом с королём за 50% цены (до 2 за ход, ход не тратится)"><img class="bico" src="/pieces/sell.png" alt="">Продать</button>' : ''}${p && p.alive && !S.over ? '<button class="btn gray" id="btnPause" title="Попросить перерыв (остальные игроки должны согласиться)">'+'<svg width="14" height="14" viewBox="0 0 14 14" fill="currentColor"><rect x="2.5" y="2" width="3" height="10" rx="1"/><rect x="8.5" y="2" width="3" height="10" rx="1"/></svg> Перерыв</button>' : ''}${!S.over && room.hostId === me ? '<button class="btn gray" id="btnAdmin">Админ</button>' : ''}${S.over && room.hostId === me ? '<button class="btn green sm" id="btnRe">Реванш</button>' : ''}</div>`;
+  $('gameNav').innerHTML = `<div class="navbar">${p && p.alive && !S.over ? `<button class="btn gray emobtn" id="emoteBtn" title="Эмоция над твоим королём (раз в 20 с)"><img src="/emotes/e6.png" alt="">Эмоции</button>` : p ? '' : '<span class="stat">Зритель</span>'}<span class="sp"></span>${p && p.alive && !S.over ? '<button class="btn gray" id="btnResign">' + ICON.flag.replace('<svg', '<svg width="14" height="14"') + ' Сдаться</button>' : ''}${p && p.alive && !S.over ? '<button class="btn gray" id="btnSell" title="Продать фигуру или постройку рядом с королём за 50% цены (до 2 за ход, ход не тратится)"><img class="bico" src="/pieces/sell.png" alt="">Продать</button>' : ''}${p && p.alive && !S.over ? '<button class="btn gray" id="btnPause" title="Попросить перерыв (остальные игроки должны согласиться)">'+'<svg width="14" height="14" viewBox="0 0 14 14" fill="currentColor"><rect x="2.5" y="2" width="3" height="10" rx="1"/><rect x="8.5" y="2" width="3" height="10" rx="1"/></svg> Перерыв</button>' : ''}${!S.over && room.hostId === me ? '<button class="btn gray" id="btnAdmin">Админ</button>' : ''}${S.over && !RP ? '<button class="btn gray" id="btnResults">Итоги</button><button class="btn gray" id="btnReplay">▶ Повтор</button>' : ''}${S.over && room.hostId === me && !RP ? '<button class="btn green sm" id="btnRe">Реванш</button>' : ''}</div>`;
+  if ($('btnResults')) $('btnResults').onclick = () => showOverModal();
+  if ($('btnReplay')) $('btnReplay').onclick = () => { send({ t: 'replay_req' }); toast('Загружаю повтор…'); };
   if ($('emoteBtn')) { $('emoteBtn').onclick = e => { e.stopPropagation(); openEmotes(); }; $('emoteBtn').onpointerdown = e => e.stopPropagation(); updEmoteBtn(); }
   el.querySelectorAll('[data-buy]').forEach(b => b.onpointerdown = e => shopDrag(e, b, 'buy', +b.dataset.buy, () => toggleBuy(+b.dataset.buy)));
   el.querySelectorAll('.shopbtn[data-buy], .act[data-a]').forEach(b => {
@@ -3254,7 +3374,7 @@ function renderLobby(el) {
       ${mm.role === 'player' ? `<div class="colors">${COLORS.map(c => `<button style="background:${c}" data-color="${c}" class="${c === mm.color ? 'on' : ''} ${used.has(c) ? 'taken' : ''}" ${used.has(c) ? 'disabled' : ''}></button>`).join('')}</div>` : ''}
       <button class="btn gray sm" id="btnRole" style="margin-top:12px">${mm.role === 'player' ? 'Только смотреть' : 'Играть'}</button></div>` : ''}
   </div>
-  <div class="pbottom">${host ? `<button class="btn big green" id="btnStart" ${players.length < 2 ? 'disabled' : ''}>Начать игру</button>${players.length < 2 ? '<div class="waiting">Нужно минимум 2 игрока: позови друга или добавь бота</div>' : ''}` : '<div class="waiting">Ждём, когда хозяин начнёт партию…</div>'}</div>`;
+  <div class="pbottom">${room.replay ? '<button class="btn gray" id="btnLobbyReplay" style="width:100%;margin-bottom:8px">▶ Повтор прошлой партии</button>' : ''}${host ? `<button class="btn big green" id="btnStart" ${players.length < 2 ? 'disabled' : ''}>Начать игру</button>${players.length < 2 ? '<div class="waiting">Нужно минимум 2 игрока: позови друга или добавь бота</div>' : ''}` : '<div class="waiting">Ждём, когда хозяин начнёт партию…</div>'}</div>`;
   $('btnCopy').onclick = () => { navigator.clipboard?.writeText(link).then(() => toast('Ссылка скопирована')).catch(() => prompt('Ссылка на комнату:', link)); };
   el.querySelectorAll('[data-mode]').forEach(b => b.onclick = () => send({ t: 'settings', mode: b.dataset.mode }));
   if ($('optShrink')) $('optShrink').onchange = e => send({ t: 'settings', shrink: e.target.checked });
@@ -3271,6 +3391,7 @@ function renderLobby(el) {
   el.querySelectorAll('[data-kick]').forEach(b => b.onclick = () => send({ t: 'kick', id: b.dataset.kick }));
   if ($('btnBot')) $('btnBot').onclick = () => send({ t: 'add_bot' });
   if ($('btnStart')) $('btnStart').onclick = () => send({ t: 'start' });
+  if ($('btnLobbyReplay')) $('btnLobbyReplay').onclick = () => { send({ t: 'replay_req' }); toast('Загружаю повтор…'); };
   if ($('myNick')) $('myNick').onchange = e => { const n = e.target.value.trim(); if (n) { localStorage.setItem('ca.name', n); send({ t: 'profile', name: n }); } };
   el.querySelectorAll('[data-color]').forEach(b => b.onclick = () => { localStorage.setItem('ca.color', b.dataset.color); send({ t: 'profile', color: b.dataset.color }); });
   if ($('btnRole')) $('btnRole').onclick = () => send({ t: 'role', role: mm.role === 'player' ? 'spectator' : 'player' });
@@ -3405,7 +3526,7 @@ function renderRules() {
 
 // ======================= ВЕРСИЯ =======================
 // Меняй при каждом обновлении: номер и три слова о главном.
-const VERSION = { n: 44, note: 'кейс Чинука, звуки кейсов' };
+const VERSION = { n: 45, note: 'повтор партии и статистика' };
 $('ver').textContent = `version ${VERSION.n}: ${VERSION.note}`;
 
 // ======================= СТАРТ =======================

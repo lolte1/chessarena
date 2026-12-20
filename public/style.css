@@ -1130,3 +1130,43 @@ body.myturn #turnGlow{background:linear-gradient(rgba(255,255,255,.045),rgba(255
 .caseopen.multi{top:6%}
 .caseopen.multi .cwin{height:104px;margin-bottom:6px}
 .caseopen.multi .ccard .cimg{width:52px;height:52px}
+
+/* v45: повтор партии и статистика */
+#replayBar{position:fixed;left:50%;bottom:16px;transform:translateX(-50%);z-index:980;display:flex;align-items:center;gap:6px;background:rgba(22,24,20,.95);border:1px solid #4b5a3a;border-radius:12px;padding:8px 12px;box-shadow:0 10px 30px rgba(0,0,0,.55);color:#ddd;font-size:13px}
+#replayBar button{background:#3a3835;border:0;color:#eee;border-radius:7px;min-width:34px;height:32px;font-size:15px;cursor:pointer}
+#replayBar button:hover{background:#4a4743}
+#replayBar .rpplay{background:#81b64c;min-width:44px}
+#replayBar .rpplay:hover{background:#95c95e}
+#replayBar input[type=range]{width:260px;accent-color:#81b64c}
+#replayBar .rpt{font-weight:800;color:#81b64c;letter-spacing:.08em;margin-right:4px}
+#replayBar .rpl{min-width:110px;text-align:center;color:#bbb}
+#replayBar .rpspd{min-width:44px;font-weight:700}
+body.replaying #hand,body.replaying .shop,body.replaying #gameNav{opacity:.35;pointer-events:none}
+.otabs{display:flex;gap:6px;justify-content:center;margin-top:10px}
+.otab{background:#3a3835;border:0;color:#bbb;border-radius:8px;padding:6px 14px;cursor:pointer;font-weight:600}
+.otab.on{background:#81b64c;color:#fff}
+.ostats{max-height:60vh;overflow:auto}
+.awards{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:8px;margin-bottom:12px}
+.award{display:flex;gap:10px;align-items:center;background:#2a2926;border-radius:10px;padding:8px 10px}
+.award.mvp{grid-column:1/-1;background:linear-gradient(90deg,#3b3520,#2a2926);box-shadow:inset 0 0 0 1px #8a7430}
+.award .ai{font-size:26px;width:38px;height:38px;display:flex;align-items:center;justify-content:center;flex:none}
+.award .ai svg{width:38px;height:38px}
+.award b{display:block;font-size:12px;color:#aaa;font-weight:600}
+.award span{display:block;font-weight:700;font-size:14px}
+.award small{color:#999;font-size:12px}
+.stwrap{overflow-x:auto}
+.sttab{border-collapse:collapse;width:100%;font-size:13px}
+.sttab th{color:#999;font-weight:600;font-size:11px;padding:4px 6px;text-align:center;white-space:nowrap}
+.sttab td{padding:5px 6px;text-align:center;border-top:1px solid #34322f;color:#ddd}
+.sttab td.stn{text-align:left;white-space:nowrap;font-weight:600}
+.sttab td.stn .sw{display:inline-block;width:18px;height:18px;vertical-align:-4px;margin-right:6px}
+.sttab td.stn .sw svg{width:100%;height:100%}
+.sttab tr.me td{background:rgba(129,182,76,.12)}
+.sttab td.top{color:#ffd34d;font-weight:800}
+.stnote{color:#888;font-size:12px;margin:8px 0 0}
+.mbox:has(.ostats:not([hidden])){width:780px}
+.awards{grid-template-columns:repeat(3,1fr)}
+.award{padding:6px 8px;gap:8px}
+.award .ai{font-size:20px;width:30px;height:30px}
+.award .ai svg{width:30px;height:30px}
+.award span{font-size:13px}

@@ -1680,7 +1680,7 @@ const FX = {
     setTimeout(() => { puff(...center(e.x, e.y), 8, 0.7); burst(...center(e.x, e.y), '#b89c6a', 10, 1.8); play('build', 0.6); o.el.classList.add('landed'); o.el.querySelector('.eta').textContent = ''; o.el.style.zIndex = 8 + e.y * 2; }, 420);
   },
   crate_open(e) {
-    if (e.chinook) { const o = crs.get(e.crate); if (o) { crs.delete(e.crate); o.el.remove(); } S.drops = S.drops.filter(d => d.id !== e.crate); for (const pc of e.pieces) if (pc) { if (!S.pieces.find(q => q.id === pc.id)) S.pieces.push({ ...pc }); const po = pcs.get(pc.id) || makePiece(pc); updPiece(po, pc); po.el.animate([{ transform: T(e.x, e.y) + ' scale(.3)', opacity: 0 }, { transform: T(pc.x, pc.y) }], { duration: 500, easing: 'ease-out' }); } bumpBlocks(e.id, e.blocks); chinookLootPanel(e); burst(...center(e.x, e.y), '#ffd34d', 24, 3, { star: true }); return; }
+    if (e.chinook) { const o = crs.get(e.crate); if (o) { crs.delete(e.crate); o.el.remove(); } S.drops = S.drops.filter(d => d.id !== e.crate); for (const pc of e.pieces) if (pc) { if (!S.pieces.find(q => q.id === pc.id)) S.pieces.push({ ...pc }); const po = pcs.get(pc.id) || makePiece(pc); updPiece(po, pc); po.el.style.opacity = 0; } bumpBlocks(e.id, e.blocks); burst(...center(e.x, e.y), '#ffd34d', 24, 3, { star: true }); chinookCase(e, () => { for (const pc of e.pieces) if (pc) { const po = pcs.get(pc.id); if (po) { po.el.style.opacity = ''; po.el.animate([{ transform: T(e.x, e.y) + ' scale(.3)', opacity: 0 }, { transform: T(pc.x, pc.y) }], { duration: 500, easing: 'ease-out' }); burst(...center(pc.x, pc.y), '#ffd34d', 14, 2.4, { star: true }); } } chinookLootPanel(e); }); return; }
     S.drops = (S.drops || []).filter(o => o.id !== e.crate);
     const o = crs.get(e.crate), [cx, cy] = center(e.x, e.y);
     if (o) { o.dying = true; o.el.querySelector('.box').animate([{ transform: 'none', opacity: 1 }, { transform: 'scale(1.25)', opacity: 1, offset: 0.3 }, { transform: 'scale(.4) rotate(12deg)', opacity: 0 }], { duration: 420, fill: 'forwards' }).finished.then(() => { o.el.remove(); crs.delete(e.crate); }); }
@@ -2112,7 +2112,9 @@ function renderDecor() {
 
 // ---------- открытие аирдропа как кейса (видно всем) ----------
 const RARITY = { 1: { c: '#b0c3d9', n: 'Конь' }, 2: { c: '#d32ce6', n: 'Слон' }, 3: { c: '#eb4b4b', n: 'Ладья' }, 4: { c: '#ffd700', n: 'Ферзь' } };
+const caseSound = () => play(['case-chmoshik', 'case-rik', 'case-musor', 'case-babka'][Math.floor(Math.random() * 4)], 0.9);
 function caseOpen(e, done) {
+  caseSound();
   const p = E.player(S, e.id), W = 104, CNT = 48, WIN = 40;
   const roll = () => { const r = Math.random(); return r < 0.45 ? 1 : r < 0.8 ? 2 : r < 0.97 ? 3 : 4; };
   const items = Array.from({ length: CNT }, (_, i) => i === WIN ? e.kind : roll());
@@ -2213,6 +2215,29 @@ function flyChinook(from, to, ang, dur) {
     el.__an = an;
     an.finished.then(() => { if (el.__an !== an) return; el.style.transform = chinT(...to, ang, sh); an.cancel(); }).catch(() => { });
   }
+}
+/** Ящик Чинука: четыре ленты кейса крутятся разом (2 фигуры, 2 карты), потом итог. */
+function chinookCase(e, onDone) {
+  caseSound();
+  const p = E.player(S, e.id), W = 104, CNT = 44, WIN = 36;
+  const pieceIt = k => ({ color: RARITY[k].c, html: `<div class="cimg">${pieceSVG(PIECE_KEYS[k], '#f2f2f2')}</div><div class="cname">${RARITY[k].n}</div>` });
+  const rarIt = r => ({ color: RCOL[r], html: `<div class="cimg rar" style="background:${RCOL[r]}"></div><div class="cname">${E.RARITY_NAMES[r]}</div>` });
+  const rollK = () => { const r = Math.random(); return r < 0.45 ? 1 : r < 0.8 ? 2 : r < 0.97 ? 3 : 4; };
+  const rows = [...e.kinds.map(k => ({ seq: Array.from({ length: CNT }, (_, i) => pieceIt(i === WIN ? k : rollK())) })),
+    ...e.cards.map(c => ({ seq: Array.from({ length: CNT }, (_, i) => rarIt(i === WIN ? E.CARDS[c].r : 1 + Math.floor(Math.random() * 4))) }))];
+  document.querySelectorAll('.caseopen').forEach(x => x.remove());
+  const ov = document.createElement('div'); ov.className = 'caseopen multi';
+  ov.innerHTML = `<div class="ctitle"><b style="color:${p ? p.color : '#fff'}">${p ? esc(p.name) : '?'}</b> открывает ящик Чинука</div>` + rows.map(r => `<div class="cwin"><div class="cstrip">${r.seq.map(it => `<div class="ccard" style="--rc:${it.color}">${it.html}</div>`).join('')}</div><div class="cmark"></div></div>`).join('');
+  document.body.appendChild(ov);
+  ov.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 250, fill: 'both' });
+  const wins = [...ov.querySelectorAll('.cwin')];
+  const all = wins.map((wv, i) => {
+    const strip = wv.querySelector('.cstrip'), target = -(WIN * W + W / 2 - wv.clientWidth / 2 + (Math.random() - 0.5) * W * 0.7);
+    const an = strip.animate([{ transform: 'translateX(0)' }, { transform: `translateX(${target}px)` }], { duration: 3800 + i * 450, easing: 'cubic-bezier(.08,.6,.12,1)', fill: 'forwards' });
+    if (i === 0) { let last = -1; const t0 = performance.now(); const tick = () => { if (!ov.isConnected) return; const m = new DOMMatrixReadOnly(getComputedStyle(strip).transform); const idx = Math.floor((-m.m41 + wv.clientWidth / 2) / W); if (idx !== last) { last = idx; play('tick', 0.3); } if (performance.now() - t0 < 3750) requestAnimationFrame(tick); }; requestAnimationFrame(tick); }
+    return an.finished.then(() => { strip.children[WIN].classList.add('won'); play(i < 2 ? 'build' : 'tick', 0.8); }).catch(() => { });
+  });
+  Promise.all(all).then(() => setTimeout(() => { ov.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 300, fill: 'forwards' }).finished.then(() => ov.remove()); onDone(); }, 500));
 }
 function chinookLootPanel(e) {
   const p = E.player(S, e.id), ov = document.createElement('div'); ov.className = 'chinloot';
@@ -3380,7 +3405,7 @@ function renderRules() {
 
 // ======================= ВЕРСИЯ =======================
 // Меняй при каждом обновлении: номер и три слова о главном.
-const VERSION = { n: 43, note: 'АСМР мыло, плавный Чинук' };
+const VERSION = { n: 44, note: 'кейс Чинука, звуки кейсов' };
 $('ver').textContent = `version ${VERSION.n}: ${VERSION.note}`;
 
 // ======================= СТАРТ =======================

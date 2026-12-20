@@ -1127,3 +1127,6 @@ body.myturn #turnGlow{background:linear-gradient(rgba(255,255,255,.045),rgba(255
 
 /* v43: АСМР мыло */
 #soapVid{position:fixed;right:14px;bottom:14px;width:300px;aspect-ratio:16/9;object-fit:cover;border-radius:10px;box-shadow:0 8px 24px rgba(0,0,0,.5);z-index:50;pointer-events:none;background:#000}
+.caseopen.multi{top:6%}
+.caseopen.multi .cwin{height:104px;margin-bottom:6px}
+.caseopen.multi .ccard .cimg{width:52px;height:52px}

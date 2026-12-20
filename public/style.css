@@ -642,7 +642,7 @@ body.calm.lowtime #turnGlow::after{animation:none}
 .acts.compact .act .at b{font-size:12.5px}
 .acts.compact .act .at small{font-size:10.5px}
 .acts.compact .act kbd{font-size:9px;padding:0 3px;align-self:flex-start}
-.st.tower .zone{border-color:rgba(255,120,80,.85);background:rgba(255,120,80,.10)}
+.st.tower .zone{border:0;border-radius:0;background:rgba(255,120,80,.22);clip-path:polygon(40% 0,60% 0,60% 20%,80% 20%,80% 40%,100% 40%,100% 60%,80% 60%,80% 80%,60% 80%,60% 100%,40% 100%,40% 80%,20% 80%,20% 60%,0 60%,0 40%,20% 40%,20% 20%,40% 20%)}
 .st.tower:hover .zone,.st.tower.showzone .zone{display:block}
 .st.mine{opacity:.6}
 .st.mine .plate{opacity:.3}
@@ -1205,3 +1205,7 @@ body.replaying #hand,body.replaying .shop,body.replaying #gameNav{opacity:.35;po
 #topPanel b{color:#81b64c}
 #topPanel small{display:block;color:#777;font-size:11px;margin-top:6px;text-align:right}
 #topPanel .tempty{color:#888;font-size:12px;margin:4px 0}
+#storyVid{position:fixed;right:14px;bottom:370px;width:300px;aspect-ratio:16/9;object-fit:cover;border-radius:10px;box-shadow:0 8px 24px rgba(0,0,0,.5);z-index:50;pointer-events:none;background:#000}
+.musfile{display:block;background:#1e1d1b;border:1px dashed #666;border-radius:8px;padding:12px;text-align:center;cursor:pointer;color:#ccc}
+.musfile input{display:none}
+.musfile:hover{border-color:#81b64c}

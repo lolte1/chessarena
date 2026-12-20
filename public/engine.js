@@ -232,12 +232,17 @@ function updateCities(S, ev) {
     const cnt = {};
     const r = siteRadius(S, c);
     for (const o of S.pieces) if (Math.abs(o.x - c.x) <= r && Math.abs(o.y - c.y) <= r) cnt[o.owner] = (cnt[o.owner] || 0) + 1;
-    const ranked = Object.entries(cnt).sort((a, b) => b[1] - a[1]);
+    // в командах союзники считаются вместе
+    const side = id => S.teams ? 'T' + player(S, id)?.team : id, sides = {};
+    for (const [id, k] of Object.entries(cnt)) { const sd = side(id); (sides[sd] ||= { n: 0, best: id, bn: 0 }); sides[sd].n += k; if (k > sides[sd].bn) { sides[sd].best = id; sides[sd].bn = k; } }
+    const ranked = Object.values(sides).sort((a, b) => b.n - a.n);
     if (!ranked.length) continue;
-    const [best, bn] = ranked[0];
-    if (ranked[1] && ranked[1][1] === bn) continue;
+    if (ranked[1] && ranked[1].n === ranked[0].n) {   // поровну — город становится ничьим
+      if (c.owner) { const prev = c.owner; c.owner = null; ev.push({ type: 'city', city: c.id, x: c.x, y: c.y, owner: null, prev, kind: c.kind, income: 0 }); S.log.push({ round: S.round, id: prev, san: `${c.kind === 'quarry' ? '⛏' : '🏙'} ${sq(c.x, c.y, S.size)} ничей`, kind: 'city', sqs: [[c.x, c.y]] }); }
+      continue;
+    }
+    const best = c.owner && side(c.owner) === side(ranked[0].best) ? c.owner : ranked[0].best;
     if (best === c.owner) continue;
-    if (c.owner && (cnt[c.owner] || 0) >= bn) continue;
     const prev = c.owner; c.owner = best;
     ev.push({ type: 'city', city: c.id, x: c.x, y: c.y, owner: best, prev, kind: c.kind, income: siteIncome(S, c) });
     S.log.push({ round: S.round, id: best, san: `${c.kind === 'quarry' ? '⛏' : '🏙'} ${sq(c.x, c.y, S.size)}`, kind: 'city', sqs: [[c.x, c.y]] });
@@ -403,7 +408,7 @@ export function targetsFor(S, pid, type) {
   if (type === 'tower') return t.filter(([x, y]) => !(S.structs || []).some(o => o.type === 'tower' && cheb([o.x, o.y], [x, y]) <= S.cfg.towerRadius));
   return t;
 }
-export const inTower = (S, t, x, y) => cheb([t.x, t.y], [x, y]) <= S.cfg.towerRadius;
+export const inTower = (S, t, x, y) => Math.abs(t.x - x) + Math.abs(t.y - y) <= S.cfg.towerRadius;   // зона — ромб
 /** Ходы судна: на 1 клетку по свободной воде. */
 export function boatMoves(S, b) {
   if (pieceAt(S, b.x, b.y) || lavaOn(S)) return [];

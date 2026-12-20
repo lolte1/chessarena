@@ -1,6 +1,6 @@
 import * as E from './engine.js';
 import { pieceSVG, pieceURL, loadPieces, badgeSVG, ICON, PIECE_KEYS, BADGES } from './pieces.js';
-import { initSound, play, playAny, loopSound, menuMusic, ambient, gullCry, soundState, setVolume, setMuted, setMusic, setNoVoices, setAmbient, setSfxOff, normalMusic } from './sound.js';
+import { initSound, play, playAny, loopSound, menuMusic, ambient, gullCry, soundState, setVolume, setMuted, setMusic, setNoVoices, setAmbient, setSfxOff, normalMusic, playTrack } from './sound.js';
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -35,6 +35,23 @@ const coins = p => p.blocks == null ? '?' : p.blocks;
 let token = sessionStorage.getItem('ca.token');
 if (!token) { token = Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2); sessionStorage.setItem('ca.token', token); }
 
+// ======================= ВИДЕО-ИСТОРИИ В ЛОББИ (со звуком) =======================
+const STORIES = ['/lobbyvid/story1.mp4', '/lobbyvid/story2.mp4', '/lobbyvid/story3.mp4', '/lobbyvid/story4.mp4'];
+let storyWanted = false, storyUnlocked = false, storyIdx = Math.floor(Math.random() * STORIES.length);
+function storyVol() { const v = $('storyVid'); if (!v) return; const st = soundState(); v.volume = Math.min(1, 0.7 * st.vol); v.muted = st.muted || !storyUnlocked; }
+function lobbyStory(on) {
+  storyWanted = on; on = on && localStorage.getItem('ca.soap') !== '0';
+  let v = $('storyVid');
+  if (on && !v) {
+    v = document.createElement('video'); v.id = 'storyVid'; v.className = 'asmrvid';
+    Object.assign(v, { autoplay: true, playsInline: true, preload: 'auto', disablePictureInPicture: true, muted: true });
+    v.src = STORIES[storyIdx];
+    v.onended = () => { storyIdx = (storyIdx + 1) % STORIES.length; v.src = STORIES[storyIdx]; v.play().catch(() => { }); };   // следующее видео
+    document.body.appendChild(v); storyVol(); v.play().catch(() => { });
+  }
+  if (!on && v) { v.pause(); v.remove(); }
+}
+setInterval(storyVol, 500);
 // ======================= ВЕРХ: ЗВУК =======================
 function initTop() {
   const st = soundState();
@@ -49,7 +66,7 @@ function initTop() {
   // АСМР мыло: видео в углу, со звуком после первого клика (браузер не даёт звук до него)
   const soapOn = () => localStorage.getItem('ca.soap') !== '0';
   const SOAP = [['soapVid', '/soap.mp4'], ['carpetVid', '/carpet.mp4']];
-  const soapVol = () => { const s2 = soundState(); for (const [id] of SOAP) { const v = $(id); if (v) { v.volume = Math.min(1, 0.5 * s2.vol); v.muted = s2.muted || !soapUnlocked; } } };
+  const soapVol = () => { for (const [id] of SOAP) { const v = $(id); if (v) v.muted = true; } storyVol(); };   // мыло и ковёр — без звука
   let soapUnlocked = false;
   const soap = on => {
     for (const [id, src] of SOAP) {
@@ -60,8 +77,8 @@ function initTop() {
     soapVol();
   };
   $('chkSoap').checked = soapOn(); soap(soapOn());
-  $('chkSoap').onchange = e => { localStorage.setItem('ca.soap', e.target.checked ? '1' : '0'); soap(e.target.checked); };
-  addEventListener('pointerdown', () => { if (!soapUnlocked) { soapUnlocked = true; soapVol(); for (const [id] of SOAP) $(id)?.play().catch(() => { }); } }, { capture: true });
+  $('chkSoap').onchange = e => { localStorage.setItem('ca.soap', e.target.checked ? '1' : '0'); soap(e.target.checked); lobbyStory(storyWanted); };
+  addEventListener('pointerdown', () => { if (!soapUnlocked) { soapUnlocked = true; storyUnlocked = true; soapVol(); for (const [id] of SOAP) $(id)?.play().catch(() => { }); $('storyVid')?.play().catch(() => { }); } }, { capture: true });
   setInterval(soapVol, 500);
   $('chkAmb').checked = st.ambOn; $('chkAmb').onchange = e => setAmbient(e.target.checked);
   $('chkCalm').checked = calm; $('chkCalm').onchange = e => { calm = e.target.checked; localStorage.setItem('ca.calm', calm ? '1' : '0'); document.body.classList.toggle('calm', calm); };
@@ -99,7 +116,7 @@ function go(c) { history.pushState({}, '', '/r/' + c); route(); }
 function route() {
   const m = location.pathname.match(/^\/r\/([A-Za-z0-9]{6})$/);
   if (m) enterRoom(m[1].toUpperCase());
-  else { topPanel(false); lobbyVideo(false); $('home').classList.remove('hidden'); $('room').classList.add('hidden'); menuMusic(true); if (ws) { ws.onclose = null; ws.close(); ws = null; } }
+  else { topPanel(false); lobbyStory(false); lobbyVideo(false); $('home').classList.remove('hidden'); $('room').classList.add('hidden'); menuMusic(true); if (ws) { ws.onclose = null; ws.close(); ws = null; } }
 }
 addEventListener('popstate', route);
 
@@ -134,7 +151,7 @@ function onMsg(m) {
   switch (m.t) {
     case 'replay': startReplay(m); break;
     case 'welcome': me = m.you; break;
-    case 'room': room = m; normalMusic(!!(m.musicOn && m.phase === 'game')); topPanel(m.phase === 'lobby'); if (room.phase === 'lobby') { menuMusic(true); if (!S) showLobbyBanner(); } renderPanel(); renderCards(); renderPlayersTab(); break;
+    case 'room': room = m; playTrack(m.phase === 'game' && m.music ? m.music.url : null); topPanel(m.phase === 'lobby'); lobbyStory(m.phase === 'lobby'); if (room.phase === 'lobby') { menuMusic(true); if (!S) showLobbyBanner(); } renderPanel(); renderCards(); renderPlayersTab(); break;
     case 'chatlog': $('chatList').innerHTML = ''; m.items.forEach(i => addChat(i, true)); break;
     case 'chat': addChat(m.item); break;
     case 'emote': showEmote(m.id, m.e); break;
@@ -149,7 +166,7 @@ function onMsg(m) {
     case 'music_req': musicAsk(m); break;
     case 'music_vote': { const b = $('musicAsk'); if (b) b.querySelector('.pv').textContent = `одобрили: ${m.yes.length} из ${m.need}`; break; }
     case 'music_no': $('musicAsk')?.remove(); toast(`Музыки не будет: ${m.why}`, m.by === me ? 'warn' : ''); break;
-    case 'music_on': $('musicAsk')?.remove(); normalMusic(true); toast('🎵 Нормальная музыка включена'); break;
+    case 'music_on': $('musicAsk')?.remove(); playTrack(m.url); toast(`🎵 Играет «${m.title}»`); break;
     case 'pause_req': pauseAsk(m); break;
     case 'pause_vote': { const b = $('pauseAsk'); if (b) b.querySelector('.pv').textContent = `одобрили: ${m.yes.length} из ${m.need}`; break; }
     case 'pause_no': $('pauseAsk')?.remove(); toast(`Перерыва не будет: ${m.why}`, m.by === me ? 'warn' : ''); break;
@@ -708,7 +725,7 @@ function infoFor(x, y) {
     aa: 'Зона 5×5: сбивает ракеты (кубик), снаряды миномёта и вертолёт',
     bag: 'Король погиб — воскреснет тут, но монеты уйдут убийце',
     house: `+${c.housePawns} к лимиту ферм`,
-    tower: 'Зона 5×5: метка врагу, через ход — 3 стрелы. Одна цель за ход',
+    tower: 'Зона-ромб на 2 клетки: метка врагу, через ход — 3 стрелы. Одна цель за ход',
     lab: 'Исследования: амфибии, артиллерия, удобрения, академия',
     barracks: `Раз в ${c.barracksEvery} хода бесплатно даёт коня или слона`,
     mine: 'Невидима врагам. Встал на неё — взрыв',
@@ -719,7 +736,7 @@ function infoFor(x, y) {
   const fm = (S.pawns || []).find(o => o.x === x && o.y === y);
   if (fm) return { t: `Ферма, ур. ${fm.level}`, o: own(fm.owner), l: [`+${E.pawnIncomeOf(S, fm)} монет за ход. Нажми — улучшить`, `Взять — +${c.pawnReward}`] };
   const ct = (S.cities || []).find(o => o.x === x && o.y === y);
-  if (ct) return ct.kind === 'quarry' ? { t: 'Шахта', o: own(ct.owner), l: [`Зона 3×3: у кого больше фигур — +${c.quarryIncome} за ход`] } : { t: 'Город', o: own(ct.owner), l: [`Зона ${2 * c.cityRadius + 1}×${2 * c.cityRadius + 1}: у кого больше фигур — +${c.cityIncome} за ход. Сюда падают аирдропы`] };
+  if (ct) return ct.kind === 'quarry' ? { t: 'Шахта', o: own(ct.owner), l: [`Зона 3×3: у кого больше фигур — +${c.quarryIncome} за ход, поровну — ничья`] } : { t: 'Город', o: own(ct.owner), l: [`Зона ${2 * c.cityRadius + 1}×${2 * c.cityRadius + 1}: у кого больше фигур — +${c.cityIncome} за ход, поровну — ничей. Сюда падают аирдропы`] };
   const cr = (S.drops || []).find(o => o.x === x && o.y === y);
   if (cr) return { t: cr.half ? 'Ящик (половина)' : 'Аирдроп', l: ['Встань фигурой — монеты и случайная фигура'] };
   const wl = (S.walls || []).find(o => o.x === x && o.y === y);
@@ -742,7 +759,7 @@ function shopInfoFor(key) {
     mortar: ['Миномёт', `1 снаряд в любую клетку, крест из 5; перезарядка ${c.mortarCooldown} ход`],
     aa: ['Пушка ПВО', 'Зона 5×5: сбивает ракеты (кубик), снаряды миномёта и вертолёт'],
     bag: ['Спальный мешок', 'Король погиб — воскреснет тут, но монеты уйдут убийце'],
-    tower: ['Сторожевая башня', 'Зона 5×5: метка врагу, через ход — 3 стрелы. Одна цель за ход'],
+    tower: ['Сторожевая башня', 'Зона-ромб на 2 клетки: метка врагу, через ход — 3 стрелы. Одна цель за ход'],
     lab: ['Лаборатория', 'Исследования: амфибии, артиллерия, удобрения, академия'],
     barracks: ['Казарма', `Раз в ${c.barracksEvery} хода бесплатно даёт коня или слона`],
     mine: ['Мина', 'Невидима врагам. Встал на неё — взрыв. Ставится у короля или ладьи'],
@@ -1996,6 +2013,7 @@ const FX = {
     const o = cts.get(e.city), col = colorOf(e.owner), p = E.player(S, e.owner);
     const c = S.cities.find(q => q.id === e.city); if (c) c.owner = e.owner;
     if (o && c) { updCity(o, c); o.el.animate([{ transform: T(e.x, e.y) + ' scale(1.2)', filter: 'brightness(1.6)' }, { transform: T(e.x, e.y), filter: 'none' }], { duration: 400 }); }
+    if (!e.owner) { puff(...center(e.x, e.y), 10, 1.2, 1); floatText(e.x, e.y - 0.75, c && c.kind === 'quarry' ? 'Шахта ничья' : 'Город ничей', '#ddd', 0.75); if (e.prev === me) { play('illegal'); toast(`Твой ${c && c.kind === 'quarry' ? 'шахта' : 'город'} стал ничьим: в зоне поровну фигур`.replace('Твой шахта', 'Твоя шахта'), 'warn'); } return; }
     burst(...center(e.x, e.y), col, 22, 3.5); burst(...center(e.x, e.y), '#ffd34d', 10, 2.5, { star: true });
     const q = c && c.kind === 'quarry', inc = c ? E.siteIncome(S, c) : S.cfg.cityIncome;
     floatText(e.x, e.y - 0.75, q ? 'Шахта захвачена!' : 'Город захвачен!', col, 0.75);
@@ -2310,11 +2328,38 @@ function pauseAsk(m) {
   setTimeout(() => d.remove(), m.ms + 500);
   if (mine) play('check', 0.6);
 }
+/** Меню «Предложить музыку»: свой mp3 до 10 МБ и название. */
+function openMusicMenu() {
+  const mm = room.members.find(x => x.id === me), left = 2 - (mm?.mus || 0), cur = room.music;
+  modal(`<div class="mhead"><h2>🎵 Предложить музыку</h2><p>${cur ? `Сейчас играет «${esc(cur.title)}» (${esc(cur.name)})` : 'Сейчас музыки нет'}</p></div>
+    <div class="mbody"><form id="musForm" class="lform">
+      <label class="musfile"><input type="file" id="musFile" accept=".mp3,audio/mpeg"><span id="musFileName">Выбрать mp3 (до 10 МБ)</span></label>
+      <input id="musTitle" maxlength="60" placeholder="Название песни" required>
+      <small>Нужно одобрение двух других человек. Можно включить ${left > 0 ? `ещё ${left} ${ru(left, 'трек', 'трека', 'треков')}` : 'не больше 2 треков'} за партию. Новый трек обрывает текущий.</small>
+      <div class="lerr" id="musErr"></div>
+      <button class="btn green" type="submit" ${left <= 0 ? 'disabled' : ''}>Предложить</button></form></div>
+    <div class="mfoot"><button class="btn gray" id="musClose">Закрыть</button></div>`);
+  $('musClose').onclick = closeModal;
+  $('musFile').onchange = e => { const f = e.target.files[0]; $('musFileName').textContent = f ? `${f.name} · ${(f.size / 1048576).toFixed(1)} МБ` : 'Выбрать mp3 (до 10 МБ)'; if (f && !$('musTitle').value) $('musTitle').value = f.name.replace(/\.mp3$/i, '').slice(0, 60); };
+  $('musForm').onsubmit = async ev => {
+    ev.preventDefault();
+    const f = $('musFile').files[0], title = $('musTitle').value.trim();
+    if (!f) return $('musErr').textContent = 'Выбери mp3-файл';
+    if (f.size > 10 * 1048576) return $('musErr').textContent = 'Файл больше 10 МБ';
+    if (!title) return $('musErr').textContent = 'Напиши название';
+    const btn = ev.submitter || $('musForm').querySelector('button'); btn.disabled = true; btn.textContent = 'Загружаю…';
+    try {
+      const r = await (await fetch(`/api/music/${code}/up?tok=${encodeURIComponent(token)}`, { method: 'POST', headers: { 'Content-Type': 'audio/mpeg', 'X-Title': encodeURIComponent(title) }, body: f })).json();
+      if (r.err) { $('musErr').textContent = r.err; btn.disabled = false; btn.textContent = 'Предложить'; return; }
+      closeModal(); toast('Трек отправлен на голосование');
+    } catch { $('musErr').textContent = 'Не получилось загрузить'; btn.disabled = false; btn.textContent = 'Предложить'; }
+  };
+}
 function musicAsk(m) {
   $('musicAsk')?.remove();
   const d = document.createElement('div'); d.id = 'musicAsk'; d.className = 'pauseask';
   const mine = m.by !== me;
-  d.innerHTML = `<b>🎵 ${esc(m.name)} просит нормальную музыку</b><span class="pv">${mine ? `нужно одобрение ${m.need === 1 ? 'одного' : 'двоих'}` : 'ждём одобрения…'}</span>${mine ? '<div class="pb"><button class="btn green sm" data-y="1">Одобрить</button><button class="btn gray sm" data-y="0">Нет</button></div>' : ''}<i class="pt"></i>`;
+  d.innerHTML = `<b>🎵 ${esc(m.name)} предлагает «${esc(m.title)}»</b><span class="pv">${mine ? `нужно одобрение ${m.need === 1 ? 'одного' : 'двоих'}` : 'ждём одобрения…'}</span>${mine ? '<div class="pb"><button class="btn green sm" data-y="1">Одобрить</button><button class="btn gray sm" data-y="0">Нет</button></div>' : ''}<i class="pt"></i>`;
   document.body.appendChild(d);
   d.querySelector('.pt').animate([{ transform: 'scaleX(1)' }, { transform: 'scaleX(0)' }], { duration: m.ms, fill: 'forwards' });
   d.querySelectorAll('[data-y]').forEach(b => b.onclick = () => { if (b.dataset.y === '1') send({ t: 'music_vote', yes: true }); else d.remove(); d.querySelector('.pb')?.remove(); });
@@ -3180,7 +3225,7 @@ function renderPanel() {
   else if (mode === 'move') { const pc = selObj(); coach = !pc ? '' : pc.kind === 5 ? `Пешка ходит вперёд на 1 или 2 клетки${pc.moved ? '' : ' (первый ход — в любую из 4 сторон; потом она идёт только туда)'} и бьёт по диагонали вперёд.` : `${E.PIECE_NAMES[pc.kind]}: выбери клетку. Серое кольцо — взятие, красное — взятие короля.`; }
   else if (mode === 'buy') coach = `Куда поставить <b>${E.PIECE_ACC[buyKind]}</b>? Зелёные клетки — рядом с королём.`;
   else if (mode === 'build') coach = `Ферма приносит монеты каждый ход, её можно улучшать кликом. Сейчас ${E.pawnsOf(S, me).length}/${E.farmCap(S, me)} — дом даёт +${S.cfg.housePawns} к лимиту.`;
-  else if (mode === 'tower') coach = `Сторожевая башня: вражеская фигура в зоне 5×5 получает метку, и если через ход она всё ещё в зоне — её расстреляют стрелами. Башни не ставят ближе ${S.cfg.towerRadius} клеток друг к другу.`;
+  else if (mode === 'tower') coach = `Сторожевая башня: вражеская фигура в зоне-ромбе (2 клетки по прямой) получает метку, и если через ход она всё ещё в зоне — её расстреляют стрелами. Башни не ставят ближе ${S.cfg.towerRadius} клеток друг к другу.`;
   else if (mode === 'lab') coach = `Лаборатория (${S.cfg.labCost} монет): кликни по ней и выбери исследование — Амфибии, Точная артиллерия, Удобрения или Военная академия. Платишь сразу, ход не тратится.`;
   else if (mode === 'barracks') coach = `Казарма раз в ${S.cfg.barracksEvery} хода бесплатно выпускает лёгкую фигуру (коня или слона) рядом с собой, если есть место и не превышен лимит фигур.`;
   else if (mode === 'mine') coach = 'Мина ставится рядом с королём или ладьёй. Враги её не видят: фигура, вставшая на мину, взрывается.';
@@ -3210,7 +3255,7 @@ function renderPanel() {
     <div class="coach"><div class="ava">${pieceSVG('knight', '#ffffff')}</div><div class="bub">${coach}</div></div>
     ${acts}`;
   $('moveList').innerHTML = moveRows();
-  $('gameNav').innerHTML = `<div class="navbar">${p && p.alive && !S.over ? `<button class="btn gray emobtn" id="emoteBtn" title="Эмоция над твоим королём (раз в 20 с)"><img src="/emotes/e6.png" alt=""></button>` : p ? '' : '<span class="stat">Зритель</span>'}<span class="sp"></span>${p && p.alive && !S.over ? '<button class="btn gray" id="btnResign">' + ICON.flag.replace('<svg', '<svg width="14" height="14"') + ' Сдаться</button>' : ''}${p && p.alive && !S.over ? '<button class="btn gray" id="btnSell" title="Продать фигуру или постройку рядом с королём за 50% цены (до 2 за ход, ход не тратится)"><img class="bico" src="/pieces/sell.png" alt="">Продать</button>' : ''}${p && p.alive && !S.over ? '<button class="btn gray" id="btnPause" title="Попросить перерыв (остальные игроки должны согласиться)">'+'<svg width="14" height="14" viewBox="0 0 14 14" fill="currentColor"><rect x="2.5" y="2" width="3" height="10" rx="1"/><rect x="8.5" y="2" width="3" height="10" rx="1"/></svg> Перерыв</button>' : ''}${p && !S.over && !room.musicUsed ? '<button class="btn gray" id="btnMusic" title="Запросить нормальную музыку (раз за партию, нужно два одобрения)"><svg width="15" height="15" viewBox="0 0 16 16" fill="currentColor"><path d="M6 2.5 14 1v9.6a2.2 2.2 0 1 1-1.4-2V4.2L7.4 5.2v7.4A2.2 2.2 0 1 1 6 10.6z"/></svg></button>' : ''}${!S.over && room.hostId === me ? '<button class="btn gray" id="btnAdmin">Админ</button>' : ''}${S.over ? '<button class="btn gray" id="btnResults">Итоги</button>' : ''}${S.over && room.hostId === me ? '<button class="btn green sm" id="btnRe">Реванш</button>' : ''}</div>`;
+  $('gameNav').innerHTML = `<div class="navbar">${p && p.alive && !S.over ? `<button class="btn gray emobtn" id="emoteBtn" title="Эмоция над твоим королём (раз в 20 с)"><img src="/emotes/e6.png" alt=""></button>` : p ? '' : '<span class="stat">Зритель</span>'}<span class="sp"></span>${p && p.alive && !S.over ? '<button class="btn gray" id="btnResign">' + ICON.flag.replace('<svg', '<svg width="14" height="14"') + ' Сдаться</button>' : ''}${p && p.alive && !S.over ? '<button class="btn gray" id="btnSell" title="Продать фигуру или постройку рядом с королём за 50% цены (до 2 за ход, ход не тратится)"><img class="bico" src="/pieces/sell.png" alt="">Продать</button>' : ''}${p && p.alive && !S.over ? '<button class="btn gray" id="btnPause" title="Попросить перерыв (остальные игроки должны согласиться)">'+'<svg width="14" height="14" viewBox="0 0 14 14" fill="currentColor"><rect x="2.5" y="2" width="3" height="10" rx="1"/><rect x="8.5" y="2" width="3" height="10" rx="1"/></svg> Перерыв</button>' : ''}${p && !S.over ? '<button class="btn gray" id="btnMusic" title="Предложить свою музыку (mp3 до 10 МБ, нужно два одобрения)"><svg width="15" height="15" viewBox="0 0 16 16" fill="currentColor"><path d="M6 2.5 14 1v9.6a2.2 2.2 0 1 1-1.4-2V4.2L7.4 5.2v7.4A2.2 2.2 0 1 1 6 10.6z"/></svg></button>' : ''}${!S.over && room.hostId === me ? '<button class="btn gray" id="btnAdmin">Админ</button>' : ''}${S.over ? '<button class="btn gray" id="btnResults">Итоги</button>' : ''}${S.over && room.hostId === me ? '<button class="btn green sm" id="btnRe">Реванш</button>' : ''}</div>`;
   if ($('btnResults')) $('btnResults').onclick = () => showOverModal();
   if ($('emoteBtn')) { $('emoteBtn').onclick = e => { e.stopPropagation(); openEmotes(); }; $('emoteBtn').onpointerdown = e => e.stopPropagation(); updEmoteBtn(); }
   el.querySelectorAll('[data-buy]').forEach(b => b.onpointerdown = e => shopDrag(e, b, 'buy', +b.dataset.buy, () => toggleBuy(+b.dataset.buy)));
@@ -3226,7 +3271,7 @@ function renderPanel() {
     if (a === 'fire' || a === 'mfire') b.onclick = click; else b.onpointerdown = e => shopDrag(e, b, a, null, click);
   });
   if ($('btnPause')) $('btnPause').onclick = () => send({ t: 'pause_req' });
-  if ($('btnMusic')) $('btnMusic').onclick = () => send({ t: 'music_req' });
+  if ($('btnMusic')) $('btnMusic').onclick = openMusicMenu;
   if ($('btnSell')) { $('btnSell').onclick = e => { e.stopPropagation(); startSell(); }; $('btnSell').onpointerdown = e => e.stopPropagation(); }
   if ($('btnResign')) $('btnResign').onclick = () => { if (window.confirm('Сдаться и выйти из партии?')) send({ t: 'resign' }); };
   if ($('btnRe')) $('btnRe').onclick = () => send({ t: 'rematch' });
@@ -3645,7 +3690,7 @@ function renderRules() {
     <h3>Ракетная станция</h3><p>${cfg.siloCost} монет, одна на игрока (клавиша C, или нажми на станцию). Раз в ${cfg.siloCooldown} хода: выбираешь квадрат 3×3 на расстоянии до ${cfg.siloRange} клеток — он краснеет для всех, король в нём получает шах. В начале твоего следующего хода ${cfg.salvo} ракеты взлетают и падают в случайные клетки зоны, уничтожая всё, даже своих. Остаётся гарь на ${cfg.scorchRounds} круга.</p>
     <h3>Пушка ПВО</h3><p>${cfg.aaCost} монет, до ${cfg.maxAA} штук (клавиша V). Если над её зоной 5×5 летят вражеские ракеты, пушка бросает кубик: «1» — сбивает одну ракету, «6» — весь залп, иначе две. Обломки падают под траекторией и ничего не ломают.</p>
     <h3>Спальный мешок</h3><p>${cfg.bagCost} монет (клавиша B). На доске один мешок, за партию — не больше ${cfg.bagsPerGame}. Если короля возьмут, он появится на мешке, но все твои монеты достанутся тому, кто его взял.</p>
-    <h3>Сторожевая башня</h3><p>${cfg.towerCost} монет, до ${cfg.maxTowers} штук (клавиша N). Зона 5×5. Вражеская фигура в зоне в начале твоего хода получает метку-мишень; если в начале следующего твоего хода она всё ещё там — её расстреливают стрелами. Каждая башня за ход стреляет только по одной помеченной фигуре — самой ценной. Пройти зону можно, стоять в ней — нет. Башни не ставят ближе ${cfg.towerRadius} клеток друг к другу.</p>
+    <h3>Сторожевая башня</h3><p>${cfg.towerCost} монет, до ${cfg.maxTowers} штук (клавиша N). Зона — ромб на 2 клетки по прямой. Вражеская фигура в зоне в начале твоего хода получает метку-мишень; если в начале следующего твоего хода она всё ещё там — её расстреливают стрелами. Каждая башня за ход стреляет только по одной помеченной фигуре — самой ценной. Пройти зону можно, стоять в ней — нет. Башни не ставят ближе ${cfg.towerRadius} клеток друг к другу.</p>
     <h3>Лаборатория</h3><p>${cfg.labCost} монет, одна (клавиша M). Кликни по ней и выбери исследование: платишь сразу, ход не тратится, через несколько своих ходов улучшение действует навсегда. Одновременно — одно исследование. Если лабораторию сломают, текущее исследование пропадёт (готовые улучшения остаются).<br>${Object.entries(cfg.research).map(([k, [c, t]]) => `${TECH_ICON[k]} <b>${E.TECH_NAMES[k]}</b> — ${c} монет, ${t} ${ru(t, 'ход', 'хода', 'ходов')}: ${E.TECH_TEXT[k]}.`).join('<br>')}</p>
     <h3>Казарма</h3><p>${cfg.barracksCost} монет, одна (клавиша K). Раз в ${cfg.barracksEvery} хода бесплатно выпускает лёгкую фигуру — коня или слона — рядом с собой (если есть место и не превышен лимит фигур).</p>
     <h3>Мина</h3><p>${cfg.mineCost} монет, до ${cfg.maxMines} штук (клавиша L). Ставится только рядом с королём или ладьёй. Её видят только ты и союзники. Вражеская фигура, вставшая на мину, взрывается; если проехать мимо, не останавливаясь, — ничего не будет.</p>
@@ -3660,7 +3705,7 @@ function renderRules() {
 
 // ======================= ВЕРСИЯ =======================
 // Меняй при каждом обновлении: номер и три слова о главном.
-const VERSION = { n: 53, note: 'профили, статистика, топ' };
+const VERSION = { n: 54, note: 'своя музыка, видео в лобби, башня-ромб, ничьи города' };
 $('ver').textContent = `version ${VERSION.n}: ${VERSION.note}`;
 
 // ======================= СТАРТ =======================

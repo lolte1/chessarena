@@ -34,7 +34,8 @@ function fileStore(dir) {
 // ---------- хранилище: Postgres ----------
 async function pgStore(url) {
   const { default: pg } = await import('pg');
-  const pool = new pg.Pool({ connectionString: url, ssl: /localhost|127\.0\.0\.1/.test(url) ? false : { rejectUnauthorized: false }, max: 4 });
+  const pool = new pg.Pool({ connectionString: url, ssl: /localhost|127\.0\.0\.1/.test(url) ? false : { rejectUnauthorized: false }, max: 4, idleTimeoutMillis: 30000 });
+  pool.on('error', e => console.error('db idle', e.message));   // Neon усыпляет базу и рвёт простаивающие соединения — сервер не должен падать
   await pool.query(`create table if not exists profiles (id text primary key, name text not null, lname text unique not null, pass text not null, color text, avatar text, created bigint not null, stats jsonb not null)`);
   await pool.query(`create table if not exists sessions (token text primary key, pid text not null, at bigint not null)`);
   const row = r => r && { id: r.id, name: r.name, pass: r.pass, color: r.color, avatar: r.avatar, created: +r.created, stats: { ...emptyStats(), ...r.stats } };

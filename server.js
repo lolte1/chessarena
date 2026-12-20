@@ -39,8 +39,8 @@ class Room {
   broadcast(msg) { const s = JSON.stringify(msg); for (const m of this.members.values()) if (m.ws && m.ws.readyState === 1) m.ws.send(s); }
   roomInfo() {
     return {
-      t: 'room', code: this.code, hostId: this.hostId, settings: this.settings, phase: this.phase, replay: !!(this.replay && this.phase !== 'game'), musicUsed: !!this.musicDone, musicOn: !!this.normalMusic,
-      members: [...this.members.values()].map(m => ({ id: m.id, name: m.name, color: m.color, role: m.role, connected: m.connected, bot: !!m.bot, team: m.team | 0, pid: m.pid || null, av: m.av || 0 })),
+      t: 'room', code: this.code, hostId: this.hostId, settings: this.settings, phase: this.phase, replay: !!(this.replay && this.phase !== 'game'), music: this.phase === 'game' ? this.musicCur || null : null,
+      members: [...this.members.values()].map(m => ({ id: m.id, name: m.name, color: m.color, role: m.role, connected: m.connected, bot: !!m.bot, team: m.team | 0, pid: m.pid || null, av: m.av || 0, mus: (this.musicCount || {})[m.id] || 0 })),
     };
   }
   /** Команда для нового игрока — та, где меньше народу. */
@@ -179,7 +179,6 @@ class Room {
         list.forEach((p, i) => { p.team = i % 2; });
         return this.sync();
       }
-      case 'music_req': return this.musicRequest(m);
       case 'music_vote': return this.musicVote(m, !!msg.yes);
       case 'pause_req': return this.pauseRequest(m);
       case 'pause_vote': return this.pauseVote(m, !!msg.yes);
@@ -380,28 +379,38 @@ class Room {
     this.broadcast({ t: 'resume', by: m ? m.id : null, ms: 3000 });
     setTimeout(() => { this.paused = null; if (this.phase === 'game' && this.S && !this.S.over) this.startClock(); }, 3000);
   }
-  // ---------- «нормальная музыка»: запрос раз за партию, нужно два одобрения ----------
-  musicRequest(m) {
-    if (this.phase !== 'game' || !this.S || this.S.over) return;
-    const p = E.player(this.S, m.id); if (!p) return this.send(m, { t: 'error', msg: 'Музыку могут просить только игроки' });
-    if (this.normalMusic) return this.send(m, { t: 'error', msg: 'Музыка уже играет' });
-    if (this.musicReq) return this.send(m, { t: 'error', msg: 'Музыку уже запросили — ждём одобрения' });
-    if (this.musicDone) return this.send(m, { t: 'error', msg: 'Музыку в этой партии уже запрашивали' });
-    this.musicDone = true; this.sync();
+  // ---------- музыка игроков: свой mp3 до 10 МБ, два одобрения, до 2 одобренных треков на игрока за партию ----------
+  musicUpload(m, title, buf) {
+    if (this.phase !== 'game' || !this.S || this.S.over) return 'Предлагать музыку можно только во время партии';
+    if (!E.player(this.S, m.id)) return 'Музыку предлагают только игроки';
+    if (this.musicReq) return 'Уже есть предложение — дождись голосования';
+    if ((this.musicCount[m.id] || 0) >= 2) return 'Ты уже включал 2 трека в этой партии';
+    if (!buf.length) return 'Пустой файл';
+    const head = buf.subarray(0, 3).toString('latin1');
+    if (head !== 'ID3' && !(buf[0] === 0xff && (buf[1] & 0xe0) === 0xe0)) return 'Это не mp3';
+    const id = rid(8), track = { id, title: clean(title, 60) || 'Без названия', by: m.id, name: m.name, buf, url: `/api/music/${this.code}/${id}` };
+    this.tracks.set(id, track);
     const pool = this.voters(m.id), need = Math.min(2, pool.length);
-    if (!need) return this.musicApprove();
-    this.musicReq = { by: m.id, need, yes: new Set(), timer: setTimeout(() => this.musicFail('не набралось двух одобрений'), 15000) };
-    this.broadcast({ t: 'music_req', by: m.id, name: p.name, need, ms: 15000 });
+    if (!need) { this.musicApprove(track); return null; }
+    this.musicReq = { by: m.id, need, yes: new Set(), track, timer: setTimeout(() => this.musicFail('не набралось двух одобрений'), 20000) };
+    this.broadcast({ t: 'music_req', by: m.id, name: m.name, title: track.title, need, ms: 20000 });
+    return null;
   }
   musicVote(m, yes) {
     const r = this.musicReq; if (!r || m.id === r.by || r.yes.has(m.id) || !yes) return;
     r.yes.add(m.id);
     this.broadcast({ t: 'music_vote', id: m.id, yes: [...r.yes], need: r.need });
-    if (r.yes.size >= r.need) { clearTimeout(r.timer); this.musicReq = null; this.musicApprove(); }
+    if (r.yes.size >= r.need) { clearTimeout(r.timer); this.musicReq = null; this.musicApprove(r.track); }
   }
-  musicFail(why) { const r = this.musicReq; if (!r) return; clearTimeout(r.timer); this.musicReq = null; this.broadcast({ t: 'music_no', by: r.by, why }); }
-  musicApprove() { this.normalMusic = true; this.broadcast({ t: 'music_on' }); this.sysChat('🎵 Включена нормальная музыка'); this.sync(); }
-  clearMusic() { if (this.musicReq) clearTimeout(this.musicReq.timer); this.musicReq = null; this.musicDone = false; this.normalMusic = false; }
+  musicFail(why) { const r = this.musicReq; if (!r) return; clearTimeout(r.timer); this.musicReq = null; this.tracks.delete(r.track.id); this.broadcast({ t: 'music_no', by: r.by, why }); }
+  musicApprove(track) {
+    this.musicCount[track.by] = (this.musicCount[track.by] || 0) + 1;
+    for (const id of this.tracks.keys()) if (id !== track.id) this.tracks.delete(id);   // в памяти держим только текущий трек
+    this.musicCur = { url: track.url, title: track.title, name: track.name };
+    this.broadcast({ t: 'music_on', ...this.musicCur });
+    this.sysChat(`🎵 Играет «${track.title}» (предложил ${track.name})`); this.sync();
+  }
+  clearMusic() { if (this.musicReq) clearTimeout(this.musicReq.timer); this.musicReq = null; this.musicCount = {}; this.musicCur = null; this.tracks = new Map(); }
   clearPause() { if (this.paused) clearTimeout(this.paused.timer); if (this.pauseReq) clearTimeout(this.pauseReq.timer); this.paused = null; this.pauseReq = null; }
   onFlag() {
     if (this.phase !== 'game') return;
@@ -451,7 +460,7 @@ class Room {
   }
   finish(ms) {
     this.stopClock(); this.clearPause();
-    this.phase = 'over';
+    this.phase = 'over'; this.clearMusic();
     if (this.replay) this.replay.log = this.S.log;
     this.recordStats();
     setTimeout(() => { this.emit('over', { clocks: this.clocks }); this.sync(); }, ms);
@@ -474,6 +483,7 @@ class Room {
 const server = http.createServer((req, res) => {
   const url = new URL(req.url, 'http://x');
   if (url.pathname.startsWith('/api/p/')) return profileApi(req, res, url);
+  if (url.pathname.startsWith('/api/music/')) return musicApi(req, res, url);
   if (url.pathname === '/api/new') { const code = newCode(); rooms.set(code, new Room(code)); return json(res, { code }); }
   if (url.pathname === '/api/sounds') {
     let list = []; try { list = fs.readdirSync(path.join(PUB, 'sounds')).filter(f => /\.(mp3|wav|ogg)$/i.test(f)); } catch { /* */ }
@@ -503,6 +513,27 @@ const server = http.createServer((req, res) => {
   });
 });
 const json = (res, o, code = 200) => { res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(o)); };
+
+// ======================= МУЗЫКА ИГРОКОВ (HTTP) =======================
+function musicApi(req, res, url) {
+  const [, , , code, id] = url.pathname.split('/'), room = rooms.get(String(code || '').toUpperCase());
+  if (!room) return json(res, { err: 'Комната не найдена' }, 404);
+  if (req.method === 'POST' && id === 'up') {
+    const m = [...room.members.values()].find(x => x.token && x.token === url.searchParams.get('tok'));
+    if (!m) return json(res, { err: 'Ты не в этой комнате' }, 403);
+    const chunks = []; let size = 0, big = false;
+    req.on('data', c => { size += c.length; if (size > 10 * 1024 * 1024) { big = true; req.destroy(); } else chunks.push(c); });
+    req.on('close', () => { if (big) { try { json(res, { err: 'Файл больше 10 МБ' }, 413); } catch { /* */ } } });
+    req.on('end', () => { if (big) return; let title = ''; try { title = decodeURIComponent(req.headers['x-title'] || ''); } catch { /* */ } const err = room.musicUpload(m, title, Buffer.concat(chunks)); json(res, err ? { err } : { ok: true }); });
+    return;
+  }
+  const t = room.tracks && room.tracks.get(id); if (!t) { res.writeHead(404); return res.end(); }
+  const total = t.buf.length, rg = /bytes=(\d*)-(\d*)/.exec(req.headers.range || ''), head = { 'Content-Type': 'audio/mpeg', 'Accept-Ranges': 'bytes', 'Cache-Control': 'no-store' };
+  if (!rg) { res.writeHead(200, { ...head, 'Content-Length': total }); return res.end(t.buf); }
+  const start = rg[1] ? +rg[1] : Math.max(0, total - +rg[2]), end = rg[1] && rg[2] ? Math.min(+rg[2], total - 1) : total - 1;
+  if (start >= total || start > end) { res.writeHead(416, { 'Content-Range': `bytes */${total}` }); return res.end(); }
+  res.writeHead(206, { ...head, 'Content-Range': `bytes ${start}-${end}/${total}`, 'Content-Length': end - start + 1 }); res.end(t.buf.subarray(start, end + 1));
+}
 
 // ======================= ПРОФИЛИ (HTTP) =======================
 const readBody = (req, max = 120000) => new Promise((ok, fail) => { let b = ''; req.on('data', c => { b += c; if (b.length > max) { fail(new Error('big')); req.destroy(); } }); req.on('end', () => { try { ok(b ? JSON.parse(b) : {}); } catch { fail(new Error('json')); } }); req.on('error', fail); });

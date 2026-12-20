@@ -71,27 +71,26 @@ function stopAmbient() {
   for (const a of Object.values(amb)) if (!a.paused) fade(a, 0, 800, () => a.pause());
 }
 export function setAmbient(on) { ambOn = on; localStorage.setItem('ca.amb', on ? '1' : '0'); if (on) startAmbient(); else stopAmbient(); }
-// ---------- «нормальная музыка» в партии: сначала заставка один раз, потом трек по кругу ----------
-let nmOn = false, nmIntro = null, nmLoop = null;
+// ---------- музыка игроков в партии: сначала заставка один раз, потом трек по кругу ----------
+let nmUrl = null, nmIntro = null, nmLoop = null;
 const nmVol = () => 0.45 * vol;
 function nmPlay() {
-  if (!nmOn || muted || !musicOn) return;
+  if (!nmUrl || muted || !musicOn) return;
   if (nmIntro && !nmIntro.done) { if (nmIntro.paused) nmIntro.play().catch(() => { }); return; }
-  if (!nmLoop) { nmLoop = new Audio('/music/normal.mp3'); nmLoop.loop = true; }
+  if (!nmLoop) { nmLoop = new Audio(nmUrl); nmLoop.loop = true; }
   nmLoop.volume = nmVol(); if (nmLoop.paused) nmLoop.play().catch(() => { });
 }
-export function normalMusic(on) {
-  if (on === nmOn) return;
-  nmOn = on;
-  if (on) {
-    nmIntro = new Audio('/music/intro.mp3'); nmIntro.volume = Math.min(1, 0.6 * vol);
-    nmIntro.onended = () => { nmIntro.done = true; nmPlay(); };
-    nmPlay();
-  } else {
-    for (const a of [nmIntro, nmLoop]) if (a && !a.paused) fade(a, 0, 700, () => a.pause());
-    nmIntro = null; nmLoop = null;
-  }
+/** url — трек, который теперь играет у всех (null — выключить). Новый трек обрывает старый. */
+export function playTrack(url) {
+  if (url === nmUrl) return;
+  for (const a of [nmIntro, nmLoop]) if (a && !a.paused) fade(a, 0, 500, () => a.pause());
+  nmIntro = null; nmLoop = null; nmUrl = url;
+  if (!url) return;
+  nmIntro = new Audio('/music/intro.mp3'); nmIntro.volume = Math.min(1, 0.6 * vol);
+  const me = nmIntro; nmIntro.onended = () => { me.done = true; if (nmIntro === me) nmPlay(); };
+  nmPlay();
 }
+export const normalMusic = on => { if (!on) playTrack(null); };
 function nmPause() { for (const a of [nmIntro, nmLoop]) if (a) a.pause(); }
 // ---------- настройки ----------
 export const soundState = () => ({ vol, muted, musicOn, noVoices, ambOn });

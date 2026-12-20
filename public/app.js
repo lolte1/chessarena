@@ -2448,7 +2448,7 @@ const CARD_FX = {
     document.body.classList.add('timestop');
     const p = E.player(S, e.id); floatText(N / 2, N / 2, `Время остановлено${p ? ': ' + esc(p.name) + ' строит ещё раз' : ''}`, '#e8e8e8', 1);
   },
-  timestop_turn(e) { if (e.id === me) toast('Время остановлено: ещё один ход — только стройка'); },
+  timestop_turn(e) { if (e.id === me) toast('Время остановлено: дополнительный ход — только стройка'); },
   timestop_end(e) { csnd('timestop-end', 0.9); document.body.classList.remove('timestop'); },
   snap(e) {
     csnd('snap', 1); flashScreen('rgba(255,215,0,.35)'); if (!calm) shake(1);
@@ -3273,7 +3273,7 @@ function renderRules() {
 
 // ======================= ВЕРСИЯ =======================
 // Меняй при каждом обновлении: номер и три слова о главном.
-const VERSION = { n: 38, note: 'Мидас, волки, карты в руке' };
+const VERSION = { n: 38, note: 'Мидас, волки, карты в руке, остановка времени ×3' };
 $('ver').textContent = `version ${VERSION.n}: ${VERSION.note}`;
 
 // ======================= СТАРТ =======================

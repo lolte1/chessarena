@@ -781,8 +781,8 @@ function endTurn(S, ev, actor) {
   if (actor) for (const pc of S.pieces) if (pc.owner === actor.id && pc.stun > 0) pc.stun--;
   // остановка времени: тот же игрок ходит ещё раз, круг не меняется
   if (actor) actor.bonusTurn = false;
-  if (actor && actor.extraTurn && actor.alive && !S.over) {
-    actor.extraTurn = false; actor.bonusTurn = true; S.turnNo++;
+  if (actor && actor.extraTurn > 0 && actor.alive && !S.over) {
+    actor.extraTurn--; actor.bonusTurn = true; S.turnNo++;
     ev.push({ type: 'timestop_turn', id: actor.id });
     beginTurn(S, ev); return;
   }
@@ -942,7 +942,7 @@ export const CARDS = {
   midas: { r: 3, name: 'Мидас', img: 'midas', t: 'midas', text: 'Вражеский конь или пешка вплотную к твоей ладье или ферзю превращается в золото: фигура исчезает, тебе — её двойная цена' },
   impostor: { r: 3, name: 'Импостор', img: 'impostor', t: 'impostor', text: 'Вражеская фигура (не король и не ферзь) в радиусе 3 от короля становится твоей' },
   thor: { r: 3, name: 'Молот Тора', img: 'thor', t: 'thor', text: 'Молния по линии от короля на 6 клеток: постройки разрушены, фигуры оглушены' },
-  timestop: { r: 4, name: 'Остановка времени', img: 'timestop', t: 'none', text: 'Ещё один ход, но только на стройку (фигуры не ходят); круг считается за один' },
+  timestop: { r: 4, name: 'Остановка времени', img: 'timestop', t: 'none', text: 'Ещё 2 хода подряд, но только на стройку (фигуры не ходят); круг считается за один' },
   snap: { r: 4, name: 'Щелчок', img: 'snap', t: 'none', text: 'Исчезает половина всех фигур на арене, кроме королей. Твоих тоже' },
 };
 export const RARITY_NAMES = ['', 'Обычная', 'Редкая', 'Мифическая', 'Легендарная'];
@@ -1197,7 +1197,7 @@ export function playCard(S, id, a) {
       }
       afterKills(S, ev); break;
     }
-    case 'timestop': { p.extraTurn = true; p.timeStopped = true; ev.push({ type: 'timestop', id }); break; }
+    case 'timestop': { p.extraTurn = 2; p.timeStopped = true; ev.push({ type: 'timestop', id }); break; }
     case 'snap': {
       const pool = S.pieces.filter(o => o.kind !== 0), gone = [];
       const cnt = Math.floor(pool.length / 2);

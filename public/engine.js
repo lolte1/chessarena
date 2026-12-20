@@ -190,6 +190,7 @@ export function newGame(infos, opts = {}, seed = Date.now()) {
   if (cfg.lakes) makeLakes(S, rnd);
   makeCities(S, rnd);
   makeFish(S, rnd);
+  makeGrass(S, rnd, teams);
   return S;
 }
 
@@ -297,7 +298,7 @@ export function legalMoves(S, pc, see) {
     }
     const o = ownerAt(S, x, y, me);
     if (o !== undefined && !hostile(S, o, me)) return 'stop';
-    if (o !== undefined) { out.push([x, y, true]); return 'stop'; }
+    if (o !== undefined) { out.push([x, y, true]); const hp = pieceAt(S, x, y); return hp && !see && hiddenFrom(S, hp, me) ? 'go' : 'stop'; }   // спрятанного в кусте пролетают мимо
     out.push([x, y, false]); return 'go';
   };
   if (pc.kind === 0) { for (const [dx, dy] of DIR8) tryAt(pc.x + dx, pc.y + dy); return out; }
@@ -920,6 +921,52 @@ function openCrate(S, x, y, ev) {
 
 
 
+// ================= КУСТЫ (как в Brawl Stars) =================
+export const grassAt = (S, x, y) => !!S.grassSet && S.grassSet.has(y * S.size + x);
+const syncGrass = S => { S.grassSet = new Set(S.grass || []); };
+/** Процедурные кусты: клеточный автомат в маске (суша, не город/шахты, не у королей, не крайнее кольцо), пятна 3–12 клеток, 8–12% суши. */
+function makeGrass(S, rnd, teams) {
+  const n = S.size, kings = S.pieces.filter(o => o.kind === 0), kd = S.cfg.mini ? 2 : 3;
+  const ok = (x, y) => x > 0 && y > 0 && x < n - 1 && y < n - 1 && S.cells[y * n + x] === 1 && !kings.some(k => cheb([k.x, k.y], [x, y]) < kd)
+    && !(S.cities || []).some(c => cheb([c.x, c.y], [x, y]) <= (c.kind === 'city' ? S.cfg.cityRadius : 1));
+  const land = S.cells.filter(v => v === 1).length, lo = Math.round(land * 0.08), hi = Math.round(land * 0.12);
+  let best = [];
+  for (let attempt = 0; attempt < 8; attempt++) {
+    let g = new Uint8Array(n * n); const fill = 0.48 + attempt * 0.02;
+    for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) if (ok(x, y) && rnd() < fill) g[y * n + x] = 1;
+    for (let it = 0; it < 3; it++) {
+      const ng = new Uint8Array(n * n);
+      for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+        if (!ok(x, y)) continue; let c = 0;
+        for (const [dx, dy] of DIR8) { const X = x + dx, Y = y + dy; if (X >= 0 && Y >= 0 && X < n && Y < n && g[Y * n + X]) c++; }
+        ng[y * n + x] = c >= 5 || (g[y * n + x] && c >= 3) ? 1 : 0;
+      }
+      g = ng;
+    }
+    // пятна 3–12 клеток, целиком, в случайном порядке, пока не наберётся до 12% суши
+    const seen = new Uint8Array(n * n), comps = [];
+    for (let i = 0; i < n * n; i++) {
+      if (!g[i] || seen[i]) continue;
+      const comp = [], q = [i]; seen[i] = 1;
+      while (q.length) { const j = q.shift(); comp.push(j); const x = j % n, y = (j / n) | 0; for (const [dx, dy] of DIR4) { const X = x + dx, Y = y + dy, k = Y * n + X; if (X >= 0 && Y >= 0 && X < n && Y < n && g[k] && !seen[k]) { seen[k] = 1; q.push(k); } } }
+      if (comp.length >= (S.cfg.mini ? 2 : 3)) comps.push(comp.slice(0, 12));
+    }
+    for (let i = comps.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [comps[i], comps[j]] = [comps[j], comps[i]]; }
+    let res = [];
+    for (const c of comps) { if (res.length + c.length > hi) continue; res.push(...c); }
+    if (teams) { const set = new Set(res); for (const i of res) { const x = i % n, y = (i / n) | 0; if (ok(n - 1 - x, n - 1 - y)) set.add((n - 1 - y) * n + (n - 1 - x)); } res = [...set]; }
+    if (res.length > best.length) best = res;
+    if (best.length >= lo) break;
+  }
+  S.grass = best; syncGrass(S);
+}
+/** Спрятана ли фигура pc от игрока pid: стоит в кусте, а рядом нет фигур pid и союзников. */
+export function hiddenFrom(S, pc, pid) {
+  if (!pid || ally(S, pc.owner, pid) || !grassAt(S, pc.x, pc.y)) return false;
+  return !S.pieces.some(o => ally(S, o.owner, pid) && cheb([o.x, o.y], [pc.x, pc.y]) <= 1);
+}
+const burnGrass = (S, x, y, ev) => { if (!grassAt(S, x, y)) return; const i = y * S.size + x; S.grass = S.grass.filter(j => j !== i); (S.grassBurnt ||= []).push(i); syncGrass(S); ev.push({ type: 'grass_burn', x, y }); };   // остаётся сожжённый куст (просто декор)
+
 // ================= КАРТЫ =================
 /** t — как выбирается цель: none (сразу), kingAdj (пустая клетка у короля), nearOwn (пустая клетка у своей фигуры), any (любая клетка),
  *  enemyLine (враг на прямой от своей фигуры), roll (2 клетки от короля), portal (две пустые клетки), ownPiece, row, impostor, thor */
@@ -1285,6 +1332,7 @@ const freeLand = (S, x, y) => cellOn(S, x, y) && !S.cities?.some(c => c.x === x 
 const pickR = (S, arr) => arr[Math.floor(rand(S) * arr.length)];
 /** Уничтожить всё на клетке (кроме чудовищ). */
 function destroyAt(S, x, y, ev) {
+  burnGrass(S, x, y, ev);
   if (zombieAt(S, x, y)) capture(S, x, y, null, ev, false);
   for (let g = 0; g < 6; g++) { if (!(pieceAt(S, x, y) || pawnAt(S, x, y) || wallAt(S, x, y) || structAt(S, x, y) || boatAt(S, x, y))) break; capture(S, x, y, null, ev, false); }
   const cr = crateAt(S, x, y); if (cr) { S.drops = S.drops.filter(o => o !== cr); ev.push({ type: 'crate_lost', crate: cr.id, x, y }); }
@@ -1895,6 +1943,7 @@ function resolveMortar(S, st, ev, area) {
 }
 /** Попадание снаряда в клетку: судно/фигура в воде, город/шахта (руины), стена, всё остальное — уничтожается. */
 function hitCell(S, st, x, y, by, ev) {
+  burnGrass(S, x, y, ev);
   if (bushAt(S, x, y)) { S.bush = S.bush.filter(i => i !== y * S.size + x); ev.push({ type: 'bush_burn', x, y }); return; }
   if (isWater(S, x, y)) { if (pieceAt(S, x, y) || boatAt(S, x, y)) capture(S, x, y, by, ev, false); return; }
   const site = siteAt(S, x, y);
@@ -2025,14 +2074,16 @@ export function teamVision(S, pid) {
  * Выбывшим и зрителям (pid не живой игрок) показывается всё. Состояние ГСЧ никому не уходит.
  */
 export function viewFor(S, pid) {
-  const v = { ...S }; delete v.rng; delete v.mem; delete v._fallen;
+  const v = { ...S }; delete v.rng; delete v.mem; delete v._fallen; delete v.grassSet;
   const me = pid && player(S, pid);
   v.players = S.players.map(q => q.id === pid ? q : { ...q, cards: [], cardCount: (q.cards || []).length });
   if (me && me.alive) v.bananas = (S.bananas || []).filter(b => ally(S, b.owner, pid));
+  // в кусте не видно, пока рядом нет своих
+  if (me && me.alive && (S.grass || []).length) v.pieces = (v.pieces || S.pieces).filter(o => !hiddenFrom(S, o, pid));
   // в чужом дыму ничего не видно
   if (me && me.alive && (S.smokes || []).length) {
     const hid = o => o.owner !== pid && !ally(S, o.owner, pid) && inEnemySmoke(S, o.x, o.y, pid);
-    v.pieces = S.pieces.filter(o => !hid(o)); v.pawns = S.pawns.filter(o => !hid(o)); v.structs = (S.structs || []).filter(o => !hid(o));
+    v.pieces = (v.pieces || S.pieces).filter(o => !hid(o)); v.pawns = S.pawns.filter(o => !hid(o)); v.structs = (S.structs || []).filter(o => !hid(o));
   }
   if (me && me.alive) {
     v.structs = (S.structs || []).filter(o => o.type !== 'mine' || ally(S, o.owner, pid));
@@ -2051,6 +2102,15 @@ export function viewFor(S, pid) {
 export function eventsFor(S, pid, ev, vis) {
   const me = pid && player(S, pid);
   if (me && me.alive) ev = ev.filter(e => !(e.type === 'struct' && e.struct.type === 'mine' && !ally(S, e.id, pid)));
+  // кусты: ход внутри куста не виден, вход — только «шорох», выход — фигура появляется
+  if (me && me.alive && (S.grass || []).length) ev = ev.flatMap(e => {
+    if (e.type !== 'move' || !e.from || ally(S, e.id, pid)) return [e];
+    const pc = S.pieces.find(o => o.id === e.piece), near = c => S.pieces.some(o => ally(S, o.owner, pid) && cheb([o.x, o.y], c) <= 1);
+    const toHid = pc ? hiddenFrom(S, pc, pid) : false, fromHid = grassAt(S, e.from[0], e.from[1]) && !near(e.from);
+    if (toHid) return fromHid ? [] : [{ type: 'grass_enter', x: e.to[0], y: e.to[1] }];
+    if (fromHid) return [{ type: 'grass_exit', piece: e.piece, x: e.to[0], y: e.to[1] }];
+    return [e];
+  });
   if (!S.rts || !me || !me.alive || !vis) return ev;
   const n = S.size, seen = c => c && vis.has(c[1] * n + c[0]), mine = id => ally(S, id, pid), out = [];
   for (const e of ev) {
@@ -2124,6 +2184,7 @@ export function eventDuration(e) {
     case 'zombie_dead': return 300;
     case 'bear_maul': return 500;
     case 'card_play': return e.r >= 3 ? 1500 : 700;
+    case 'grass_enter': return 350; case 'grass_exit': return 300; case 'grass_burn': return 120;
     case 'sell': return 450;
     case 'banana': return 300; case 'banana_slip': return 300; case 'knock': return e.why === 'fus' ? 420 : 380; case 'stun': return 60;
     case 'flash': return 900; case 'smoke': return 700; case 'qblock': return 5600; case 'hook': return 900; case 'coinflip': return 1900;

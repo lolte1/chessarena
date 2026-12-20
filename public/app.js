@@ -416,6 +416,7 @@ function placeAll() {
 function clearBoard() {
   for (const m of [pcs, pws, lts, wls, sts, cts, bts]) { for (const o of m.values()) o.el.remove(); m.clear(); }
   for (const el of sks.values()) el.remove(); sks.clear();
+  for (const el of grassEls.values()) el.remove(); grassEls.clear(); $('layerDecor')?.querySelectorAll('.grassburnt').forEach(d => d.remove());
   $('layerHl').innerHTML = ''; $('layerHint').innerHTML = ''; $('layerScorch').innerHTML = '';
   for (const c of $('squares').children) { c.classList.remove('void', 'warn', 'soon', 'water', 'fog'); c.querySelector('.cnt')?.remove(); }
   closePop();
@@ -425,6 +426,7 @@ function S_view_reset() { const keep = S; S = null; updateView(true); S = keep; 
 function applyState() {
   if (!S) return;
   setTimeout(renderHand, 0);
+  setTimeout(renderGrass, 0);
   if ((S.size || 20) !== N) syncSize();
   const warnRing = new Map(S.warn.map(w => [w.ring, w.dropRound - S.round]));
   const vis = S.fog ? new Set(S.vis) : null;
@@ -1136,6 +1138,7 @@ async function animateEvents(ev) {
 const center = (x, y) => [(x + 0.5) * s, (y + 0.5) * s];
 const FX = {
   move(e, d) {
+    setTimeout(renderGrass, 300);
     if (e.brilliant && e.to) setTimeout(() => brilliantFx(e), 260);
     let o = pcs.get(e.piece);
     if (!e.from || !e.to) { play('move-opponent'); return fogMove(o, e, pcs, () => { const pc = { id: e.piece, owner: e.id, kind: e.kind, x: e.to[0], y: e.to[1] }, q = makePiece(pc); updPiece(q, pc); return q; }, updPiece, { id: e.piece, owner: e.id, kind: e.kind }); }
@@ -2074,6 +2077,7 @@ function renderDecor() {
   const busy = new Set(), add = o => busy.add(o.y * N + o.x);
   for (const arr of [S.pieces, S.pawns, S.structs, S.walls, S.boats, S.cities, S.drops, S.monsters]) for (const o of arr || []) add(o);
   for (const i of S.bush || []) busy.add(i);
+  for (const i of S.grass || []) busy.add(i); for (const i of S.grassBurnt || []) busy.add(i);
   const gone = new Set(S.craters || []);
   for (let i = 0; i < decorEls.length; i++) {
     const d = decorEls[i]; if (!d) continue;
@@ -2155,6 +2159,23 @@ function resumeCountdown(ms) {
   const box = d.querySelector('.pbox'); let n = Math.round(ms / 1000);
   const step = () => { if (!d.isConnected) return; if (n <= 0) { d.remove(); document.body.classList.remove('paused'); return; } box.innerHTML = `<div class="pcount">${n}</div><small>игра продолжается</small>`; play('tick', 0.6); n--; setTimeout(step, 1000); };
   step();
+}
+// ---------- кусты ----------
+const grassEls = new Map();
+/** Кусты поверх фигур: в своём кусте (и где видно врага) — полупрозрачные. Сожжённые — декор под объектами. */
+function renderGrass() {
+  if (!S) return;
+  const live = new Set((S.grass || []).filter(i => S.cells[i])), L = $('layerObj');
+  for (const [i, el] of grassEls) if (!live.has(i)) { el.remove(); grassEls.delete(i); }
+  for (const i of live) {
+    let el = grassEls.get(i);
+    const x = i % N, y = (i / N) | 0;
+    if (!el) { el = document.createElement('div'); el.className = 'grass'; el.innerHTML = '<img src="/pieces/grass.png" alt="" draggable="false">'; L.appendChild(el); grassEls.set(i, el); el.style.setProperty('--gr', ((i * 37) % 7 - 3) + 'deg'); el.classList.toggle('gflip', i % 2 === 1); }
+    el.style.transform = T(x, y); el.style.zIndex = 11 + y * 2;
+    el.classList.toggle('thin', S.pieces.some(o => o.x === x && o.y === y));
+  }
+  const D = $('layerDecor'); D.querySelectorAll('.grassburnt').forEach(d => d.remove());
+  for (const i of S.grassBurnt || []) { if (!S.cells[i]) continue; const d = document.createElement('div'); d.className = 'grassburnt'; d.style.transform = T(i % N, (i / N) | 0); d.innerHTML = '<img src="/pieces/grass-burnt.png" alt="">'; D.appendChild(d); }
 }
 // ---------- карты ----------
 const RCOL = ['', '#9aa0a6', '#3b82f6', '#ef4444', '#f5b301'];
@@ -2325,6 +2346,8 @@ function lineFx(from, to, cls, dur) {
 function boltPath(ax, ay, bx, by) { const n = 10; let p = `M${ax},${ay}`; for (let i = 1; i < n; i++) { const t = i / n, px = ax + (bx - ax) * t, py = ay + (by - ay) * t, nx = -(by - ay), ny = bx - ax, l = Math.hypot(nx, ny) || 1, j = (Math.random() - 0.5) * s * 0.7; p += ` L${px + nx / l * j},${py + ny / l * j}`; } return p + ` L${bx},${by}`; }
 const CARD_FX = {
   card_play(e) { flyCard(e); },
+  grass_enter(e) { const el = grassEls.get(e.y * N + e.x); if (el) el.querySelector('img').animate([{ rotate: '0deg' }, { rotate: '-7deg' }, { rotate: '6deg' }, { rotate: '-3deg' }, { rotate: '0deg' }], { duration: 450, easing: 'ease-out' }); burst(...center(e.x, e.y), '#6fbf4a', 6, 1.6); },
+  grass_burn(e) { S.grass = (S.grass || []).filter(i => i !== e.y * N + e.x); (S.grassBurnt ||= []).push(e.y * N + e.x); burst(...center(e.x, e.y), '#ff9a3d', 10, 2.2); puff(...center(e.x, e.y), 4, 0.6); renderGrass(); },
   sell(e) {
     const MAP = { piece: pcs, struct: sts, pawn: pws, wall: wls, boat: bts }[e.what], o = MAP && MAP.get(e.oid);
     if (o) { MAP.delete(e.oid); o.el.animate([{ opacity: 1, transform: T(e.x, e.y) }, { opacity: 0, transform: T(e.x, e.y) + ' translateY(-30%) scale(.6)' }], { duration: 400, fill: 'forwards' }).finished.then(() => o.el.remove()); }
@@ -3243,6 +3266,7 @@ function renderRules() {
     <h3>ХАОС</h3><p>Если хозяин включил ХАОС, каждые ${cfg.chaosEvery} кругов случается событие:</p><p><b>Метеоритный дождь</b> — ${cfg.meteorCount} клеток помечаются цифрами; каждый круг на одну из них падает метеорит и уничтожает всё, потом клетка ${cfg.meteorBurn} круга горит.<br><b>Улитка-убийца</b> — появляется в центре (через 2 круга после метки), неуязвима, раз в ${cfg.snailEvery} круга ползёт к жертве как король и съедает её, потом выбирает фигуру другого игрока.<br><b>SCP-096</b> — сидит и плачет, пока какая-нибудь фигура не сможет его взять («посмотрит»). Тогда кричит и бежит к ней по 2 клетки за круг, разрывает, потом ${cfg.scpRest} круга сидит. Убить нельзя.<br><b>Лава</b> — через круг вся вода на ${cfg.lavaRounds} круга становится лавой: суда и всё на воде сгорает. Ещё через круг лава один раз выходит из берегов на соседние клетки суши и сжигает всё на них; когда лава остывает, там остаётся гарь.<br><b>Патрульный вертолёт</b> — ${cfg.heliRounds} кругов летает над ареной; заметив ладью или ферзя в ${cfg.heliVision} клетках, наводится и в следующем круге даёт залп из 6 фугасов в 2 ряда, каждый с шансом 50% разрывает то, во что попал. Как только он влетает в зону ПВО, она стреляет: одна пушка сбивает с шансом 50%, две — наверняка. Сбитый вертолёт роняет 4 ящика (по половине аирдропа).<br><b>Хог райдер</b> — отмечает линию и в следующем круге проносится по ней, снося все постройки.<br><b>Заросли</b> — в середине карты вырастает таинственный куст; раз в 2 круга он захватывает 2 соседние клетки (в первую очередь с фигурами и постройками) и уничтожает всё на них. Сквозь куст ходить нельзя; ракеты, миномёт и метеориты его выжигают.<br><b>Дикий кабан</b> — выходит с края арены и бродит по клетке за круг; подошла фигура вплотную — всегда убегает от неё на 2 круга; взявший его получает ${cfg.boarReward} монет.<br><b>Медведь</b> — выходит с края и идёт к самой слабой ближайшей фигуре. Оказавшись вплотную к фигуре, с шансом 50% задирает её, иначе убегает от неё на 2 круга; короля не трогает — убегает. Взявший медведя получает ${cfg.bearReward} монет.<br><b>Торнадо</b> — ${cfg.tornadoRounds} круга бродит по полю и раскидывает фигуры из своей зоны 3×3. Улитка и SCP-096 бывают не больше одного раза за партию.</p>
     <h3>Режим ТУРБО</h3><p>Хозяин комнаты может включить ТУРБО: на старте на 30 монет больше, фермы приносят в 3 раза больше, карта на 20% меньше.</p>
     <h3>Карты</h3><p>Хозяин комнаты задаёт, сколько карт у каждого на старте (0–15); ещё по карте даёт каждый аирдроп (после фигуры крутится редкость: обычная 45%, редкая 25%, мифическая 15%, легендарная 15%). Карты лежат слева. Сыграть карту можно только в свой ход — ход она не тратит; не больше ${cfg.cardsPerTurn || 2} карт за ход. Нажми на карту, затем на подсвеченную клетку (Esc — отмена).<br>${Object.values(E.CARDS).map(c => `<b style="color:${RCOL[c.r]}">${c.name}</b> — ${c.text}.`).join('<br>')}</p>
+    <h3>Кусты</h3><p>На каждой карте растут кусты. Фигура в кусте не видна врагам, пока рядом с ней (вплотную) нет их фигуры; король тоже может прятаться. Сквозь спрятанного врага можно пролететь, а встав на его клетку — взять. Враги видят только шорох, когда фигура входит в куст. Ракеты, миномёт, метеориты, пожар и взрывы сжигают куст насовсем.</p>
     <h3>Продажа</h3><p>Кнопка «💰 Продать» внизу: в свой ход можно продать до ${cfg.sellsPerTurn || 2} своих фигур или построек, стоящих вплотную к королю, за 50% их цены. Ход не тратится.</p>
     <h3>Режим МИНИ</h3><p>Карта 8×8 сразу и сужается только до 6×6, дальше пожар. Город в центре с зоной 3×3, две шахты, одно-два маленьких озера. До 6 игроков.</p>
     <h3>Режим ЗОМБИ</h3><p>С ${cfg.zombieFirst || 6}-го круга раз в ${cfg.zombieEvery || 4} круга с краёв арены вылезает волна зомби-пешек — минимум ${cfg.zombieMin || 4}, и каждая следующая больше (места появления помечены за круг). Зомби идут к ближайшей фигуре и кусают её; укушенная фигура через круг встаёт зомби той же фигуры и ходит по 2 клетки. Король от укуса погибает. Зомби, взятый любой фигурой, умирает насовсем (+${cfg.zombieReward || 1} монета); ракеты, миномёт и мины тоже их убивают.</p>
@@ -3273,7 +3297,7 @@ function renderRules() {
 
 // ======================= ВЕРСИЯ =======================
 // Меняй при каждом обновлении: номер и три слова о главном.
-const VERSION = { n: 38, note: 'Мидас, волки, карты в руке, остановка времени ×3' };
+const VERSION = { n: 39, note: 'кусты' };
 $('ver').textContent = `version ${VERSION.n}: ${VERSION.note}`;
 
 // ======================= СТАРТ =======================

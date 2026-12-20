@@ -839,7 +839,7 @@ function processRound(S, ev) {
   if ((S.birdRounds || []).includes(S.round)) { S.bird = { id: S.nid++, taken: false }; ev.push({ type: 'coinbird', bird: S.bird.id, a: rand(S), y: rand(S) }); }
   airdropRound(S, ev); if (S.over) return;
   if (S.chaos) { chaosRound(S, ev); if (S.over) return; }
-  if (cfg.zombie) { zombieRound(S, ev); if (S.over) return; }
+  if (cfg.zombie || S.monsters.some(m => m.kind === 'zombie') || (S.zspawns || []).length || (S.zrise || []).length) { zombieRound(S, ev); if (S.over) return; }
   cardRound(S, ev); if (S.over) return;
   if (S.round >= cfg.maxRounds) {
     // лимит кругов: побеждает сильнейшая армия (фигуры + монеты), в командах — сумма команды
@@ -1427,7 +1427,7 @@ function scpWatch(S, ev) {
   }
 }
 export { scpWatch };
-function startChaos(S, ev) {
+function startChaos(S, ev, force) {
   const C = S.chaos, cfg = S.cfg;
   const ok = k => ({
     meteor: !(S.meteors || []).length, snail: !C.used.includes('snail'), scp: !C.used.includes('scp'),
@@ -1435,8 +1435,8 @@ function startChaos(S, ev) {
     boar: S.monsters.filter(m => m.kind === 'boar').length < 2, bear: !S.monsters.some(m => m.kind === 'bear') && S.pieces.some(o => o.kind !== 0),
   })[k];
   if (!C.bag.length) { C.bag = [...CHAOS_REPEAT, ...CHAOS_ONCE.filter(k => !C.used.includes(k))]; for (let i = C.bag.length - 1; i > 0; i--) { const j = Math.floor(rand(S) * (i + 1)); [C.bag[i], C.bag[j]] = [C.bag[j], C.bag[i]]; } }
-  const i = C.bag.findIndex(ok); if (i < 0) return;
-  const kind = C.bag.splice(i, 1)[0];
+  const i = force ? (ok(force) ? -2 : -1) : C.bag.findIndex(ok); if (i === -1) return;
+  const kind = force || C.bag.splice(i, 1)[0];
   if (CHAOS_ONCE.includes(kind)) C.used.push(kind);
   const e = { type: 'chaos', kind, title: CHAOS_NAMES[kind] };
   if (kind === 'meteor') {
@@ -1656,7 +1656,7 @@ function chaosRound(S, ev) {
     afterKills(S, ev); if (S.over) return;
   }
   // новое событие
-  if (S.round % cfg.chaosEvery === 0) startChaos(S, ev);
+  if (S.round % cfg.chaosEvery === 0 && !S.chaos.adminOnly) startChaos(S, ev);
 }
 const aaOver = (S, h) => (S.structs || []).filter(o => o.type === 'aa' && aaCovers(S, o, h.x, h.y));
 /** ПВО стреляют по вертолёту: одна пушка — шанс 50%, две и больше — наверняка. true, если сбит. */
@@ -1751,7 +1751,7 @@ function zombieRound(S, ev) {
     if (!freeZ(x, y)) { const alt = DIR8.map(([dx, dy]) => [x + dx, y + dy]).find(([a, b]) => freeZ(a, b)); if (!alt) continue; [x, y] = alt; }
     spawn(x, y, 5);
   }
-  if (waveAt(S.round + 1)) {
+  if (cfg.zombie && waveAt(S.round + 1)) {
     S.zombieWave++;
     const count = cfg.zombieMin + Math.floor((S.zombieWave - 1) * 1.5);
     const edge = []; let lo = n, hi = -1;
@@ -2288,6 +2288,69 @@ export function adminGive(S, id, amount) {
   return { ok: true };
 }
 /** Расставляет позицию для вилки: конь хозяина в одном ходе от вилки на короля и ладью соперника. */
+/** Админ-панель: события, фигуры, карты. Возвращает { ok, events?, msg }. */
+export function adminOp(S, hid, op, arg, who) {
+  const ev = [], p = player(S, who || hid), n = S.size;
+  if (op === 'chinook') { const r = adminChinook(S); return r.ok ? { ok: true, events: r.events, msg: 'Чинук вызван' } : r; }
+  if (op === 'airdrop') {
+    const spots = dropSpots(S).filter(([x, y]) => !crateAt(S, x, y)); if (!spots.length) return { ok: false, err: 'Некуда сбросить' };
+    const [x, y] = spots[Math.floor(rand(S) * spots.length)];
+    const d = { id: S.nid++, x, y, land: S.round + S.cfg.dropFall, landed: false }; S.drops.push(d);
+    ev.push({ type: 'airdrop', crate: d.id, x, y, land: d.land, ang: rand(S) * Math.PI * 2 });
+    return { ok: true, events: ev, msg: 'Аирдроп' };
+  }
+  if (op === 'unlock') {
+    const ds = S.drops.filter(d => d.chinook && d.opens > S.round); if (!ds.length) return { ok: false, err: 'Нет запертых ящиков' };
+    for (const d of ds) { d.opens = S.round; ev.push({ type: 'crate_unlock', crate: d.id, x: d.x, y: d.y }); }
+    return { ok: true, events: ev, msg: 'Ящики открыты' };
+  }
+  if (op === 'chaos') {
+    if (!CHAOS_NAMES[arg]) return { ok: false, err: 'Нет такого события' };
+    if (!S.chaos) S.chaos = { bag: [], used: [], adminOnly: true };
+    startChaos(S, ev, arg);
+    if (!ev.some(e => e.type === 'chaos')) return { ok: false, err: 'Сейчас нельзя: событие уже идёт' };
+    return { ok: true, events: ev, msg: CHAOS_NAMES[arg] };
+  }
+  if (op === 'zombies') {
+    const free = (x, y) => cellOn(S, x, y) && !monsterAt(S, x, y) && !pieceAt(S, x, y) && !pawnAt(S, x, y) && !wallAt(S, x, y) && !structAt(S, x, y);
+    const cand = []; for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) if (free(x, y)) cand.push([x, y]);
+    const marks = []; for (let k = 0; k < 5 && cand.length; k++) { const [x, y] = cand.splice(Math.floor(rand(S) * cand.length), 1)[0]; marks.push({ x, y, at: S.round + 1 }); }
+    if (!marks.length) return { ok: false, err: 'Нет места' };
+    S.zspawns = [...(S.zspawns || []), ...marks]; S.zombieWave = (S.zombieWave || 0) + 1;
+    ev.push({ type: 'zombie_wave', wave: S.zombieWave, count: marks.length, marks: marks.map(o => [o.x, o.y]) });
+    return { ok: true, events: ev, msg: 'Зомби: ' + marks.length };
+  }
+  if (op === 'clearmon') {
+    const ms = S.monsters.filter(m => !CARD_MON.includes(m.kind)); if (!ms.length && !(S.zspawns || []).length && !(S.spawns || []).length) return { ok: false, err: 'Монстров нет' };
+    S.monsters = S.monsters.filter(m => CARD_MON.includes(m.kind)); S.zspawns = []; S.spawns = []; S.zrise = [];
+    return { ok: true, msg: 'Монстры убраны' };
+  }
+  if (op === 'card') {
+    if (!p || !p.alive) return { ok: false, err: 'Нет такого игрока' };
+    if (arg === 'random') drawCard(S, p); else if (CARDS[arg]) p.cards.push(arg); else return { ok: false, err: 'Нет такой карты' };
+    return { ok: true, msg: `${p.name}: карта` };
+  }
+  if (op === 'piece') {
+    const kind = arg | 0; if (!p || !p.alive || kind < 1 || kind > 5) return { ok: false, err: 'Нельзя' };
+    const k = kingPc(S, p.id); if (!k) return { ok: false, err: 'Нет короля' };
+    const spots = [];
+    for (let r = 1; r <= 3 && !spots.length; r++) for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) if (Math.max(Math.abs(dx), Math.abs(dy)) === r && openCell(S, k.x + dx, k.y + dy, p.id) && !monsterAt(S, k.x + dx, k.y + dy)) spots.push([k.x + dx, k.y + dy]);
+    if (!spots.length) return { ok: false, err: 'Нет места у короля' };
+    const [x, y] = spots[Math.floor(rand(S) * spots.length)];
+    S.pieces.push({ id: S.nid++, owner: p.id, kind, x, y });
+    return { ok: true, msg: `${p.name}: ${PIECE_NAMES[kind]}` };
+  }
+  if (op === 'reveal') { S.grass = []; syncGrass(S); return { ok: true, msg: 'Кусты убраны' }; }
+  return { ok: false, err: 'Неизвестная команда' };
+}
+export function adminChinook(S) {
+  if (S.chinook) return { ok: false, err: 'Чинук уже в воздухе' };
+  const spots = dropSpots(S).filter(([x, y]) => !crateAt(S, x, y)); if (!spots.length) return { ok: false, err: 'Некуда сбросить ящик' };
+  const [x, y] = spots[Math.floor(rand(S) * spots.length)];
+  S.chinook = { x, y, drop: S.round + 1 };
+  S.log.push({ round: S.round, id: null, san: `🚁 Чинук над ${sq(x, y, S.size)}`, kind: 'airdrop', sqs: [[x, y]] });
+  return { ok: true, events: [{ type: 'chinook_in', x, y, ang: rand(S) * Math.PI * 2 }] };
+}
 export function adminForkSetup(S, hid) {
   const host = player(S, hid);
   if (!host || !host.alive || !host.king) return { ok: false, err: 'Нужен живой король' };

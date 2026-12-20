@@ -600,20 +600,23 @@ function setMode(m, opt) {
 function openAdmin() {
   if (!S || room.hostId !== me) return;
   const alive = S.players.filter(p => p.alive);
-  modal(`<div class="mhead"><h2>Админ-панель</h2><p>Видно только хозяину комнаты. Действия видны всем в чате.</p></div>
+  const B = (op, arg, label, cls = 'gray') => `<button class="btn ${cls} sm" data-op="${op}" data-arg="${arg ?? ''}">${label}</button>`;
+  modal(`<div class="mhead"><h2>Админ</h2></div>
     <div class="mbody adm">
-      <h4>Выдать монеты</h4>
       <div class="admrow"><select id="admWho">${alive.map(p => `<option value="${p.id}" ${p.id === me ? 'selected' : ''}>${esc(p.name)}${p.id === me ? ' (ты)' : ''}</option>`).join('')}</select></div>
-      <div class="admrow">${[10, 50, 100, 500].map(n => `<button class="btn gray sm" data-give="${n}">+${n} ${ic('brick')}</button>`).join('')}<button class="btn gray sm" data-give="-50">−50</button></div>
-      <h4>Тест бриллиантового хода</h4>
-      <p class="admnote">Ставит твоего коня и ладью соперника так, что следующим ходом конь даёт вилку королю и ладье. Нужный ход подсветится.</p>
-      <button class="btn green sm" id="admFork">Подготовить вилку</button>
-      <h4>Ракеты</h4>
-      <p class="admnote">Снимает перезарядку с твоей ракетной станции.</p>
-      <button class="btn green sm" id="admReload">Перезарядить станцию</button>
+      <h4>Монеты</h4><div class="admrow">${[10, 50, 100, 500, 1000].map(n => `<button class="btn gray sm" data-give="${n}">+${n}</button>`).join('')}<button class="btn gray sm" data-give="-50">−50</button></div>
+      <h4>Фигура</h4><div class="admrow">${[5, 1, 2, 3, 4].map(k => B('piece', k, `<span class="admpc">${pieceSVG(PIECE_KEYS[k], '#eee')}</span>`)).join('')}</div>
+      <h4>Карта</h4><div class="admrow"><select id="admCard">${Object.entries(E.CARDS).sort((x, y) => x[1].r - y[1].r).map(([k, c]) => `<option value="${k}">${'◆'.repeat(c.r)} ${esc(c.name)}</option>`).join('')}</select><button class="btn green sm" id="admCardGo">Дать</button>${B('card', 'random', '🎲')}</div>
+      <h4>События</h4><div class="admrow">${B('airdrop', '', '📦 Аирдроп')}${B('chinook', '', '🚁 Чинук')}${B('unlock', '', '🔓 Открыть ящики')}${B('zombies', '', '🧟 Зомби')}${B('clearmon', '', '🧹 Убрать монстров')}${B('reveal', '', '🌿 Убрать кусты')}</div>
+      <h4>Хаос</h4><div class="admrow">${Object.entries(E.CHAOS_NAMES).map(([k, n]) => B('chaos', k, n)).join('')}</div>
+      <h4>Тест</h4><div class="admrow"><button class="btn gray sm" id="admFork">♞ Вилка</button><button class="btn gray sm" id="admReload">🚀 Перезарядка</button></div>
     </div>
     <div class="mfoot"><button class="btn gray" id="admClose">Закрыть</button></div>`);
-  document.querySelectorAll('[data-give]').forEach(b => b.onclick = () => send({ t: 'admin', op: 'coins', id: $('admWho').value, amount: +b.dataset.give }));
+  const who = () => $('admWho').value;
+  const stay = { piece: 1, card: 1 };
+  document.querySelectorAll('[data-give]').forEach(b => b.onclick = () => send({ t: 'admin', op: 'coins', id: who(), amount: +b.dataset.give }));
+  document.querySelectorAll('[data-op]').forEach(b => b.onclick = () => { send({ t: 'admin', op: b.dataset.op, arg: b.dataset.arg, id: who() }); if (!stay[b.dataset.op]) closeModal(); });
+  $('admCardGo').onclick = () => send({ t: 'admin', op: 'card', arg: $('admCard').value, id: who() });
   $('admFork').onclick = () => { send({ t: 'admin', op: 'fork' }); closeModal(); };
   $('admReload').onclick = () => { send({ t: 'admin', op: 'reload' }); closeModal(); };
   $('admClose').onclick = closeModal;
@@ -3356,7 +3359,7 @@ function renderRules() {
 
 // ======================= ВЕРСИЯ =======================
 // Меняй при каждом обновлении: номер и три слова о главном.
-const VERSION = { n: 41, note: 'кнопки продать/перерыв' };
+const VERSION = { n: 42, note: 'админ-панель: события, фигуры, карты' };
 $('ver').textContent = `version ${VERSION.n}: ${VERSION.note}`;
 
 // ======================= СТАРТ =======================

@@ -2586,6 +2586,14 @@ function lineFx(from, to, cls, dur) {
 function boltPath(ax, ay, bx, by) { const n = 10; let p = `M${ax},${ay}`; for (let i = 1; i < n; i++) { const t = i / n, px = ax + (bx - ax) * t, py = ay + (by - ay) * t, nx = -(by - ay), ny = bx - ax, l = Math.hypot(nx, ny) || 1, j = (Math.random() - 0.5) * s * 0.7; p += ` L${px + nx / l * j},${py + ny / l * j}`; } return p + ` L${bx},${by}`; }
 const CARD_FX = {
   card_play(e) { flyCard(e); },
+  bump(e) {   // упёрлись в спрятанного в кусте врага
+    const moved = e.from[0] !== e.to[0] || e.from[1] !== e.to[1];
+    if (moved) slidePiece(e.piece, e.from, e.to, 300);
+    setTimeout(() => {
+      const o = pcs.get(e.piece); if (o) { const [ax, ay] = e.at, dx = (ax - e.to[0]) * 0.25, dy = (ay - e.to[1]) * 0.25; o.el.animate([{ transform: T(...e.to) }, { transform: T(e.to[0] + dx, e.to[1] + dy) }, { transform: T(...e.to) }], { duration: 220, easing: 'ease-out' }); }
+      play('illegal', 0.8); puff(...center(...e.at), 8, 1, 0.8); floatText(e.at[0], e.at[1] - 0.6, 'Упёрся!', '#ffb3a7', 0.75);
+    }, moved ? 280 : 0);
+  },
   chinook_in(e) {
     S.chinook = { x: e.x, y: e.y, drop: S.round + 1 }; renderChaos();
     const R = N + 4, dx = Math.cos(e.ang), dy = Math.sin(e.ang), ang = e.ang * 180 / Math.PI + 90;
@@ -3564,7 +3572,7 @@ function renderRules() {
 
 // ======================= ВЕРСИЯ =======================
 // Меняй при каждом обновлении: номер и три слова о главном.
-const VERSION = { n: 51, note: 'кусты: взятие раскрывает, ходы в кустах скрыты' };
+const VERSION = { n: 52, note: 'кусты: упор и взгляд раскрывают' };
 $('ver').textContent = `version ${VERSION.n}: ${VERSION.note}`;
 
 // ======================= СТАРТ =======================

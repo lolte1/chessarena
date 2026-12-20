@@ -299,7 +299,7 @@ export function legalMoves(S, pc, see) {
     }
     const o = ownerAt(S, x, y, me);
     if (o !== undefined && !hostile(S, o, me)) return 'stop';
-    if (o !== undefined) { out.push([x, y, true]); const hp = pieceAt(S, x, y); return !see && (hp ? hiddenFrom(S, hp, me) : !wallAt(S, x, y) && cellHiddenFrom(S, x, y, o, me)) ? 'go' : 'stop'; }   // спрятанного в кусте (фигуру или постройку) пролетают мимо
+    if (o !== undefined) { out.push([x, y, true]); return S._passHidden && !see && !wallAt(S, x, y) && basicHidden(S, x, y, o, me) ? 'go' : 'stop'; }   // в спрятанного в кусте упираются (_passHidden — «как видит игрок», для поиска упора)
     out.push([x, y, false]); return 'go';
   };
   if (pc.kind === 0) { for (const [dx, dy] of DIR8) tryAt(pc.x + dx, pc.y + dy); return out; }
@@ -453,7 +453,20 @@ export function act(S, id, a) {
       const pc = S.pieces.find(o => o.id === a.piece && o.owner === id);
       if (!pc) return { ok: false, err: 'Это не твоя фигура' };
       const m = legalMoves(S, pc).find(([x, y]) => x === a.x && y === a.y);
-      if (!m) return { ok: false, err: 'Так эта фигура не ходит' };
+      if (!m) {
+        // ход сквозь куст, где прячется враг: фигура упирается в него и встаёт перед ним
+        const b = bumpMove(S, pc, a.x, a.y);
+        if (!b) return { ok: false, err: 'Так эта фигура не ходит' };
+        const from = [pc.x, pc.y]; movedPc = pc;
+        const blk = pieceAt(S, ...b.at) || structAt(S, ...b.at) || pawnAt(S, ...b.at); if (blk) blk.reveal = S.round + 1;
+        pc.x = b.stop[0]; pc.y = b.stop[1];
+        ev.push({ type: 'bump', id, piece: pc.id, kind: pc.kind, from, to: b.stop, at: b.at });
+        if (pc.kind === 5 && (pc.x !== from[0] || pc.y !== from[1])) pc.moved = true;
+        if (pc.x !== from[0] || pc.y !== from[1]) { if (!tripMine(S, pc.x, pc.y, ev)) openCrate(S, pc.x, pc.y, ev); }
+        san = `${PIECE_SAN[pc.kind]} ⟂ ${sq(b.at[0], b.at[1], n)}`; sqs = [from, b.stop];
+        checkWin(S, ev);
+        break;
+      }
       const from = [pc.x, pc.y]; movedPc = pc;
       if (m[2] && hitWall(S, a.x, a.y, p, ev, { piece: pc.id, kind: pc.kind, from })) { san = `${PIECE_SAN[pc.kind]} ⚒ ${sq(a.x, a.y, n)}`; sqs = [from, [a.x, a.y]]; break; }
       let cap = null;
@@ -1007,10 +1020,38 @@ function makeGrass(S, rnd, teams) {
   S.grass = best; syncGrass(S);
 }
 /** Спрятана ли фигура pc от игрока pid: стоит в кусте, а рядом нет фигур pid и союзников. */
-/** Клетка с чужим объектом в кусте не видна игроку pid, пока рядом нет его фигур. */
-export function cellHiddenFrom(S, x, y, owner, pid) {
+/** Упор: игрок (не зная о спрятанном) ходит сквозь куст — ищем первого спрятанного врага на пути. */
+function bumpMove(S, pc, tx, ty) {
+  if (pc.kind === 1 || !(S.grass || []).length) return null;
+  S._passHidden = true;
+  let ok;
+  try { ok = legalMoves(S, pc).some(([x, y]) => x === tx && y === ty); } finally { S._passHidden = false; }
+  if (!ok) return null;
+  const dx = Math.sign(tx - pc.x), dy = Math.sign(ty - pc.y);
+  if ((tx - pc.x) && (ty - pc.y) && Math.abs(tx - pc.x) !== Math.abs(ty - pc.y)) return null;
+  let px = pc.x, py = pc.y;
+  for (let x = pc.x + dx, y = pc.y + dy; x !== tx + dx || y !== ty + dy; x += dx, y += dy) {
+    const o = ownerAt(S, x, y, pc.owner);
+    if (o !== undefined && !wallAt(S, x, y) && hostile(S, o, pc.owner) && basicHidden(S, x, y, o, pc.owner)) return { stop: [px, py], at: [x, y] };
+    px = x; py = y;
+  }
+  return null;
+}
+/** Чужое в кусте без своих фигур рядом (без учёта взглядов). */
+function basicHidden(S, x, y, owner, pid) {
   if (!pid || owner == null || ally(S, owner, pid) || !grassAt(S, x, y)) return false;
   return !S.pieces.some(o => ally(S, o.owner, pid) && cheb([o.x, o.y], [x, y]) <= 1);
+}
+/** Своя (или союзная) фигура «смотрит» на клетку — её луч или ход достаёт до неё. */
+function seesCell(S, pid, x, y) {
+  if (S._seeing) return false;
+  S._seeing = true;
+  try { return S.pieces.some(o => ally(S, o.owner, pid) && cheb([o.x, o.y], [x, y]) <= S.size && legalMoves(S, o, true).some(([mx, my]) => mx === x && my === y)); }
+  finally { S._seeing = false; }
+}
+/** Клетка с чужим объектом в кусте не видна игроку pid, пока рядом нет его фигур и ни одна его фигура на неё не смотрит. */
+export function cellHiddenFrom(S, x, y, owner, pid) {
+  return basicHidden(S, x, y, owner, pid) && !seesCell(S, pid, x, y);
 }
 /** Фигура в кусте даёт шах вражескому королю — её видят все. */
 function revealedByCheck(S, pc) {
@@ -2134,15 +2175,16 @@ export function teamVision(S, pid) {
  * Выбывшим и зрителям (pid не живой игрок) показывается всё. Состояние ГСЧ никому не уходит.
  */
 export function viewFor(S, pid) {
-  const v = { ...S }; delete v.rng; delete v.mem; delete v._fallen; delete v.grassSet; delete v._chk;
+  const v = { ...S }; delete v.rng; delete v.mem; delete v._fallen; delete v.grassSet; delete v._chk; delete v._seeing; delete v._passHidden;
   const me = pid && player(S, pid);
   v.players = S.players.map(q => q.id === pid ? q : { ...q, cards: [], cardCount: (q.cards || []).length });
   if (me && me.alive) v.bananas = (S.bananas || []).filter(b => ally(S, b.owner, pid));
   // в кусте не видно, пока рядом нет своих
   if (me && me.alive && (S.grass || []).length) {
     v.pieces = (v.pieces || S.pieces).filter(o => !hiddenFrom(S, o, pid));
-    v.structs = (v.structs || S.structs || []).filter(o => !cellHiddenFrom(S, o.x, o.y, o.owner, pid));   // постройки и фермы в кустах тоже не видно
-    v.pawns = (v.pawns || S.pawns).filter(o => !cellHiddenFrom(S, o.x, o.y, o.owner, pid));
+    const objHid = o => !(o.reveal != null && o.reveal >= S.round) && cellHiddenFrom(S, o.x, o.y, o.owner, pid);
+    v.structs = (v.structs || S.structs || []).filter(o => !objHid(o));   // постройки и фермы в кустах тоже не видно
+    v.pawns = (v.pawns || S.pawns).filter(o => !objHid(o));
   }
   // в чужом дыму ничего не видно
   if (me && me.alive && (S.smokes || []).length) {
@@ -2250,7 +2292,7 @@ export function eventDuration(e) {
     case 'zombie_dead': return 300;
     case 'bear_maul': return 500;
     case 'card_play': return e.r >= 3 ? 1500 : 700;
-    case 'grass_enter': return 350; case 'grass_exit': return 300; case 'grass_burn': return 120;
+    case 'bump': return 520; case 'grass_enter': return 350; case 'grass_exit': return 300; case 'grass_burn': return 120;
     case 'sell': return 450;
     case 'banana': return 300; case 'banana_slip': return 300; case 'knock': return e.why === 'fus' ? 420 : 380; case 'stun': return 60;
     case 'flash': return 900; case 'smoke': return 700; case 'qblock': return 5600; case 'hook': return 900; case 'coinflip': return 1900;

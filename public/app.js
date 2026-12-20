@@ -146,7 +146,7 @@ function layout() {
   if (S) placeAll();
   updateView(true);
 }
-addEventListener('resize', () => { if (code) layout(); });
+addEventListener('resize', () => { if (code) layout(); if (S) setTimeout(renderHand, 50); });
 // масштаб браузера (Ctrl+колесо) меняет devicePixelRatio — перестраиваем холст частиц
 let lastDpr = devicePixelRatio;
 setInterval(() => { if (devicePixelRatio !== lastDpr) { lastDpr = devicePixelRatio; if (code) layout(); } }, 1000);
@@ -1095,7 +1095,7 @@ async function onEvents(m) {
   applyState();
 }
 function onTurn(m) {
-  setTimeout(renderHand, 0); if (cardAim) cancelCardAim();
+  setTimeout(renderHand, 0); if (cardAim) cancelCardAim(); if (sellAim) cancelSell();
   $('pauseOv')?.remove(); document.body.classList.remove('paused');
   running = true; clocks = m.clocks; clockRef = performance.now(); turnCur = m.cur; pending = false;
   applyState();
@@ -2169,13 +2169,16 @@ function renderHand() {
   let h = $('hand'); if (!h) { h = document.createElement('div'); h.id = 'hand'; document.body.appendChild(h); }
   const p = myP(), cards = S && p && p.alive && !S.over && !$('room').classList.contains('hidden') ? (p.cards || []) : [];
   const act = canAct() && cardsUsedNow() < S.cfg.cardsPerTurn && !(p && p.bonusTurn);
-  const key = cards.join(',') + '|' + act + '|' + (cardAim ? cardAim.idx : '');
+  const key = cards.join(',') + '|' + act + '|' + (cardAim ? cardAim.idx : '') + '|' + Math.round($('board').getBoundingClientRect().left) + '|' + innerHeight;
   if (h.dataset.key === key) return; h.dataset.key = key;
   if (handCount >= 0 && cards.length > handCount) csnd('card-draw', 0.7);
   handCount = cards.length;
-  const step = Math.min(52, 560 / Math.max(1, cards.length));
-  h.innerHTML = cards.map((k, i) => `<div class="hslot${cardAim && cardAim.idx === i ? ' aim' : ''}" data-i="${i}" style="top:${i * step}px;z-index:${i + 1}">${gameCardHTML(k)}</div>`).join('');
-  h.style.height = (cards.length ? (cards.length - 1) * step + 156 : 0) + 'px';
+  // размер карт — по свободному месту слева от доски
+  const gap = $('board').getBoundingClientRect().left || 120, cw = Math.max(104, Math.min(230, gap - 26)), sc = cw / 200, ch = 280 * sc;
+  const avail = innerHeight - 140, step = Math.min(ch * 0.42, (avail - ch) / Math.max(1, cards.length - 1));
+  h.style.setProperty('--hs', sc); h.style.width = cw + 'px';
+  h.innerHTML = cards.map((k, i) => `<div class="hslot${cardAim && cardAim.idx === i ? ' aim' : ''}" data-i="${i}" style="top:${i * step}px;z-index:${i + 1};width:${cw}px;height:${ch}px">${gameCardHTML(k)}</div>`).join('');
+  h.style.height = (cards.length ? (cards.length - 1) * step + ch : 0) + 'px';
   h.classList.toggle('dim', !act); h.classList.toggle('hidden', !cards.length);
   h.querySelectorAll('.hslot').forEach(sl => {
     sl.onmouseenter = () => csnd('card-hover', 0.35);
@@ -2205,6 +2208,12 @@ function showCardTargets() {
 }
 function cancelCardAim() { cardAim = null; document.body.classList.remove('cardaim'); showCardTargets(); renderHand(); }
 $('board').addEventListener('pointerdown', e => {
+  if (sellAim) {
+    e.stopPropagation(); e.preventDefault(); cardAimUsed = performance.now();
+    const { gx, gy } = toGrid(e, $('board').getBoundingClientRect());
+    if (e.button !== 2 && sellAim.some(([x, y]) => x === gx && y === gy)) send({ t: 'sell', x: gx, y: gy });
+    cancelSell(); return;
+  }
   if (!cardAim) return;
   e.stopPropagation(); e.preventDefault(); cardAimUsed = performance.now();
   if (e.button === 2) { cancelCardAim(); return; }
@@ -2217,7 +2226,22 @@ $('board').addEventListener('pointerdown', e => {
 }, true);
 $('board').addEventListener('click', e => { if (performance.now() - cardAimUsed < 400) { e.stopPropagation(); e.preventDefault(); } }, true);
 $('board').addEventListener('contextmenu', e => { if (cardAim || performance.now() - cardAimUsed < 400) { e.stopPropagation(); e.preventDefault(); } }, true);
-document.addEventListener('keydown', e => { if (e.key === 'Escape' && cardAim) cancelCardAim(); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && cardAim) cancelCardAim(); if (e.key === 'Escape' && sellAim) cancelSell(); });
+// ---------- продажа ----------
+let sellAim = null;
+function startSell() {
+  if (sellAim) { cancelSell(); return; }
+  if (!canAct()) { toast('Продавать можно только в свой ход', 'warn'); return; }
+  const p = myP(); if (E.sellsLeft(S, p) <= 0) { toast(`Не больше ${S.cfg.sellsPerTurn} продаж за ход`, 'warn'); return; }
+  const tg = E.sellTargets(S, me); if (!tg.length) { toast('Рядом с королём нечего продать', 'warn'); return; }
+  if (cardAim) cancelCardAim();
+  sellAim = tg; document.body.classList.add('cardaim');
+  const L = $('layerHint');
+  for (const [x, y] of tg) { const inf = E.sellInfo(S, me, x, y), d = document.createElement('div'); d.className = 'ctg sellt'; d.style.transform = T(x, y); d.style.setProperty('--rc', '#ffd34d'); d.innerHTML = `<b>+${Math.floor(inf.price * S.cfg.sellShare)}</b>`; L.appendChild(d); }
+  toast(`Выбери, что продать (50% цены). Ход не тратится. Осталось продаж: ${E.sellsLeft(S, p)}`);
+  $('btnSell')?.classList.add('on');
+}
+function cancelSell() { sellAim = null; document.body.classList.remove('cardaim'); $('layerHint').querySelectorAll('.sellt').forEach(d => d.remove()); $('btnSell')?.classList.remove('on'); }
 /** Экранная точка центра клетки. */
 function cellScreen(x, y) { const el = sqEl(x, y); if (!el) { const r = $('board').getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; } const r = el.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; }
 /** Полёт карты на доску: с тенью, быстро и плавно. */
@@ -2294,6 +2318,13 @@ function lineFx(from, to, cls, dur) {
 function boltPath(ax, ay, bx, by) { const n = 10; let p = `M${ax},${ay}`; for (let i = 1; i < n; i++) { const t = i / n, px = ax + (bx - ax) * t, py = ay + (by - ay) * t, nx = -(by - ay), ny = bx - ax, l = Math.hypot(nx, ny) || 1, j = (Math.random() - 0.5) * s * 0.7; p += ` L${px + nx / l * j},${py + ny / l * j}`; } return p + ` L${bx},${by}`; }
 const CARD_FX = {
   card_play(e) { flyCard(e); },
+  sell(e) {
+    const MAP = { piece: pcs, struct: sts, pawn: pws, wall: wls, boat: bts }[e.what], o = MAP && MAP.get(e.oid);
+    if (o) { MAP.delete(e.oid); o.el.animate([{ opacity: 1, transform: T(e.x, e.y) }, { opacity: 0, transform: T(e.x, e.y) + ' translateY(-30%) scale(.6)' }], { duration: 400, fill: 'forwards' }).finished.then(() => o.el.remove()); }
+    const arr = { piece: 'pieces', struct: 'structs', pawn: 'pawns', wall: 'walls', boat: 'boats' }[e.what]; if (arr && S[arr]) S[arr] = S[arr].filter(q => q.id !== e.oid);
+    burst(...center(e.x, e.y), '#ffd34d', 16, 2.6, { star: true }); floatText(e.x, e.y - 0.6, `+${e.gain}${ic('brick')}`, '#ffd34d', 0.9);
+    bumpBlocks(e.id, e.blocks); if (e.id === me) play('pawn-max', 0.6);
+  },
   banana(e) { const b = e.banana; if (!S.bananas) S.bananas = []; if (b.owner === me || (S.teams && E.ally(S, b.owner, me))) { S.bananas.push(b); renderChaos(); csnd('banana-drop', 0.7); } },
   banana_slip(e) { S.bananas = (S.bananas || []).filter(b => b.id !== e.banana); renderChaos(); csnd('banana-slip', 0.9); floatText(e.x, e.y - 0.6, 'Скользко!', '#ffe27a', 0.8); },
   knock(e) {
@@ -2873,7 +2904,7 @@ function renderPanel() {
     <div class="coach"><div class="ava">${pieceSVG('knight', '#ffffff')}</div><div class="bub">${coach}</div></div>
     ${acts}`;
   $('moveList').innerHTML = moveRows();
-  $('gameNav').innerHTML = `<div class="navbar">${p && p.alive && !S.over ? `<button class="btn gray emobtn" id="emoteBtn" title="Эмоция над твоим королём (раз в 20 с)"><img src="/emotes/e6.png" alt="">Эмоции</button>` : p ? '' : '<span class="stat">Зритель</span>'}<span class="sp"></span>${p && p.alive && !S.over ? '<button class="btn gray" id="btnResign">' + ICON.flag.replace('<svg', '<svg width="14" height="14"') + ' Сдаться</button>' : ''}${p && p.alive && !S.over ? '<button class="btn gray" id="btnPause" title="Попросить перерыв (остальные игроки должны согласиться)">⏸ Перерыв</button>' : ''}${!S.over && room.hostId === me ? '<button class="btn gray" id="btnAdmin">Админ</button>' : ''}${S.over && room.hostId === me ? '<button class="btn green sm" id="btnRe">Реванш</button>' : ''}</div>`;
+  $('gameNav').innerHTML = `<div class="navbar">${p && p.alive && !S.over ? `<button class="btn gray emobtn" id="emoteBtn" title="Эмоция над твоим королём (раз в 20 с)"><img src="/emotes/e6.png" alt="">Эмоции</button>` : p ? '' : '<span class="stat">Зритель</span>'}<span class="sp"></span>${p && p.alive && !S.over ? '<button class="btn gray" id="btnResign">' + ICON.flag.replace('<svg', '<svg width="14" height="14"') + ' Сдаться</button>' : ''}${p && p.alive && !S.over ? '<button class="btn gray" id="btnSell" title="Продать фигуру или постройку рядом с королём за 50% цены (до 2 за ход, ход не тратится)">💰 Продать</button>' : ''}${p && p.alive && !S.over ? '<button class="btn gray" id="btnPause" title="Попросить перерыв (остальные игроки должны согласиться)">⏸ Перерыв</button>' : ''}${!S.over && room.hostId === me ? '<button class="btn gray" id="btnAdmin">Админ</button>' : ''}${S.over && room.hostId === me ? '<button class="btn green sm" id="btnRe">Реванш</button>' : ''}</div>`;
   if ($('emoteBtn')) { $('emoteBtn').onclick = e => { e.stopPropagation(); openEmotes(); }; $('emoteBtn').onpointerdown = e => e.stopPropagation(); updEmoteBtn(); }
   el.querySelectorAll('[data-buy]').forEach(b => b.onpointerdown = e => shopDrag(e, b, 'buy', +b.dataset.buy, () => toggleBuy(+b.dataset.buy)));
   el.querySelectorAll('.shopbtn[data-buy], .act[data-a]').forEach(b => {
@@ -2888,6 +2919,7 @@ function renderPanel() {
     if (a === 'fire' || a === 'mfire') b.onclick = click; else b.onpointerdown = e => shopDrag(e, b, a, null, click);
   });
   if ($('btnPause')) $('btnPause').onclick = () => send({ t: 'pause_req' });
+  if ($('btnSell')) { $('btnSell').onclick = e => { e.stopPropagation(); startSell(); }; $('btnSell').onpointerdown = e => e.stopPropagation(); }
   if ($('btnResign')) $('btnResign').onclick = () => { if (window.confirm('Сдаться и выйти из партии?')) send({ t: 'resign' }); };
   if ($('btnRe')) $('btnRe').onclick = () => send({ t: 'rematch' });
   if ($('btnAdmin')) $('btnAdmin').onclick = openAdmin;
@@ -3197,6 +3229,7 @@ function renderRules() {
     <h3>ХАОС</h3><p>Если хозяин включил ХАОС, каждые ${cfg.chaosEvery} кругов случается событие:</p><p><b>Метеоритный дождь</b> — ${cfg.meteorCount} клеток помечаются цифрами; каждый круг на одну из них падает метеорит и уничтожает всё, потом клетка ${cfg.meteorBurn} круга горит.<br><b>Улитка-убийца</b> — появляется в центре (через 2 круга после метки), неуязвима, раз в ${cfg.snailEvery} круга ползёт к жертве как король и съедает её, потом выбирает фигуру другого игрока.<br><b>SCP-096</b> — сидит и плачет, пока какая-нибудь фигура не сможет его взять («посмотрит»). Тогда кричит и бежит к ней по 2 клетки за круг, разрывает, потом ${cfg.scpRest} круга сидит. Убить нельзя.<br><b>Лава</b> — через круг вся вода на ${cfg.lavaRounds} круга становится лавой: суда и всё на воде сгорает. Ещё через круг лава один раз выходит из берегов на соседние клетки суши и сжигает всё на них; когда лава остывает, там остаётся гарь.<br><b>Патрульный вертолёт</b> — ${cfg.heliRounds} кругов летает над ареной; заметив ладью или ферзя в ${cfg.heliVision} клетках, наводится и в следующем круге даёт залп из 6 фугасов в 2 ряда, каждый с шансом 50% разрывает то, во что попал. Как только он влетает в зону ПВО, она стреляет: одна пушка сбивает с шансом 50%, две — наверняка. Сбитый вертолёт роняет 4 ящика (по половине аирдропа).<br><b>Хог райдер</b> — отмечает линию и в следующем круге проносится по ней, снося все постройки.<br><b>Заросли</b> — в середине карты вырастает таинственный куст; раз в 2 круга он захватывает 2 соседние клетки (в первую очередь с фигурами и постройками) и уничтожает всё на них. Сквозь куст ходить нельзя; ракеты, миномёт и метеориты его выжигают.<br><b>Дикий кабан</b> — выходит с края арены и бродит по клетке за круг; подошла фигура вплотную — всегда убегает от неё на 2 круга; взявший его получает ${cfg.boarReward} монет.<br><b>Медведь</b> — выходит с края и идёт к самой слабой ближайшей фигуре. Оказавшись вплотную к фигуре, с шансом 50% задирает её, иначе убегает от неё на 2 круга; короля не трогает — убегает. Взявший медведя получает ${cfg.bearReward} монет.<br><b>Торнадо</b> — ${cfg.tornadoRounds} круга бродит по полю и раскидывает фигуры из своей зоны 3×3. Улитка и SCP-096 бывают не больше одного раза за партию.</p>
     <h3>Режим ТУРБО</h3><p>Хозяин комнаты может включить ТУРБО: на старте на 30 монет больше, фермы приносят в 3 раза больше, карта на 20% меньше.</p>
     <h3>Карты</h3><p>Хозяин комнаты задаёт, сколько карт у каждого на старте (0–15); ещё по карте даёт каждый аирдроп (после фигуры крутится редкость: обычная 45%, редкая 25%, мифическая 15%, легендарная 15%). Карты лежат слева. Сыграть карту можно только в свой ход — ход она не тратит; не больше ${cfg.cardsPerTurn || 2} карт за ход. Нажми на карту, затем на подсвеченную клетку (Esc — отмена).<br>${Object.values(E.CARDS).map(c => `<b style="color:${RCOL[c.r]}">${c.name}</b> — ${c.text}.`).join('<br>')}</p>
+    <h3>Продажа</h3><p>Кнопка «💰 Продать» внизу: в свой ход можно продать до ${cfg.sellsPerTurn || 2} своих фигур или построек, стоящих вплотную к королю, за 50% их цены. Ход не тратится.</p>
     <h3>Режим МИНИ</h3><p>Карта 8×8 сразу и сужается только до 6×6, дальше пожар. Город в центре с зоной 3×3, две шахты, одно-два маленьких озера. До 6 игроков.</p>
     <h3>Режим ЗОМБИ</h3><p>С ${cfg.zombieFirst || 6}-го круга раз в ${cfg.zombieEvery || 4} круга с краёв арены вылезает волна зомби-пешек — минимум ${cfg.zombieMin || 4}, и каждая следующая больше (места появления помечены за круг). Зомби идут к ближайшей фигуре и кусают её; укушенная фигура через круг встаёт зомби той же фигуры и ходит по 2 клетки. Король от укуса погибает. Зомби, взятый любой фигурой, умирает насовсем (+${cfg.zombieReward || 1} монета); ракеты, миномёт и мины тоже их убивают.</p>
     <h3>Бриллиантовый ход !!</h3><p>Если ладья или ферзь берёт фигуру слабее себя и при этом встаёт под удар фигуры слабее себя — это жертва: ход помечается !! и играет особый звук. Просто для красоты.</p>
@@ -3226,7 +3259,7 @@ function renderRules() {
 
 // ======================= ВЕРСИЯ =======================
 // Меняй при каждом обновлении: номер и три слова о главном.
-const VERSION = { n: 36, note: 'справка в магазине, карты крупнее, нерф остановки времени' };
+const VERSION = { n: 37, note: 'продажа, крупные карты, стартовые карты без повторов' };
 $('ver').textContent = `version ${VERSION.n}: ${VERSION.note}`;
 
 // ======================= СТАРТ =======================

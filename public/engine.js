@@ -8,7 +8,7 @@ export const CFG = {
   pawnCost: 10, pawnUp: [10, 16, 24], pawnIncome: [2, 3, 4, 5], maxPawns: 4,   // «pawns» в состоянии — это фермы
   houseCost: 25, maxHouses: 3, housePawns: 2,                                    // дом: +2 к лимиту ферм
   cityIncome: 5, cityRadius: 2, cityKingDist: 6,                                 // город (один на карте), зона 5×5
-  cardsStart: 0, cardsPerTurn: 2, cardChance: [45, 25, 15, 15], peaReward: 3, wolfReward: 5, creeperReward: 0, smokeRounds: 2, portalRounds: 3, cloneRounds: 3, shieldRounds: 2, holeRounds: 2, hookRange: 5, thorRange: 6,
+  sellsPerTurn: 2, sellShare: 0.5, cardsStart: 0, cardsPerTurn: 2, cardChance: [45, 25, 15, 15], peaReward: 3, wolfReward: 5, creeperReward: 0, smokeRounds: 2, portalRounds: 3, cloneRounds: 3, shieldRounds: 2, holeRounds: 2, hookRange: 5, thorRange: 6,
   boarReward: 5, bearReward: 8, bearFlee: 2, zombieFirst: 6, zombieEvery: 4, zombieMin: 4, zombieReward: 1, chaosEvery: 5, meteorCount: 10, meteorBurn: 2, snailEvery: 2, scpRest: 2, lavaRounds: 3, heliRounds: 5, heliVision: 3, heliSpeed: 3, heliAAChance: 0.5, heliKill: 0.5, tornadoRounds: 3, hogWarn: 1,
   dropFirst: 5, dropEvery: 9, dropFall: 3, dropCoins: 15, dropKinds: [1, 2, 3],   // аирдроп: ящик в зону города
   quarryIncome: 3, quarryRadius: 1, quarryKingDist: 3, quarries: 3,              // шахты (минимум 3), зона 3×3
@@ -186,7 +186,7 @@ export function newGame(infos, opts = {}, seed = Date.now()) {
     S.players.push({ id, name: info.name, color: info.color, team: teams ? (info.team | 0) : null, fwd, blocks: cfg.startBlocks, frac: 0, turns: 0, tech: {}, research: null, alive: true, king: true, doom: 0, place: 0, kills: 0, cause: null, stats: { captures: 0, lost: 0, earned: 0, bought: 0, built: 0, launched: 0, shot: 0 }, cards: [], cardUse: null });
     S.pieces.push({ id: S.nid++, owner: id, kind: 0, x, y });
   });
-  if (cfg.cardsStart) for (const pl of S.players) for (let k = 0; k < cfg.cardsStart; k++) drawCard(S, pl);
+  if (cfg.cardsStart) for (const pl of S.players) for (let k = 0; k < cfg.cardsStart; k++) drawCard(S, pl, true);
   if (cfg.lakes) makeLakes(S, rnd);
   makeCities(S, rnd);
   makeFish(S, rnd);
@@ -947,11 +947,48 @@ export const CARDS = {
 };
 export const RARITY_NAMES = ['', 'Обычная', 'Редкая', 'Мифическая', 'Легендарная'];
 const CARD_MON = ['pea', 'wolf', 'creeper'];
+// ================= ПРОДАЖА =================
+/** Что можно продать на клетке: свои фигура (не король, не клон), постройка, ферма, стена, пустое судно — рядом с королём. */
+export function sellInfo(S, id, x, y) {
+  const k = S.pieces.find(o => o.owner === id && o.kind === 0); if (!k || cheb([k.x, k.y], [x, y]) !== 1) return null;
+  const c = S.cfg, pc = pieceAt(S, x, y);
+  if (pc) return pc.owner === id && pc.kind !== 0 && !pc.clone && !carrierOf(S, pc) ? { what: 'piece', o: pc, price: c.buy[pc.kind] } : null;
+  const st = structAt(S, x, y); if (st) return st.owner === id && STRUCT[st.type] ? { what: 'struct', o: st, price: c[STRUCT[st.type].cost] } : null;
+  const w = pawnAt(S, x, y); if (w) return w.owner === id ? { what: 'pawn', o: w, price: c.pawnCost } : null;
+  const wl = wallAt(S, x, y); if (wl) return wl.owner === id && !wl.shield ? { what: 'wall', o: wl, price: c.wallCost } : null;
+  const b = boatAt(S, x, y); if (b) return b.owner === id ? { what: 'boat', o: b, price: c.boatCost } : null;
+  return null;
+}
+export const sellTargets = (S, id) => { const k = S.pieces.find(o => o.owner === id && o.kind === 0); return k ? DIR8.map(([dx, dy]) => [k.x + dx, k.y + dy]).filter(([x, y]) => inGrid(S, x, y) && sellInfo(S, id, x, y)) : []; };
+export const sellsLeft = (S, p) => S.cfg.sellsPerTurn - (p.sellUse && p.sellUse.turn === S.turnNo ? p.sellUse.n : 0);
+/** Продать объект у короля за 50% цены. Ход не тратится, не больше sellsPerTurn за ход. */
+export function sell(S, id, x, y) {
+  const p = player(S, id);
+  if (!p || !p.alive || S.over || current(S).id !== id) return { ok: false, err: 'Продавать можно только в свой ход' };
+  if (sellsLeft(S, p) <= 0) return { ok: false, err: `Не больше ${S.cfg.sellsPerTurn} продаж за ход` };
+  const inf = sellInfo(S, id, +x, +y); if (!inf) return { ok: false, err: 'Продать можно свою фигуру или постройку рядом с королём' };
+  const gain = Math.floor((inf.price || 0) * S.cfg.sellShare), o = inf.o, ev = [];
+  if (inf.what === 'piece') S.pieces = S.pieces.filter(q => q !== o);
+  else if (inf.what === 'struct') { S.structs = S.structs.filter(q => q !== o); if (o.type === 'lab') p.research = null; S.strikes = (S.strikes || []).filter(st => st.silo !== o.id); }
+  else if (inf.what === 'pawn') S.pawns = S.pawns.filter(q => q !== o);
+  else if (inf.what === 'wall') S.walls = S.walls.filter(q => q !== o);
+  else if (inf.what === 'boat') S.boats = S.boats.filter(q => q !== o);
+  p.blocks += gain;
+  p.sellUse = p.sellUse && p.sellUse.turn === S.turnNo ? { turn: S.turnNo, n: p.sellUse.n + 1 } : { turn: S.turnNo, n: 1 };
+  ev.push({ type: 'sell', id, what: inf.what, oid: o.id, kind: o.kind ?? o.type, x: +x, y: +y, gain, blocks: p.blocks });
+  S.log.push({ round: S.round, id, san: `💰 продажа +${gain}`, kind: 'sell', sqs: [[+x, +y]] });
+  return { ok: true, events: ev };
+}
 /** Случайная карта: сначала редкость по шансам, потом карта этой редкости. Возвращает ключ. */
-export function drawCard(S, p) {
+export function drawCard(S, p, unique) {
   const w = S.cfg.cardChance, tot = w.reduce((a, b) => a + b, 0); let r = rand(S) * tot, rar = 1;
   for (let i = 0; i < 4; i++) { if (r < w[i]) { rar = i + 1; break; } r -= w[i]; }
-  const pool = Object.keys(CARDS).filter(k => CARDS[k].r === rar), key = pool[Math.floor(rand(S) * pool.length)];
+  // стартовая рука — без повторов: если в этой редкости всё уже есть, берём из ближайшей другой
+  const free = k => !unique || !p.cards.includes(k);
+  let pool = Object.keys(CARDS).filter(k => CARDS[k].r === rar && free(k));
+  for (let d = 1; !pool.length && d < 4; d++) pool = Object.keys(CARDS).filter(k => (CARDS[k].r === rar - d || CARDS[k].r === rar + d) && free(k));
+  if (!pool.length) pool = Object.keys(CARDS);
+  const key = pool[Math.floor(rand(S) * pool.length)];
   p.cards.push(key); return key;
 }
 const cardsLeft = (S, p) => S.cfg.cardsPerTurn - (p.cardUse && p.cardUse.turn === S.turnNo ? p.cardUse.n : 0);
@@ -2080,6 +2117,7 @@ export function eventDuration(e) {
     case 'zombie_dead': return 300;
     case 'bear_maul': return 500;
     case 'card_play': return e.r >= 3 ? 1500 : 700;
+    case 'sell': return 450;
     case 'banana': return 300; case 'banana_slip': return 300; case 'knock': return e.why === 'fus' ? 420 : 380; case 'stun': return 60;
     case 'flash': return 900; case 'smoke': return 700; case 'qblock': return 5600; case 'hook': return 900; case 'coinflip': return 1900;
     case 'roll': return 650; case 'fus': return 900; case 'portal': return 700; case 'portal_jump': return 600; case 'clone': return 650; case 'shield': return 800;

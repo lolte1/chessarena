@@ -161,6 +161,12 @@ class Room {
         if (!r.ok) return this.send(m, { t: 'error', msg: r.err });
         return this.emit('events', { clocks: this.liveClocks(), keepRunning: true }, r.events);
       }
+      case 'sell': {
+        if (this.phase !== 'game' || !this.S || !this.running) return this.send(m, { t: 'error', msg: 'Подожди своего хода' });
+        const r = E.sell(this.S, m.id, msg.x, msg.y);
+        if (!r.ok) return this.send(m, { t: 'error', msg: r.err });
+        return this.emit('events', { clocks: this.liveClocks(), keepRunning: true }, r.events);
+      }
       case 'card': {
         if (this.phase !== 'game' || !this.S || !this.running) return this.send(m, { t: 'error', msg: 'Подожди своего хода' });
         const r = E.playCard(this.S, m.id, msg);

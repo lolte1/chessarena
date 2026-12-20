@@ -1171,3 +1171,4 @@ body.replaying #hand,body.replaying .shop,body.replaying #gameNav{opacity:.35;po
 .award .ai svg{width:30px;height:30px}
 .award span{font-size:13px}
 #carpetVid{position:fixed;right:14px;bottom:192px;width:300px;aspect-ratio:16/9;object-fit:cover;border-radius:10px;box-shadow:0 8px 24px rgba(0,0,0,.5);z-index:50;pointer-events:none;background:#000}
+.casebanner{position:fixed;left:50%;top:12%;transform:translateX(-50%);width:min(640px,94vw);z-index:901;pointer-events:none}

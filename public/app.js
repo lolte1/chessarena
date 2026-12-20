@@ -2235,7 +2235,18 @@ function renderDecor() {
 // ---------- открытие аирдропа как кейса (видно всем) ----------
 const RARITY = { 1: { c: '#b0c3d9', n: 'Конь' }, 2: { c: '#d32ce6', n: 'Слон' }, 3: { c: '#eb4b4b', n: 'Ладья' }, 4: { c: '#ffd700', n: 'Ферзь' } };
 const caseSound = () => play(['case-chmoshik', 'case-rik', 'case-musor', 'case-babka'][Math.floor(Math.random() * 4)], 0.9);
-function caseOpen(e, done) {
+/** Перед открытием кейса — короткий баннер «КРУТИТЬ» (2,5 с) на месте ленты. */
+function caseBanner(then) {
+  document.querySelectorAll('.casebanner').forEach(x => x.remove());
+  const v = document.createElement('video'); v.className = 'casebanner';
+  Object.assign(v, { src: '/casebanner.webm', muted: true, autoplay: true, playsInline: true, preload: 'auto', disablePictureInPicture: true });
+  document.body.appendChild(v);
+  let done = false; const fin = () => { if (done) return; done = true; v.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 150, fill: 'forwards' }).finished.then(() => v.remove()); then(); };
+  v.onended = fin; v.onerror = fin; setTimeout(fin, 2800);
+  v.play().catch(fin);
+}
+function caseOpen(e, done) { caseBanner(() => caseOpenRun(e, done)); }
+function caseOpenRun(e, done) {
   caseSound();
   const p = E.player(S, e.id), W = 104, CNT = 48, WIN = 40;
   const roll = () => { const r = Math.random(); return r < 0.45 ? 1 : r < 0.8 ? 2 : r < 0.97 ? 3 : 4; };
@@ -2339,7 +2350,8 @@ function flyChinook(from, to, ang, dur) {
   }
 }
 /** Ящик Чинука: четыре ленты кейса крутятся разом (2 фигуры, 2 карты), потом итог. */
-function chinookCase(e, onDone) {
+function chinookCase(e, onDone) { caseBanner(() => chinookCaseRun(e, onDone)); }
+function chinookCaseRun(e, onDone) {
   caseSound();
   const p = E.player(S, e.id), W = 104, CNT = 44, WIN = 36;
   const pieceIt = k => ({ color: RARITY[k].c, html: `<div class="cimg">${pieceSVG(PIECE_KEYS[k], '#f2f2f2')}</div><div class="cname">${RARITY[k].n}</div>` });
@@ -3530,7 +3542,7 @@ function renderRules() {
 
 // ======================= ВЕРСИЯ =======================
 // Меняй при каждом обновлении: номер и три слова о главном.
-const VERSION = { n: 46, note: 'второе АСМР-видео' };
+const VERSION = { n: 47, note: 'баннер перед кейсом' };
 $('ver').textContent = `version ${VERSION.n}: ${VERSION.note}`;
 
 // ======================= СТАРТ =======================

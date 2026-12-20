@@ -2256,7 +2256,7 @@ export function eventDuration(e) {
     case 'tornado_end': return 400;
     case 'site_ruined': return 900;
     case 'crate_land': return 700;
-    case 'crate_open': return e.chinook ? 9800 : (e.roll ? 5600 : 800) + (e.card ? 5200 : 0);
+    case 'crate_open': return e.chinook ? 12400 : (e.roll ? 8200 : 800) + (e.card ? 5200 : 0);
     case 'chinook_in': return 2500; case 'chinook_drop': return 1400; case 'crate_unlock': return 600; case 'chinook_away': return 300;
     case 'crate_lost': return 300;
     case 'coinbird': case 'coinbird_gone': case 'coinbird_taken': return 0;

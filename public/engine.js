@@ -302,6 +302,7 @@ export function legalMoves(S, pc, see) {
       else if (ruinAt(S, x, y)) out.push([x, y, true]);   // разбомбленный город/шахту можно снести взятием
       return 'stop';
     }
+    { const cr = crateAt(S, x, y); if (cr && cr.landed && !pieceAt(S, x, y)) { out.push([x, y, false]); return 'stop'; } }   // ящик аирдропа: встать на него можно, бить сквозь — нет
     const o = ownerAt(S, x, y, me);
     if (o !== undefined && !hostile(S, o, me)) return 'stop';
     if (o !== undefined) { out.push([x, y, true]); return S._passHidden && !see && !wallAt(S, x, y) && basicHidden(S, x, y, o, me) ? 'go' : 'stop'; }   // в спрятанного в кусте упираются (_passHidden — «как видит игрок», для поиска упора)
@@ -617,7 +618,7 @@ export function act(S, id, a) {
       silo.ready = p.turns + (mortar ? cfg.mortarCooldown : cfg.siloCooldown);
       const st = { id: S.nid++, owner: id, from: [silo.x, silo.y], x: a.x, y: a.y, round: S.round, silo: silo.id, ...(mortar ? { mortar: true } : {}) };
       S.strikes.push(st); p.stats.launched++;
-      ev.push({ type: 'launch', id, silo: silo.id, from: [silo.x, silo.y], x: a.x, y: a.y, strike: st.id, n: mortar ? 1 : (hasTech(S, id, 'art') ? cfg.artSalvo : cfg.salvo), mortar });
+      ev.push({ type: 'launch', id, silo: silo.id, from: [silo.x, silo.y], x: a.x, y: a.y, strike: st.id, n: mortar ? 1 : salvoFor(S, id, a.x, a.y), mortar });
       san = `${mortar ? '💣' : '🚀'} ${sq(a.x, a.y, n)}`; sqs = [[silo.x, silo.y], [a.x, a.y]];
       break;
     }
@@ -1089,7 +1090,7 @@ export const CARDS = {
   clone: { r: 2, name: 'Теневой клон', img: 'clone', t: 'ownPiece', text: 'Копия твоей фигуры (не ферзя) на 3 круга' },
   shield: { r: 2, name: 'Щит Рейнхардта', img: 'shield', t: 'nearOwn', text: 'Барьер из 3 клеток на 2 круга: не пройти, ракеты упираются' },
   pack: { r: 3, name: 'Стая', img: 'pack', t: 'none', text: 'Два волка охраняют короля и кусают врагов рядом; король меняется с ними местами' },
-  pacman: { r: 3, name: 'Пакман', img: 'pacman', t: 'row', text: 'Проезжает по ряду и съедает чужие фермы, стены и ящики' },
+  pacman: { r: 3, name: 'Пакман', img: 'pacman', t: 'row', text: 'Едет по ряду и съедает всё чужое. Ферзь или король отбрасывают его' },
   midas: { r: 3, name: 'Мидас', img: 'midas', t: 'midas', text: 'Вражеский конь или пешка вплотную к твоей ладье или ферзю превращается в золото: фигура исчезает, тебе — её двойная цена' },
   impostor: { r: 3, name: 'Импостор', img: 'impostor', t: 'impostor', text: 'Вражеская фигура (не король и не ферзь) в радиусе 3 от короля становится твоей' },
   thor: { r: 3, name: 'Молот Тора', img: 'thor', t: 'thor', text: 'Молния по линии от короля на 6 клеток: постройки разрушены, фигуры оглушены' },
@@ -1311,17 +1312,33 @@ export function playCard(S, id, a) {
       ev.push({ type: 'pack', id, x: k.x, y: k.y, wolves }); break;
     }
     case 'pacman': {
-      const n = S.size, ltr = x >= n / 2, eaten = [];
-      for (let i = 0; i < n; i++) {
+      // проезжает по ряду и съедает всё чужое: фигуры, фермы, стены, постройки, суда, ящики, города и шахты.
+      // Ферзь или король (любой) отбрасывает его: Пакман погибает, дальше по ряду ничего не трогает.
+      const n = S.size, ltr = x >= n / 2, eaten = [], foe = o => o != null && !ally(S, o, id);
+      let stop = null;
+      for (let i = 0; i < n && !stop; i++) {
         const X = ltr ? i : n - 1 - i;
-        if (!S.cells[y * n + X]) continue;
-        const w = pawnAt(S, X, y), wl = wallAt(S, X, y), cr = crateAt(S, X, y);
-        if (w && w.owner !== id) eaten.push([X, y, 'farm']);
-        else if (wl && wl.owner !== id) eaten.push([X, y, 'wall']);
-        else if (cr && cr.landed && !chinookLocked(S, X, y)) eaten.push([X, y, 'crate', cr.id]);
+        const pc = pieceAt(S, X, y), w = pawnAt(S, X, y), wl = wallAt(S, X, y), st = structAt(S, X, y), bt = boatAt(S, X, y), cr = crateAt(S, X, y), site = siteAt(S, X, y) || ruinAt(S, X, y);
+        if (pc && (pc.kind === 0 || pc.kind === 4)) { stop = { x: X, y, piece: pc.id, kind: pc.kind }; break; }
+        if (pc && foe(pc.owner)) eaten.push([X, y, 'piece']);
+        if (!pc && w && foe(w.owner)) eaten.push([X, y, 'farm']);
+        if (wl && foe(wl.owner)) eaten.push([X, y, 'wall']);
+        if (st && foe(st.owner)) eaten.push([X, y, 'struct']);
+        if (bt && foe(bt.owner) && !pc) eaten.push([X, y, 'boat']);
+        if (cr && cr.landed && !chinookLocked(S, X, y)) eaten.push([X, y, 'crate', cr.id]);
+        if (site && !(site.owner && ally(S, site.owner, id))) eaten.push([X, y, 'site', site.id]);
       }
-      ev.push({ type: 'pacman', id, y, ltr, eaten });
-      for (const [X, Y, what, cid] of eaten) { if (what === 'crate') S.drops = S.drops.filter(o => o.id !== cid); else capture(S, X, Y, p, ev, false); }
+      ev.push({ type: 'pacman', id, y, ltr, eaten, stop });
+      for (const [X, Y, what, oid] of eaten) {
+        if (what === 'crate') { S.drops = S.drops.filter(o => o.id !== oid); ev.push({ type: 'crate_lost', crate: oid, x: X, y: Y }); continue; }
+        if (what === 'site') {
+          const site = (S.cities || []).find(o => o.id === oid); if (!site) continue;
+          if (!site.ruined) { const prev = site.owner; site.ruined = true; site.owner = null; ev.push({ type: 'site_ruined', id, city: site.id, kind: site.kind, x: X, y: Y, prev }); }
+          capture(S, X, Y, null, ev, false);   // руины съедены — клетка снова обычная
+          continue;
+        }
+        capture(S, X, Y, p, ev, false);
+      }
       break;
     }
     case 'midas': {
@@ -2064,12 +2081,18 @@ function hitCell(S, st, x, y, by, ev) {
   if (wl && wl.hp > 1) { wl.hp--; ev.push({ type: 'wall_hit', id: st.owner, wall: wl.id, x, y, hp: wl.hp, from: null, rocket: true }); return; }
   if (ownerAt(S, x, y) !== undefined) capture(S, x, y, by, ev, false);
 }
+/** Ракет в залпе: у края доски (или пустоты) часть квадрата 3×3 пропадает — ракет столько же меньше. */
+export function salvoFor(S, owner, x, y) {
+  const base = hasTech(S, owner, 'art') ? S.cfg.artSalvo : S.cfg.salvo, live = strikeArea(S, x, y).filter(([cx, cy]) => S.cells[cy * S.size + cx] !== 0).length;
+  return Math.max(1, Math.round(base * live / 9));
+}
 function resolveStrike(S, st, ev) {
-  const cfg = S.cfg, owner = player(S, st.owner), area = strikeArea(S, st.x, st.y, st.mortar);
-  if (st.mortar) return resolveMortar(S, st, ev, area);
+  const cfg = S.cfg, owner = player(S, st.owner), area0 = strikeArea(S, st.x, st.y, st.mortar);
+  if (st.mortar) return resolveMortar(S, st, ev, area0);
+  const area = area0.filter(([x, y]) => S.cells[y * S.size + x] !== 0).length ? area0.filter(([x, y]) => S.cells[y * S.size + x] !== 0) : area0;
   const cells = []; const pool = [...area];
   const tgt = siteAt(S, st.x, st.y); if (tgt && !tgt.ruined) { cells.push([st.x, st.y]); pool.splice(pool.findIndex(([x, y]) => x === st.x && y === st.y), 1); }   // прицел по городу/шахте — одна ракета точно в него
-  const salvo = hasTech(S, st.owner, 'art') ? cfg.artSalvo : cfg.salvo;
+  const salvo = salvoFor(S, st.owner, st.x, st.y);
   for (let i = cells.length; i < salvo; i++) { if (!pool.length) pool.push(...area); cells.push(pool.splice(Math.floor(rand(S) * pool.length), 1)[0]); }
   // ПВО врагов: пушка, над зоной которой летят ракеты, бросает кубик: «1» — собьёт одну ракету, «6» — все, иначе две
   const inZone = (g, x, y) => Math.abs(x - g.x) <= cfg.aaRadius + 0.5 && Math.abs(y - g.y) <= cfg.aaRadius + 0.5 && Math.hypot(x - st.from[0], y - st.from[1]) > 0.6;
@@ -2302,7 +2325,7 @@ export function eventDuration(e) {
     case 'banana': return 300; case 'banana_slip': return 300; case 'knock': return e.why === 'fus' ? 420 : 380; case 'stun': return 60;
     case 'flash': return 900; case 'smoke': return 700; case 'qblock': return 5600; case 'hook': return 900; case 'coinflip': return 1900;
     case 'roll': return 650; case 'fus': return 900; case 'portal': return 700; case 'portal_jump': return 600; case 'clone': return 650; case 'shield': return 800;
-    case 'pack': return 1100; case 'pacman': return 1600; case 'hole': return 1200; case 'hole_pull': return 700; case 'hole_end': return 900;
+    case 'pack': return 1100; case 'pacman': return e.stop ? 2500 : 1600; case 'hole': return 1200; case 'hole_pull': return 700; case 'hole_end': return 900;
     case 'impostor': return 2300; case 'midas': return 1500; case 'thor': return 1500; case 'timestop': return 1600; case 'timestop_turn': return 200; case 'timestop_end': return 900;
     case 'snap': return 2600; case 'creeper_hiss': return 900; case 'creeper_boom': return 900; case 'pea_shot': return 650; case 'wolf_attack': return 500;
     case 'clone_poof': return 400; case 'smoke_end': return 200; case 'portal_end': return 200; case 'shield_end': return 300;

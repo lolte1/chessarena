@@ -79,7 +79,7 @@ class Room {
   }
   liveClocks() {
     const c = { ...this.clocks };
-    if (this.running && this.S) { const id = E.currentId(this.S); c[id] = Math.max(0, c[id] - (Date.now() - this.turnStart)); }
+    if (this.running && this.S) { const id = E.currentId(this.S); c[id] = Math.max(0, c[id] - Math.max(0, Date.now() - this.turnStart)); }
     return c;
   }
   freeColor(want) {
@@ -200,7 +200,7 @@ class Room {
         const r = E.playCard(this.S, m.id, msg);
         if (!r.ok) return this.send(m, { t: 'error', msg: r.err });
         if (this.S.over) { this.stopClock(); return this.afterEvents(r.events); }
-        return this.emit('events', { clocks: this.liveClocks(), keepRunning: true }, r.events);
+        { const fz = this.freezeClock(r.events); return this.emit('events', { clocks: this.liveClocks(), keepRunning: true, freeze: fz }, r.events); }
       }
       case 'research': {
         if (this.phase !== 'game' || !this.S || !this.running) return;
@@ -334,13 +334,23 @@ class Room {
     if (!this.running) return this.send(m, { t: 'error', msg: this.paused ? 'Сейчас перерыв' : 'Подожди, идёт анимация' });
     const cur = E.currentId(this.S);
     if (cur !== m.id) return this.send(m, { t: 'error', msg: 'Сейчас не твой ход' });
-    const el = Date.now() - this.turnStart;
+    const el = Math.max(0, Date.now() - this.turnStart);
     if (this.clocks[cur] - el <= 0) return this.onFlag();
     const r = E.act(this.S, m.id, action);
     if (!r.ok) return this.send(m, { t: 'error', msg: r.err });
     this.clocks[cur] = this.clocks[cur] - el + (action.type !== 'pass' ? this.mode.inc : 0);
     this.stopClock();
     this.afterEvents(r.events);
+  }
+  /** Часы текущего игрока стоят, пока идёт анимация его бесплатного действия (карта, кейс и т. п.). */
+  freezeClock(events) {
+    if (!this.running || !this.S || this.S.over) return 0;
+    const ms = Math.min(20000, events.reduce((a, e) => a + (E.eventDuration(e) || 0), 0)); if (!ms) return 0;
+    const cur = E.currentId(this.S), now = Date.now();
+    this.clocks[cur] = Math.max(0, this.clocks[cur] - Math.max(0, now - this.turnStart));
+    this.turnStart = now + ms;
+    clearTimeout(this.timer); this.timer = setTimeout(() => this.onFlag(), this.clocks[cur] + ms);
+    return ms;
   }
   stopClock() { this.running = false; clearTimeout(this.timer); clearTimeout(this.botTimer); }
   // ---------- перерыв: один на партию; просит игрок, одобрить должны двое (можно и зрителям) ----------
@@ -365,7 +375,7 @@ class Room {
   pauseFail(why) { const r = this.pauseReq; if (!r) return; clearTimeout(r.timer); this.pauseReq = null; this.broadcast({ t: 'pause_no', by: r.by, why }); }
   doPause(by) {
     if (this.phase !== 'game' || !this.S || this.S.over) return;
-    if (this.running) { const cur = E.currentId(this.S); this.clocks[cur] = Math.max(1000, this.clocks[cur] - (Date.now() - this.turnStart)); }
+    if (this.running) { const cur = E.currentId(this.S); this.clocks[cur] = Math.max(1000, this.clocks[cur] - Math.max(0, Date.now() - this.turnStart)); }
     this.stopClock();
     const max = 45000;
     this.paused = { by, at: Date.now(), max, timer: setTimeout(() => this.pauseResume(null), max - 3000) };
@@ -420,7 +430,7 @@ class Room {
   }
   eliminate(id, cause) {
     const wasCur = E.currentId(this.S) === id;
-    if (wasCur && this.running) this.clocks[id] = Math.max(0, this.clocks[id] - (Date.now() - this.turnStart));
+    if (wasCur && this.running) this.clocks[id] = Math.max(0, this.clocks[id] - Math.max(0, Date.now() - this.turnStart));
     const ev = E.resign(this.S, id, cause);
     if (!ev.length) return;
     if (wasCur) { this.stopClock(); this.afterEvents(ev); }

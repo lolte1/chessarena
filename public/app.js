@@ -1135,7 +1135,7 @@ async function onStart(m) {
 async function onEvents(m) {
   const mover = turnCur;
   if (mover && !m.keepRunning && m.events.some(e => e.id === mover && e.type !== 'pass')) clockBump(mover);
-  running = m.keepRunning || false; clocks = m.clocks; clockRef = performance.now();
+  running = m.keepRunning || false; clocks = m.clocks; clockRef = performance.now() + (m.freeze || 0);   // на время анимации карты часы стоят
   if (!m.keepRunning) { turnCur = null; refreshTurnMarks(); }
   pending = false;
   if (mode && !drag) setMode(null);
@@ -2328,6 +2328,19 @@ function pauseAsk(m) {
   setTimeout(() => d.remove(), m.ms + 500);
   if (mine) play('check', 0.6);
 }
+// последний предложенный трек хранится в браузере (IndexedDB), чтобы предложить его снова одной кнопкой
+const lastTrackDB = () => new Promise((ok, fail) => { const r = indexedDB.open('ca-music', 1); r.onupgradeneeded = () => r.result.createObjectStore('t'); r.onsuccess = () => ok(r.result); r.onerror = () => fail(r.error); });
+async function lastTrack(set) {
+  try {
+    const db = await lastTrackDB();
+    return await new Promise((ok, fail) => { const tx = db.transaction('t', set ? 'readwrite' : 'readonly'), st = tx.objectStore('t'), q = set ? st.put(set, 'last') : st.get('last'); q.onsuccess = () => ok(set || q.result || null); q.onerror = () => fail(q.error); });
+  } catch { return null; }
+}
+async function proposeTrack(file, title) {
+  const r = await (await fetch(`/api/music/${code}/up?tok=${encodeURIComponent(token)}`, { method: 'POST', headers: { 'Content-Type': 'audio/mpeg', 'X-Title': encodeURIComponent(title) }, body: file })).json();
+  if (!r.err) lastTrack({ blob: file, title });
+  return r;
+}
 /** Меню «Предложить музыку»: свой mp3 до 10 МБ и название. */
 function openMusicMenu() {
   const mm = room.members.find(x => x.id === me), left = 2 - (mm?.mus || 0), cur = room.music;
@@ -2337,9 +2350,19 @@ function openMusicMenu() {
       <input id="musTitle" maxlength="60" placeholder="Название песни" required>
       <small>Нужно одобрение двух других человек. Можно включить ${left > 0 ? `ещё ${left} ${ru(left, 'трек', 'трека', 'треков')}` : 'не больше 2 треков'} за партию. Новый трек обрывает текущий.</small>
       <div class="lerr" id="musErr"></div>
-      <button class="btn green" type="submit" ${left <= 0 ? 'disabled' : ''}>Предложить</button></form></div>
+      <button class="btn green" type="submit" ${left <= 0 ? 'disabled' : ''}>Предложить</button>
+      <button class="btn gray" type="button" id="musLast" hidden ${left <= 0 ? 'disabled' : ''}>ПОСЛЕДНЕЕ</button></form></div>
     <div class="mfoot"><button class="btn gray" id="musClose">Закрыть</button></div>`);
   $('musClose').onclick = closeModal;
+  lastTrack().then(t => {
+    const b = $('musLast'); if (!t || !b) return;
+    b.hidden = false; b.innerHTML = `ПОСЛЕДНЕЕ · «${esc(t.title)}»`;
+    b.onclick = async () => {
+      b.disabled = true; b.textContent = 'Загружаю…';
+      try { const r = await proposeTrack(t.blob, t.title); if (r.err) { $('musErr').textContent = r.err; b.disabled = false; b.innerHTML = `ПОСЛЕДНЕЕ · «${esc(t.title)}»`; return; } closeModal(); toast('Трек отправлен на голосование'); }
+      catch { $('musErr').textContent = 'Не получилось загрузить'; b.disabled = false; }
+    };
+  });
   $('musFile').onchange = e => { const f = e.target.files[0]; $('musFileName').textContent = f ? `${f.name} · ${(f.size / 1048576).toFixed(1)} МБ` : 'Выбрать mp3 (до 10 МБ)'; if (f && !$('musTitle').value) $('musTitle').value = f.name.replace(/\.mp3$/i, '').slice(0, 60); };
   $('musForm').onsubmit = async ev => {
     ev.preventDefault();
@@ -2349,7 +2372,7 @@ function openMusicMenu() {
     if (!title) return $('musErr').textContent = 'Напиши название';
     const btn = ev.submitter || $('musForm').querySelector('button'); btn.disabled = true; btn.textContent = 'Загружаю…';
     try {
-      const r = await (await fetch(`/api/music/${code}/up?tok=${encodeURIComponent(token)}`, { method: 'POST', headers: { 'Content-Type': 'audio/mpeg', 'X-Title': encodeURIComponent(title) }, body: f })).json();
+      const r = await proposeTrack(f, title);
       if (r.err) { $('musErr').textContent = r.err; btn.disabled = false; btn.textContent = 'Предложить'; return; }
       closeModal(); toast('Трек отправлен на голосование');
     } catch { $('musErr').textContent = 'Не получилось загрузить'; btn.disabled = false; btn.textContent = 'Предложить'; }
@@ -2741,11 +2764,31 @@ const CARD_FX = {
   pacman(e) {
     const W = N, d = document.createElement('div'); d.className = 'pacfx' + (e.ltr ? '' : ' rtl'); d.innerHTML = '<img src="/cards/pacman.png" alt="">';
     $('layerFloat').appendChild(d);
-    const x0 = e.ltr ? -1 : W, x1 = e.ltr ? W : -1, dur = 1500;
-    d.animate([{ transform: T(x0, e.y) }, { transform: T(x1, e.y) }], { duration: dur, easing: 'linear', fill: 'forwards' }).finished.then(() => d.remove());
-    d.querySelector('img').animate([{ scale: '1 1' }, { scale: '1 .7' }, { scale: '1 1' }], { duration: 240, iterations: Math.ceil(dur / 240) });
+    const x0 = e.ltr ? -1 : W, dir = e.ltr ? 1 : -1, perCell = 1500 / (W + 1);
+    const x1 = e.stop ? e.stop.x - dir * 0.62 : (e.ltr ? W : -1), dur = Math.abs(x1 - x0) * perCell;
+    const run = d.animate([{ transform: T(x0, e.y) }, { transform: T(x1, e.y) }], { duration: dur, easing: 'linear', fill: 'forwards' });
+    const chomp = d.querySelector('img').animate([{ scale: '1 1' }, { scale: '1 .7' }, { scale: '1 1' }], { duration: 240, iterations: Math.ceil(dur / 240) });
     for (let t = 0; t < dur; t += 600) setTimeout(() => csnd('pacman', 0.6), t);
-    for (const [x, y] of e.eaten) setTimeout(() => burst(...center(x, y), '#ffe27a', 8, 2), Math.abs(x - x0) / (W + 1) * dur);
+    for (const [x, y] of e.eaten) setTimeout(() => burst(...center(x, y), '#ffe27a', 8, 2), Math.abs(x - x0) * perCell);
+    if (!e.stop) { run.finished.then(() => d.remove()); return; }
+    // ферзь/король отбивает Пакмана: тот отлетает, кувыркаясь, и «умирает»
+    setTimeout(() => {
+      chomp.cancel();
+      const o = pcs.get(e.stop.piece);
+      if (o) o.el.animate([{ transform: T(e.stop.x, e.y) }, { transform: T(e.stop.x - dir * 0.12, e.y) + ' scale(1.25) rotate(' + (-dir * 12) + 'deg)', offset: 0.25 }, { transform: T(e.stop.x, e.y) + ' scale(.95)', offset: 0.6 }, { transform: T(e.stop.x, e.y) }], { duration: 520, easing: 'ease-out' });
+      csnd('shield-hit-1', 0.9); if (!calm) shake(1.6); flashScreen('rgba(255,255,255,.18)');
+      burst(...center(e.stop.x - dir * 0.5, e.y), '#ffffff', 16, 3, { star: true });
+      floatText(e.stop.x, e.y - 0.8, 'Отбит!', '#ffe27a', 0.85);
+      const bx = x1 - dir * 3.2, by = e.y - 1.6;
+      d.animate([
+        { transform: T(x1, e.y) + ' rotate(0deg) scale(1)' },
+        { transform: T((x1 + bx) / 2, e.y - 2.4) + ' rotate(' + (-dir * 360) + 'deg) scale(1.1)', offset: 0.45 },
+        { transform: T(bx, by) + ' rotate(' + (-dir * 720) + 'deg) scale(.9)' }], { duration: 700, easing: 'cubic-bezier(.2,.7,.4,1)', fill: 'forwards' }).finished.then(() => {
+        csnd('pac-death', 0.9);
+        const img = d.querySelector('img'); img.style.filter = 'grayscale(1) brightness(1.4)';
+        d.animate([{ transform: T(bx, by) + ' scale(.9)', opacity: 1 }, { transform: T(bx, by + 0.4) + ' scaleX(1.25) scaleY(.15)', opacity: 1, offset: 0.7 }, { transform: T(bx, by + 0.5) + ' scale(0)', opacity: 0 }], { duration: 900, easing: 'ease-in', fill: 'forwards' }).finished.then(() => { burst(...center(bx, by + 0.4), '#ffe27a', 14, 2.2, { star: true }); puff(...center(bx, by + 0.4), 8, 1, 0.8); d.remove(); });
+      });
+    }, dur);
   },
   hole(e) { (S.holes ||= []).push(e.hole); renderChaos(); csnd('blackhole', 0.8); if (!calm) shake(1); },
   hole_pull(e) { csnd('blackhole', 0.45); for (const p of e.pulls) { if (pcs.get(p.id)) slidePiece(p.id, p.from, p.to, 500); const o = mns.get(p.id); if (o) { updMonster(o, { x: p.to[0], y: p.to[1] }); } } },
@@ -3134,7 +3177,7 @@ function fxLoop() {
 // ======================= ЧАСЫ =======================
 function clockMs(id) {
   let v = clocks[id] ?? 0;
-  if (running && id === turnCur) v -= performance.now() - clockRef;
+  if (running && id === turnCur) v -= Math.max(0, performance.now() - clockRef);
   return Math.max(0, v);
 }
 function fmtClock(ms) {
@@ -3680,7 +3723,7 @@ function renderRules() {
     <h3>Режим ЗОМБИ</h3><p>С ${cfg.zombieFirst || 6}-го круга раз в ${cfg.zombieEvery || 4} круга с краёв арены вылезает волна зомби-пешек — минимум ${cfg.zombieMin || 4}, и каждая следующая больше (места появления помечены за круг). Зомби идут к ближайшей фигуре и кусают её; укушенная фигура через круг встаёт зомби той же фигуры и ходит по 2 клетки. Король от укуса погибает. Зомби, взятый любой фигурой, умирает насовсем (+${cfg.zombieReward || 1} монета); ракеты, миномёт и мины тоже их убивают.</p>
     <h3>Бриллиантовый ход !!</h3><p>Если ладья или ферзь берёт фигуру слабее себя и при этом встаёт под удар фигуры слабее себя — это жертва: ход помечается !! и играет особый звук. Просто для красоты.</p>
     <h3>Птицы с монетами</h3><p>Дважды за игру над экраном пролетает птица с мешочком монет. Кто первым по ней кликнет — получает 5 монет.</p>
-    <h3>Аирдроп</h3><p>Город всегда стоит в центре арены. С ${cfg.dropFirst}-го круга примерно раз в ${cfg.dropEvery} кругов над ареной пролетает грузовой самолёт и сбрасывает ящик в зону города. Ящик спускается на парашюте ${cfg.dropFall} круга — цифра рядом показывает, сколько осталось. Встань на приземлившийся ящик любой фигурой (или стой под ним, когда он падает) — получишь ${cfg.dropCoins} монет и случайную фигуру — её выбор крутится как кейс: конь (серый), слон (розовый), ладья (красная) или очень редко ферзь (жёлтый). Если фигур уже максимум, вместо неё дадут её стоимость монетами.</p>
+    <h3>Аирдроп</h3><p>Город всегда стоит в центре арены. С ${cfg.dropFirst}-го круга примерно раз в ${cfg.dropEvery} кругов над ареной пролетает грузовой самолёт и сбрасывает ящик в зону города. Ящик спускается на парашюте ${cfg.dropFall} круга — цифра рядом показывает, сколько осталось. Встань на приземлившийся ящик любой фигурой (или стой под ним, когда он падает) — получишь ${cfg.dropCoins} монет и случайную фигуру — её выбор крутится как кейс: конь (серый), слон (розовый), ладья (красная) или очень редко ферзь (жёлтый). Если фигур уже максимум, вместо неё дадут её стоимость монетами. Лежащий ящик закрывает линию: встать на него можно, а бить сквозь него — нет.</p>
     <h3>Пожар</h3><p>Арена сужается до 6×6 и дальше не уменьшается. Вместо этого начинается пожар: каждый второй круг случайная клетка помечается огоньком, а в следующем круге вспыхивает — всё, что на ней стоит (фигуры, фермы, постройки), сгорает. Клетка горит два круга, на неё нельзя встать; когда она догорает, помечается следующая.</p>
     <h3>Город и шахты</h3><p>На карте один город — далеко от королей. Зона захвата 5×5, как у ПВО. У кого в зоне больше фигур, тот захватывает город и получает +${cfg.cityIncome} монет каждый ход. Ракетная станция может разбомбить город или шахту: если целиться прямо в него, одна ракета точно попадёт. Разбомблённый город или шахта горит и дымится, зоны и дохода у него больше нет; руины можно снести взятием (монет не дают). Шахт минимум ${cfg.quarries}: ближе к центру, не ближе 3 клеток к королям и не вплотную к зоне города; в командном режиме их 4, поровну на половинах обеих команд. Зона шахты 3×3, она даёт +${cfg.quarryIncome} монеты за ход. На клетку города или шахты встать нельзя. Владелец сохраняется, пока кто-то не соберёт в зоне больше фигур.</p>
     <h3>Вода</h3><p>Озёра каждый раз разные. На воду нельзя встать, ладья, слон и ферзь через неё не скользят, конь перепрыгивает. В центре доски воды не бывает.</p>
@@ -3705,7 +3748,7 @@ function renderRules() {
 
 // ======================= ВЕРСИЯ =======================
 // Меняй при каждом обновлении: номер и три слова о главном.
-const VERSION = { n: 54, note: 'своя музыка, видео в лобби, башня-ромб, ничьи города' };
+const VERSION = { n: 55, note: 'ящики как стена, ПОСЛЕДНЕЕ, Пакман ест всё' };
 $('ver').textContent = `version ${VERSION.n}: ${VERSION.note}`;
 
 // ======================= СТАРТ =======================

@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 import * as E from './public/engine.js';
 import { botAction, botResearch } from './bot.js';
+import * as DB from './db.js';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PUB = path.join(ROOT, 'public');
@@ -39,7 +40,7 @@ class Room {
   roomInfo() {
     return {
       t: 'room', code: this.code, hostId: this.hostId, settings: this.settings, phase: this.phase, replay: !!(this.replay && this.phase !== 'game'), musicUsed: !!this.musicDone, musicOn: !!this.normalMusic,
-      members: [...this.members.values()].map(m => ({ id: m.id, name: m.name, color: m.color, role: m.role, connected: m.connected, bot: !!m.bot, team: m.team | 0 })),
+      members: [...this.members.values()].map(m => ({ id: m.id, name: m.name, color: m.color, role: m.role, connected: m.connected, bot: !!m.bot, team: m.team | 0, pid: m.pid || null, av: m.av || 0 })),
     };
   }
   /** Команда для нового игрока — та, где меньше народу. */
@@ -115,7 +116,18 @@ class Room {
     this.send(m, { t: 'chatlog', items: this.chat });
     this.sync();
     this.send(m, { t: 'marks', marks: this.marks });
+    this.attachProfile(m, msg.ptoken);
     if (this.S) this.send(m, { t: 'state', state: E.viewFor(this.S, m.id), clocks: this.liveClocks(), running: this.running, phase: this.phase, paused: this.paused ? { by: this.paused.by, name: E.player(this.S, this.paused.by)?.name, at: this.paused.at, max: this.paused.max } : null });
+  }
+  /** Вход по профилю: ник берётся из профиля, статистика копится. */
+  attachProfile(m, ptoken) {
+    if (!ptoken) { if (m.pid && this.phase === 'lobby') { m.pid = null; this.sync(); } return; }
+    DB.bySession(clean(ptoken, 64)).then(pr => {
+      if (!pr) return;
+      m.pid = pr.id; m.av = pr.avatar ? pr.avatar.length : 0;
+      if (this.phase === 'lobby') { m.name = pr.name; if (pr.color && pr.color !== m.color && m.role === 'player') m.color = this.freeColor(pr.color); }
+      this.sync();
+    }).catch(e => console.error('profile', e.message));
   }
   leave(m) {
     m.connected = false; m.ws = null;
@@ -131,8 +143,9 @@ class Room {
     const host = m.id === this.hostId;
     switch (msg.t) {
       case 'profile':
+        if (msg.ptoken !== undefined) return this.attachProfile(m, msg.ptoken);
         if (this.phase !== 'lobby') return;
-        if (msg.name) m.name = clean(msg.name, 16) || m.name;
+        if (msg.name && !m.pid) m.name = clean(msg.name, 16) || m.name;
         if (msg.color && msg.color !== m.color) m.color = this.freeColor(msg.color);
         return this.sync();
       case 'role':
@@ -229,6 +242,7 @@ class Room {
       case 'act': return this.act(m, msg.action);
       case 'admin': {
         if (!host || this.phase !== 'game' || !this.S || this.S.over) return;
+        this.adminUsed = true;   // партия с админкой в статистику не идёт
         if (msg.op === 'coins') {
           const amount = Math.max(-100000, Math.min(100000, msg.amount | 0));
           const r = E.adminGive(this.S, String(msg.id), amount);
@@ -302,8 +316,9 @@ class Room {
     this.S = E.newGame(list.map(p => ({ id: p.id, name: p.name, color: p.color, team: p.team | 0 })), { teams: this.settings.teams, rts: this.settings.rts, turbo: this.settings.turbo || !!process.env.CA_TURBO, zombie: this.settings.zombie || !!process.env.CA_ZOMBIE, mini: this.settings.mini || !!process.env.CA_MINI, cards: process.env.CA_CARDS != null ? +process.env.CA_CARDS : this.settings.cards, chaos: this.settings.chaos || !!process.env.CA_CHAOS, chaosOrder: process.env.CA_CHAOS_ORDER ? process.env.CA_CHAOS_ORDER.split(',') : undefined, cfg: { shrink: this.settings.shrink, ...(process.env.CA_SHRINK_START ? { shrinkStartRound: +process.env.CA_SHRINK_START } : {}), ...(process.env.CA_CHAOS_EVERY ? { chaosEvery: +process.env.CA_CHAOS_EVERY } : {}) } }, crypto.randomInt(1e9));
     this.mode = E.MODES[this.settings.mode]; this.S.mode = this.settings.mode;
     this.replay = { frames: [], log: null };
+    this.adminUsed = false; this.ranked = !list.some(p => p.bot);   // с ботами статистика не считается
     this.clocks = Object.fromEntries(list.map(p => [p.id, this.mode.base]));
-    this.phase = 'game'; this.running = false; this.marks = []; this.clearPause(); this.pauseDone = false; this.clearMusic();
+    this.phase = 'game'; this.running = false; this.marks = []; this.clearPause(); this.pauseDone = false; this.clearMusic(); this.recorded = false;
     this.broadcast({ t: 'marks', marks: [] });
     this.sync();
     for (const m of this.members.values()) m.lastVis = null;
@@ -423,10 +438,22 @@ class Room {
       }, Math.min(this.clocks[cur] * 0.25, process.env.CA_BOT_FAST ? 100 : 700 + Math.random() * 1300));
     }
   }
+  recordStats() {
+    if (!this.ranked || this.adminUsed || this.recorded) return;
+    this.recorded = true;
+    const S = this.S, list = [];
+    for (const p of S.players) {
+      const m = this.members.get(p.id); if (!m || !m.pid) continue;
+      const win = S.teams ? (S.winTeam != null && p.team === S.winTeam) : S.winner === p.id;
+      list.push({ pid: m.pid, win, place: p.place, stats: p.stats || {}, kingKills: p.kills || 0, mvp: !!(S.mvp && S.mvp.owner === p.id), rounds: S.round });
+    }
+    if (list.length) DB.recordGame(list).catch(e => console.error('stats', e.message));
+  }
   finish(ms) {
     this.stopClock(); this.clearPause();
     this.phase = 'over';
     if (this.replay) this.replay.log = this.S.log;
+    this.recordStats();
     setTimeout(() => { this.emit('over', { clocks: this.clocks }); this.sync(); }, ms);
     const w = this.S.winner ? E.player(this.S, this.S.winner) : null;
     const txt = this.S.teams ? (this.S.winTeam != null ? `Победила команда «${E.TEAM_NAMES[this.S.winTeam]}»!` : 'Ничья') : w ? `Победил ${w.name}!` : 'Ничья';
@@ -446,6 +473,7 @@ class Room {
 // ======================= HTTP =======================
 const server = http.createServer((req, res) => {
   const url = new URL(req.url, 'http://x');
+  if (url.pathname.startsWith('/api/p/')) return profileApi(req, res, url);
   if (url.pathname === '/api/new') { const code = newCode(); rooms.set(code, new Room(code)); return json(res, { code }); }
   if (url.pathname === '/api/sounds') {
     let list = []; try { list = fs.readdirSync(path.join(PUB, 'sounds')).filter(f => /\.(mp3|wav|ogg)$/i.test(f)); } catch { /* */ }
@@ -474,7 +502,35 @@ const server = http.createServer((req, res) => {
     res.end(data);
   });
 });
-const json = (res, o) => { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(o)); };
+const json = (res, o, code = 200) => { res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(o)); };
+
+// ======================= ПРОФИЛИ (HTTP) =======================
+const readBody = (req, max = 120000) => new Promise((ok, fail) => { let b = ''; req.on('data', c => { b += c; if (b.length > max) { fail(new Error('big')); req.destroy(); } }); req.on('end', () => { try { ok(b ? JSON.parse(b) : {}); } catch { fail(new Error('json')); } }); req.on('error', fail); });
+const tries = new Map();   // защита от перебора паролей: не больше 10 попыток входа в минуту с адреса
+const tooMany = req => { const ip = (req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim(), now = Date.now(); const a = (tries.get(ip) || []).filter(t => now - t < 60000); a.push(now); tries.set(ip, a); return a.length > 10; };
+const bearer = req => (/^Bearer (\w+)$/.exec(req.headers.authorization || '') || [])[1] || null;
+async function profileApi(req, res, url) {
+  const [, , , what, arg] = url.pathname.split('/');
+  try {
+    if (what === 'top') return json(res, { top: await DB.top(10) });
+    if (what === 'user' && arg) { const p = await DB.publicProfile(arg); return p ? json(res, { profile: p }) : json(res, { err: 'Нет такого игрока' }, 404); }
+    if (what === 'avatar' && arg) {
+      const a = await DB.avatarOf(arg); const m = /^data:(image\/\w+);base64,(.+)$/.exec(a || '');
+      if (!m) { res.writeHead(404); return res.end(); }
+      res.writeHead(200, { 'Content-Type': m[1], 'Cache-Control': 'public, max-age=300' }); return res.end(Buffer.from(m[2], 'base64'));
+    }
+    if (what === 'me') { const p = await DB.me(bearer(req)); return json(res, { profile: p }); }
+    if (req.method !== 'POST') return json(res, { err: 'Нужен POST' }, 405);
+    const body = await readBody(req);
+    if (what === 'register' || what === 'login') {
+      if (tooMany(req)) return json(res, { err: 'Слишком много попыток, подожди минуту' }, 429);
+      return json(res, what === 'register' ? await DB.register(body.name, body.pass) : await DB.login(body.name, body.pass));
+    }
+    if (what === 'logout') { await DB.logout(bearer(req)); return json(res, { ok: true }); }
+    if (what === 'update') return json(res, await DB.updateProfile(bearer(req), body));
+    return json(res, { err: 'Неизвестный запрос' }, 404);
+  } catch (e) { console.error('api', e.message); return json(res, { err: e.message === 'big' ? 'Слишком большой запрос' : 'Ошибка сервера' }, 500); }
+}
 
 // ======================= WEBSOCKET =======================
 const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 4096 });
@@ -501,6 +557,7 @@ setInterval(() => {
   }
 }, 60000);
 
+await DB.initDB(path.join(ROOT, 'data'));
 server.listen(PORT, () => {
   console.log(`\n  ♞  Шахматная арена запущена: http://localhost:${PORT}\n`);
   console.log('  Чтобы друзья зашли из интернета, запусти туннель (см. README.md).\n');

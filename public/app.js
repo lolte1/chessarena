@@ -99,7 +99,7 @@ function go(c) { history.pushState({}, '', '/r/' + c); route(); }
 function route() {
   const m = location.pathname.match(/^\/r\/([A-Za-z0-9]{6})$/);
   if (m) enterRoom(m[1].toUpperCase());
-  else { lobbyVideo(false); $('home').classList.remove('hidden'); $('room').classList.add('hidden'); menuMusic(true); if (ws) { ws.onclose = null; ws.close(); ws = null; } }
+  else { topPanel(false); lobbyVideo(false); $('home').classList.remove('hidden'); $('room').classList.add('hidden'); menuMusic(true); if (ws) { ws.onclose = null; ws.close(); ws = null; } }
 }
 addEventListener('popstate', route);
 
@@ -121,7 +121,7 @@ function askName() {
 }
 function connect() {
   ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws');
-  ws.onopen = () => send({ t: 'join', code, token, name: localStorage.getItem('ca.name'), color: localStorage.getItem('ca.color') });
+  ws.onopen = () => send({ t: 'join', code, token, name: localStorage.getItem('ca.name'), color: localStorage.getItem('ca.color'), ptoken: PROF.token || undefined });
   ws.onmessage = e => onMsg(JSON.parse(e.data));
   ws.onclose = ev => { if (ev.code === 4000) return; toast('Связь потеряна, переподключаюсь…', 'warn'); setTimeout(() => { if (code) connect(); }, 1500); };
 }
@@ -134,7 +134,7 @@ function onMsg(m) {
   switch (m.t) {
     case 'replay': startReplay(m); break;
     case 'welcome': me = m.you; break;
-    case 'room': room = m; normalMusic(!!(m.musicOn && m.phase === 'game')); if (room.phase === 'lobby') { menuMusic(true); if (!S) showLobbyBanner(); } renderPanel(); renderCards(); renderPlayersTab(); break;
+    case 'room': room = m; normalMusic(!!(m.musicOn && m.phase === 'game')); topPanel(m.phase === 'lobby'); if (room.phase === 'lobby') { menuMusic(true); if (!S) showLobbyBanner(); } renderPanel(); renderCards(); renderPlayersTab(); break;
     case 'chatlog': $('chatList').innerHTML = ''; m.items.forEach(i => addChat(i, true)); break;
     case 'chat': addChat(m.item); break;
     case 'emote': showEmote(m.id, m.e); break;
@@ -3411,7 +3411,7 @@ function renderLobby(el) {
       <div class="optrow"><span>Командный режим <small>две команды, союзников бить нельзя</small></span><input type="checkbox" id="optTeams" ${room.settings.teams ? 'checked' : ''} ${host ? '' : 'disabled'} style="accent-color:var(--green);width:18px;height:18px"></div>
       <div class="optrow"><span>RTS <small>туман войны до ${E.CFG.fogLiftRound} круга, только с командами</small></span><input type="checkbox" id="optRts" ${room.settings.rts ? 'checked' : ''} ${host ? '' : 'disabled'} style="accent-color:var(--green);width:18px;height:18px"></div>
       <div class="optrow"><span>Максимум игроков</span><select id="optMax" ${host ? '' : 'disabled'}>${Array.from({ length: 11 }, (_, i) => i + 2).map(n => `<option ${room.settings.maxPlayers === n ? 'selected' : ''}>${n}</option>`).join('')}</select></div></div>
-    <div class="sect"><h4>Игроки · ${players.length}/${room.settings.maxPlayers}${room.settings.teams && host ? '<button class="btn gray sm" id="btnShuffle" style="float:right;margin-top:-6px">Перемешать</button>' : ''}</h4>${room.settings.teams ? teamLobby(players, host) : ''}<div class="plist" ${room.settings.teams ? 'style="display:none"' : ''}>${players.map(m => `<div class="pl ${m.connected ? '' : 'off'}"><span class="sw" style="background:#3a3835">${pieceSVG('king', m.color)}</span><span class="n">${esc(m.name)}${m.id === room.hostId ? `<i title="Хозяин">${ICON.crown}</i>` : ''}${m.bot ? '<small>бот</small>' : ''}${m.id === me ? '<small>(ты)</small>' : ''}</span>${host && m.id !== me ? `<button class="x" data-kick="${m.id}" title="Убрать">×</button>` : ''}</div>`).join('')}</div>
+    <div class="sect"><h4>Игроки · ${players.length}/${room.settings.maxPlayers}${room.settings.teams && host ? '<button class="btn gray sm" id="btnShuffle" style="float:right;margin-top:-6px">Перемешать</button>' : ''}</h4>${room.settings.teams ? teamLobby(players, host) : ''}<div class="plist" ${room.settings.teams ? 'style="display:none"' : ''}>${players.map(m => `<div class="pl ${m.connected ? '' : 'off'}"><span class="sw" style="background:#3a3835">${m.pid && m.av ? `<img class="pav" src="/api/p/avatar/${m.pid}?v=${m.av}" alt="">` : pieceSVG('king', m.color)}</span><span class="n${m.pid ? ' plink' : ''}" ${m.pid ? `data-prof="${m.pid}"` : ''}>${esc(m.name)}${m.id === room.hostId ? `<i title="Хозяин">${ICON.crown}</i>` : ''}${m.bot ? '<small>бот</small>' : ''}${m.id === me ? '<small>(ты)</small>' : ''}</span>${host && m.id !== me ? `<button class="x" data-kick="${m.id}" title="Убрать">×</button>` : ''}</div>`).join('')}</div>
       ${host ? `<button class="btn gray sm" id="btnBot" style="margin-top:10px" ${players.length >= room.settings.maxPlayers ? 'disabled' : ''}><span style="width:16px;height:16px;display:inline-block">${ICON.bot}</span>Добавить бота</button>` : ''}
       ${specs.length ? `<p style="color:var(--muted);font-size:13px;margin:10px 0 0">Зрители: ${specs.map(m => esc(m.name)).join(', ')}</p>` : ''}</div>
     ${mm ? `<div class="sect"><h4>Ты</h4><div class="field" style="margin:0"><input id="myNick" maxlength="16" value="${esc(mm.name)}"></div>
@@ -3433,6 +3433,7 @@ function renderLobby(el) {
   el.querySelectorAll('[data-team]').forEach(b => b.onclick = () => send({ t: 'team', team: +b.dataset.team, id: b.dataset.who || undefined }));
   if ($('optMax')) $('optMax').onchange = e => send({ t: 'settings', maxPlayers: +e.target.value });
   el.querySelectorAll('[data-kick]').forEach(b => b.onclick = () => send({ t: 'kick', id: b.dataset.kick }));
+  el.querySelectorAll('[data-prof]').forEach(b => b.onclick = () => openProfile(b.dataset.prof));
   if ($('btnBot')) $('btnBot').onclick = () => send({ t: 'add_bot' });
   if ($('btnStart')) $('btnStart').onclick = () => send({ t: 'start' });
   if ($('myNick')) $('myNick').onchange = e => { const n = e.target.value.trim(); if (n) { localStorage.setItem('ca.name', n); send({ t: 'profile', name: n }); } };
@@ -3442,7 +3443,7 @@ function renderLobby(el) {
 }
 function teamLobby(players, host) {
   return `<div class="tcols">${[0, 1].map(t => `<div class="tcol t${t}"><div class="th">${E.TEAM_NAMES[t]} · ${players.filter(m => (m.team | 0) === t).length}${players.find(m => m.id === me && (m.team | 0) !== t) ? `<button class="btn gray sm" data-team="${t}">Перейти</button>` : ''}</div>
-    ${players.filter(m => (m.team | 0) === t).map(m => `<div class="pl ${m.connected ? '' : 'off'}"><span class="sw" style="background:#3a3835">${pieceSVG('king', m.color)}</span><span class="n">${esc(m.name)}${m.id === room.hostId ? `<i title="Хозяин">${ICON.crown}</i>` : ''}${m.bot ? '<small>бот</small>' : ''}${m.id === me ? '<small>(ты)</small>' : ''}</span>${host && m.id !== me ? `<button class="x" data-team="${1 - t}" data-who="${m.id}" title="В другую команду">⇄</button><button class="x" data-kick="${m.id}" title="Убрать">×</button>` : ''}</div>`).join('')}</div>`).join('')}</div>`;
+    ${players.filter(m => (m.team | 0) === t).map(m => `<div class="pl ${m.connected ? '' : 'off'}"><span class="sw" style="background:#3a3835">${m.pid && m.av ? `<img class="pav" src="/api/p/avatar/${m.pid}?v=${m.av}" alt="">` : pieceSVG('king', m.color)}</span><span class="n${m.pid ? ' plink' : ''}" ${m.pid ? `data-prof="${m.pid}"` : ''}>${esc(m.name)}${m.id === room.hostId ? `<i title="Хозяин">${ICON.crown}</i>` : ''}${m.bot ? '<small>бот</small>' : ''}${m.id === me ? '<small>(ты)</small>' : ''}</span>${host && m.id !== me ? `<button class="x" data-team="${1 - t}" data-who="${m.id}" title="В другую команду">⇄</button><button class="x" data-kick="${m.id}" title="Убрать">×</button>` : ''}</div>`).join('')}</div>`).join('')}</div>`;
 }
 function showLobbyBanner() {
   if (S || !room) return;
@@ -3520,6 +3521,93 @@ function toast(text, kind = '') {
 function modal(html) { $('mbox').innerHTML = html; $('modal').classList.remove('hidden'); }
 function closeModal() { $('modal').classList.add('hidden'); }
 function renderAll() { renderPanel(); renderCards(); renderPlayersTab(); }
+// ======================= ПРОФИЛИ =======================
+const PROF = { token: localStorage.getItem('ca.ptoken') || null, me: null };
+const papi = async (what, body) => {
+  const r = await fetch('/api/p/' + what, { method: body ? 'POST' : 'GET', headers: { 'Content-Type': 'application/json', ...(PROF.token ? { Authorization: 'Bearer ' + PROF.token } : {}) }, body: body ? JSON.stringify(body) : undefined });
+  try { return await r.json(); } catch { return { err: 'Сервер не ответил' }; }
+};
+const avatarHTML = (p, cls = 'pav') => p && p.avatar ? `<img class="${cls}" src="/api/p/avatar/${p.id}?v=${p.avv || 1}" alt="">` : `<span class="${cls} nopav">${pieceSVG('king', p && p.color || '#ddd')}</span>`;
+function profBtn() {
+  const b = $('btnProfile'); if (!b) return;
+  b.innerHTML = PROF.me ? `${avatarHTML(PROF.me, 'pavs')}<span>${esc(PROF.me.name)}</span>` : 'Войти';
+  b.onclick = () => PROF.me ? openProfile(PROF.me.id) : openLogin();
+}
+async function initProfile() {
+  profBtn();
+  if (!PROF.token) return;
+  const r = await papi('me');
+  if (r.profile) { PROF.me = r.profile; PROF.me.avv = Date.now(); } else { PROF.token = null; localStorage.removeItem('ca.ptoken'); }
+  profBtn();
+}
+function setSession(token, profile) {
+  PROF.token = token; PROF.me = profile; if (profile) profile.avv = Date.now();
+  if (token) localStorage.setItem('ca.ptoken', token); else localStorage.removeItem('ca.ptoken');
+  profBtn(); send({ t: 'profile', ptoken: token || null }); loadTop();
+}
+function openLogin(tab = 'login') {
+  modal(`<div class="mhead"><h2>Профиль</h2><p>Необязательно: с профилем копится статистика и можно попасть в топ</p></div>
+    <div class="mbody"><div class="otabs" style="margin:0 0 12px"><button class="otab ${tab === 'login' ? 'on' : ''}" data-lt="login">Вход</button><button class="otab ${tab === 'register' ? 'on' : ''}" data-lt="register">Регистрация</button></div>
+    <form id="loginForm" class="lform"><input id="lfName" maxlength="16" placeholder="Ник" autocomplete="username" required><input id="lfPass" type="password" placeholder="Пароль" autocomplete="${tab === 'login' ? 'current-password' : 'new-password'}" required>${tab === 'register' ? '<small>Ник — 2–16 символов, пароль — от 4 символов. Восстановить пароль нельзя, запомни его.</small>' : ''}<div class="lerr" id="lfErr"></div>
+    <button class="btn green" type="submit">${tab === 'login' ? 'Войти' : 'Создать профиль'}</button></form></div>
+    <div class="mfoot"><button class="btn gray" id="lfClose">Закрыть</button></div>`);
+  document.querySelectorAll('[data-lt]').forEach(b => b.onclick = () => openLogin(b.dataset.lt));
+  $('lfClose').onclick = closeModal;
+  $('lfName').value = localStorage.getItem('ca.name') || ''; $('lfName').focus();
+  $('loginForm').onsubmit = async ev => {
+    ev.preventDefault();
+    const r = await papi(tab, { name: $('lfName').value, pass: $('lfPass').value });
+    if (r.err) { $('lfErr').textContent = r.err; return; }
+    setSession(r.token, r.profile); localStorage.setItem('ca.name', r.profile.name); closeModal(); toast(`Привет, ${r.profile.name}!`);
+  };
+}
+const STAT_ROWS = [['games', 'Партий'], ['wins', 'Побед'], ['podiums', 'В тройке'], ['captures', 'Взятий'], ['kingKills', 'Королей взято'], ['lost', 'Потерь'], ['earned', 'Заработано'], ['bought', 'Куплено фигур'], ['built', 'Пешек'], ['cards', 'Карт сыграно'], ['launched', 'Залпов'], ['brill', 'Ходов !!'], ['mvp', 'Фигура партии'], ['rounds', 'Кругов сыграно']];
+async function openProfile(id) {
+  const r = id === PROF.me?.id ? { profile: (await papi('me')).profile } : await papi('user/' + id);
+  const p = r.profile; if (!p) return toast(r.err || 'Профиль не найден', 'err');
+  const mine = PROF.me && p.id === PROF.me.id; if (mine) { p.avv = PROF.me.avv; PROF.me = { ...PROF.me, ...p }; }
+  const st = p.stats, wr = st.games ? Math.round(st.wins / st.games * 100) : 0;
+  modal(`<div class="mhead prof"><div class="pbig">${avatarHTML(p, 'pavb')}</div><h2>${esc(p.name)}</h2><p>${st.games ? `${st.wins} ${ru(st.wins, 'победа', 'победы', 'побед')} из ${st.games} · ${wr}%` : 'Ещё нет сыгранных партий'}</p></div>
+    <div class="mbody"><div class="pstats">${STAT_ROWS.map(([k, n]) => `<div><b>${st[k] || 0}</b><span>${n}</span></div>`).join('')}</div>
+    <p class="stnote">Считаются партии без ботов и без админ-панели.</p>
+    ${mine ? `<div class="pedit"><label class="btn gray sm">Сменить аватар<input type="file" id="pfAv" accept="image/*" hidden></label>${p.avatar ? '<button class="btn gray sm" id="pfAvDel">Убрать аватар</button>' : ''}<button class="btn gray sm" id="pfOut">Выйти</button></div>` : ''}</div>
+    <div class="mfoot"><button class="btn gray" id="pfClose">Закрыть</button></div>`);
+  $('pfClose').onclick = closeModal;
+  if (!mine) return;
+  $('pfOut').onclick = async () => { await papi('logout', {}); setSession(null, null); closeModal(); toast('Ты вышел из профиля'); };
+  if ($('pfAvDel')) $('pfAvDel').onclick = async () => { const r2 = await papi('update', { avatar: null }); if (r2.profile) { setSession(PROF.token, r2.profile); openProfile(p.id); } };
+  $('pfAv').onchange = async e => {
+    const f = e.target.files[0]; if (!f) return;
+    const img = new Image(); img.src = URL.createObjectURL(f); await img.decode().catch(() => null);
+    if (!img.width) return toast('Не получилось открыть картинку', 'err');
+    const c = document.createElement('canvas'); c.width = c.height = 160; const g = c.getContext('2d'), k = Math.max(160 / img.width, 160 / img.height);
+    g.drawImage(img, (160 - img.width * k) / 2, (160 - img.height * k) / 2, img.width * k, img.height * k);
+    let url = c.toDataURL('image/webp', 0.85); if (!url.startsWith('data:image/webp')) url = c.toDataURL('image/jpeg', 0.85);
+    const r2 = await papi('update', { avatar: url });
+    if (r2.err) return toast(r2.err, 'err');
+    setSession(PROF.token, r2.profile); openProfile(p.id);
+  };
+}
+// топ игроков слева в лобби
+function placeTopPanel() {   // слева от доски, а если места нет — поверх её левого края (там размытый фон видео)
+  const el = $('topPanel'), b = $('board'); if (!el || !b) return;
+  const r = b.getBoundingClientRect(), w = 180;
+  el.style.width = w + 'px'; el.style.top = Math.max(60, r.top + 10) + 'px';
+  el.style.left = (r.left - w - 16 >= 8 ? r.left - w - 16 : r.left + 10) + 'px';
+}
+addEventListener('resize', () => setTimeout(placeTopPanel, 60));
+let topTimer = null;
+async function loadTop() {
+  const r = await papi('top'); const el = $('topPanel'); if (!el || !r.top) return;
+  el.innerHTML = `<h4>Топ игроков</h4>${r.top.length ? r.top.map((p, i) => `<div class="trow ${PROF.me && p.id === PROF.me.id ? 'me' : ''}" data-prof="${p.id}"><span class="tn">${i + 1}</span>${avatarHTML(p, 'pavs')}<span class="tnm">${esc(p.name)}</span><b>${p.stats.wins}</b></div>`).join('') : '<p class="tempty">Пока пусто — сыграй партию без ботов, войдя в профиль</p>'}<small>по числу побед</small>`;
+  el.querySelectorAll('[data-prof]').forEach(b => b.onclick = () => openProfile(b.dataset.prof));
+}
+function topPanel(show) {
+  let el = $('topPanel');
+  if (show && !el) { el = document.createElement('div'); el.id = 'topPanel'; document.body.appendChild(el); loadTop(); clearInterval(topTimer); topTimer = setInterval(loadTop, 30000); }
+  if (show) placeTopPanel();
+  if (!show && el) { el.remove(); clearInterval(topTimer); }
+}
 /** Во время фонового повтора панели показывают итог партии, а доска — повтор. */
 function finalUI(fn) { const k = S; RP.inFinal = true; S = RP.saved.S; try { fn(); } finally { S = k; if (RP) RP.inFinal = false; } }
 
@@ -3572,11 +3660,12 @@ function renderRules() {
 
 // ======================= ВЕРСИЯ =======================
 // Меняй при каждом обновлении: номер и три слова о главном.
-const VERSION = { n: 52, note: 'кусты: упор и взгляд раскрывают' };
+const VERSION = { n: 53, note: 'профили, статистика, топ' };
 $('ver').textContent = `version ${VERSION.n}: ${VERSION.note}`;
 
 // ======================= СТАРТ =======================
 initTop();
+initProfile();
 fillIcons(document.body);
 Promise.all([loadPieces(), initSound()]).then(() => { initHome(); renderRules(); route(); });
 requestAnimationFrame(fxLoop);

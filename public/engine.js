@@ -939,7 +939,7 @@ export const CARDS = {
   shield: { r: 2, name: 'Щит Рейнхардта', img: 'shield', t: 'nearOwn', text: 'Барьер из 3 клеток на 2 круга: не пройти, ракеты упираются' },
   pack: { r: 3, name: 'Стая', img: 'pack', t: 'none', text: 'Два волка охраняют короля и кусают врагов рядом; король меняется с ними местами' },
   pacman: { r: 3, name: 'Пакман', img: 'pacman', t: 'row', text: 'Проезжает по ряду и съедает чужие фермы, стены и ящики' },
-  hole: { r: 3, name: 'Чёрная дыра', img: 'blackhole', t: 'any', text: 'Зона 5×5 на 2 круга: всё тянет к центру, центр проваливается' },
+  midas: { r: 3, name: 'Мидас', img: 'midas', t: 'midas', text: 'Вражеский конь или пешка вплотную к твоей ладье или ферзю превращается в золото: фигура исчезает, тебе — её двойная цена' },
   impostor: { r: 3, name: 'Импостор', img: 'impostor', t: 'impostor', text: 'Вражеская фигура (не король и не ферзь) в радиусе 3 от короля становится твоей' },
   thor: { r: 3, name: 'Молот Тора', img: 'thor', t: 'thor', text: 'Молния по линии от короля на 6 клеток: постройки разрушены, фигуры оглушены' },
   timestop: { r: 4, name: 'Остановка времени', img: 'timestop', t: 'none', text: 'Ещё один ход, но только на стройку (фигуры не ходят); круг считается за один' },
@@ -1023,6 +1023,7 @@ export function cardTargets(S, id, key, first) {
     case 'roll': return k ? all((x, y) => cheb([k.x, k.y], [x, y]) === 2 && openCell(S, x, y, id)) : [];
     case 'portal': return all((x, y) => openCell(S, x, y, id) && !(first && first[0] === x && first[1] === y));
     case 'ownPiece': return mine.filter(o => [1, 2, 3, 5].includes(o.kind) && !o.clone && DIR8.some(([dx, dy]) => openCell(S, o.x + dx, o.y + dy, id))).map(o => [o.x, o.y]);
+    case 'midas': { const big = mine.filter(o => o.kind === 3 || o.kind === 4); return S.pieces.filter(o => hostile(S, o.owner, id) && (o.kind === 1 || o.kind === 5) && big.some(b => cheb([b.x, b.y], [o.x, o.y]) === 1)).map(o => [o.x, o.y]); }
     case 'impostor': return k ? S.pieces.filter(o => hostile(S, o.owner, id) && o.kind !== 0 && o.kind !== 4 && cheb([o.x, o.y], [k.x, k.y]) <= 3).map(o => [o.x, o.y]) : [];
     case 'enemyLine': {
       const res = new Map();
@@ -1171,7 +1172,13 @@ export function playCard(S, id, a) {
       for (const [X, Y, what, cid] of eaten) { if (what === 'crate') S.drops = S.drops.filter(o => o.id !== cid); else capture(S, X, Y, p, ev, false); }
       break;
     }
-    case 'hole': { const h = { id: S.nid++, owner: id, x, y, until: S.round + S.cfg.holeRounds }; S.holes.push(h); ev.push({ type: 'hole', hole: { ...h } }); break; }
+    case 'midas': {
+      const t = pieceAt(S, x, y), gold = S.cfg.buy[t.kind] * 2, src = S.pieces.filter(o => o.owner === id && (o.kind === 3 || o.kind === 4)).find(b => cheb([b.x, b.y], [x, y]) === 1);
+      S.pieces = S.pieces.filter(o => o !== t); const pl = player(S, t.owner); if (pl) pl.stats.lost++;
+      p.blocks += gold; p.stats.earned += gold;
+      ev.push({ type: 'midas', id, piece: t.id, kind: t.kind, owner: t.owner, x, y, src: src ? [src.x, src.y] : null, gold, blocks: p.blocks });
+      break;
+    }
     case 'impostor': {
       const t = pieceAt(S, x, y), prev = t.owner; t.owner = id; t.tm = []; ev.push({ type: 'impostor', id, piece: t.id, x, y, prev, kind: t.kind });
       checkWin(S, ev); break;
@@ -2122,7 +2129,7 @@ export function eventDuration(e) {
     case 'flash': return 900; case 'smoke': return 700; case 'qblock': return 5600; case 'hook': return 900; case 'coinflip': return 1900;
     case 'roll': return 650; case 'fus': return 900; case 'portal': return 700; case 'portal_jump': return 600; case 'clone': return 650; case 'shield': return 800;
     case 'pack': return 1100; case 'pacman': return 1600; case 'hole': return 1200; case 'hole_pull': return 700; case 'hole_end': return 900;
-    case 'impostor': return 2300; case 'thor': return 1500; case 'timestop': return 1600; case 'timestop_turn': return 200; case 'timestop_end': return 900;
+    case 'impostor': return 2300; case 'midas': return 1500; case 'thor': return 1500; case 'timestop': return 1600; case 'timestop_turn': return 200; case 'timestop_end': return 900;
     case 'snap': return 2600; case 'creeper_hiss': return 900; case 'creeper_boom': return 900; case 'pea_shot': return 650; case 'wolf_attack': return 500;
     case 'clone_poof': return 400; case 'smoke_end': return 200; case 'portal_end': return 200; case 'shield_end': return 300;
     case 'bear_flee': return 300;

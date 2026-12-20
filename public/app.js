@@ -2180,12 +2180,19 @@ function renderHand() {
   h.innerHTML = cards.map((k, i) => `<div class="hslot${cardAim && cardAim.idx === i ? ' aim' : ''}" data-i="${i}" style="top:${i * step}px;z-index:${i + 1};width:${cw}px;height:${ch}px">${gameCardHTML(k)}</div>`).join('');
   h.style.height = (cards.length ? (cards.length - 1) * step + ch : 0) + 'px';
   h.classList.toggle('dim', !act); h.classList.toggle('hidden', !cards.length);
-  h.querySelectorAll('.hslot').forEach(sl => {
-    sl.onmouseenter = () => csnd('card-hover', 0.35);
+  const layout = hov => h.querySelectorAll('.hslot').forEach((sl, i) => {
+    if (hov == null) { sl.style.top = i * step + 'px'; sl.classList.remove('hov', 'squeeze'); return; }
+    const small = Math.min(step, ch * 0.16);   // остальные съезжаются в стопку
+    const top = i < hov ? i * small : i === hov ? hov * small : hov * small + ch * 1.08 + (i - hov - 1) * small;
+    sl.style.top = top + 'px'; sl.classList.toggle('hov', i === hov); sl.classList.toggle('squeeze', i !== hov);
+  });
+  h.onmouseleave = () => layout(null);
+  h.querySelectorAll('.hslot').forEach((sl, i) => {
+    sl.onmouseenter = () => { csnd('card-hover', 0.35); layout(i); };
     sl.onclick = e => { e.stopPropagation(); useCard(+sl.dataset.i, sl); };
   });
 }
-const AIM_HINT = { kingAdj: 'Выбери клетку рядом с королём', nearOwn: 'Выбери клетку рядом со своей фигурой', any: 'Выбери клетку', row: 'Выбери ряд — Пакман проедет по нему', roll: 'Куда прыгнет король?', portal: 'Выбери клетку первого портала', ownPiece: 'Выбери свою фигуру', impostor: 'Выбери вражескую фигуру рядом с королём', enemyLine: 'Выбери врага на прямой от своей фигуры', thor: 'Выбери направление удара молнии' };
+const AIM_HINT = { kingAdj: 'Выбери клетку рядом с королём', nearOwn: 'Выбери клетку рядом со своей фигурой', any: 'Выбери клетку', row: 'Выбери ряд — Пакман проедет по нему', roll: 'Куда прыгнет король?', portal: 'Выбери клетку первого портала', ownPiece: 'Выбери свою фигуру', impostor: 'Выбери вражескую фигуру рядом с королём', midas: 'Выбери вражеского коня или пешку рядом со своей ладьёй или ферзём', enemyLine: 'Выбери врага на прямой от своей фигуры', thor: 'Выбери направление удара молнии' };
 function useCard(i, el) {
   if (cardAim && cardAim.idx === i) { cancelCardAim(); return; }
   if (!canAct()) { toast('Карты — только в свой ход', 'warn'); el.animate([{ translate: '0 0' }, { translate: '6px 0' }, { translate: '-6px 0' }, { translate: '0 0' }], { duration: 250 }); return; }
@@ -2408,6 +2415,13 @@ const CARD_FX = {
   hole(e) { (S.holes ||= []).push(e.hole); renderChaos(); csnd('blackhole', 0.8); if (!calm) shake(1); },
   hole_pull(e) { csnd('blackhole', 0.45); for (const p of e.pulls) { if (pcs.get(p.id)) slidePiece(p.id, p.from, p.to, 500); const o = mns.get(p.id); if (o) { updMonster(o, { x: p.to[0], y: p.to[1] }); } } },
   hole_end(e) { S.holes = (S.holes || []).filter(o => o.id !== e.hole); S.cells[e.y * N + e.x] = 0; const el = sqEl(e.x, e.y); if (el) el.classList.add('void'); renderChaos(); csnd('blackhole-fall', 0.9); burst(...center(e.x, e.y), '#222', 22, 3); if (!calm) shake(1.5); },
+  midas(e) {
+    const o = pcs.get(e.piece); csnd('qblock-coin', 0.9);
+    if (e.src) { const ln = lineFx(e.src, [e.x, e.y], 'goldray'); ln.animate([{ opacity: 0 }, { opacity: 1, offset: 0.3 }, { opacity: 0 }], { duration: 700, fill: 'forwards' }).finished.then(() => ln.remove()); }
+    if (o) { pcs.delete(e.piece); o.el.classList.add('golden'); o.el.animate([{ transform: T(e.x, e.y) }, { transform: T(e.x, e.y) + ' scale(1.15)', offset: 0.6 }, { transform: T(e.x, e.y) + ' scale(.2) translateY(-60%)', opacity: 0 }], { duration: 1300, easing: 'ease-in', fill: 'forwards' }).finished.then(() => o.el.remove()); }
+    S.pieces = S.pieces.filter(q => q.id !== e.piece);
+    setTimeout(() => { burst(...center(e.x, e.y), '#ffd34d', 30, 3.6, { star: true }); floatText(e.x, e.y - 0.7, `Золото! +${e.gold}${ic('brick')}`, '#ffd34d', 0.9); bumpBlocks(e.id, e.blocks); csnd('qblock-coin', 0.7); }, 800);
+  },
   impostor(e) {
     csnd('impostor', 0.9);
     const ov = document.createElement('div'); ov.className = 'impfx'; const p = E.player(S, e.id);
@@ -3259,7 +3273,7 @@ function renderRules() {
 
 // ======================= ВЕРСИЯ =======================
 // Меняй при каждом обновлении: номер и три слова о главном.
-const VERSION = { n: 37, note: 'продажа, крупные карты, стартовые карты без повторов' };
+const VERSION = { n: 38, note: 'Мидас, волки, карты в руке' };
 $('ver').textContent = `version ${VERSION.n}: ${VERSION.note}`;
 
 // ======================= СТАРТ =======================

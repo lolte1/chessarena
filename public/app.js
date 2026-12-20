@@ -48,16 +48,20 @@ function initTop() {
   $('chkVoices').onchange = e => setNoVoices(!e.target.checked);
   // АСМР мыло: видео в углу, со звуком после первого клика (браузер не даёт звук до него)
   const soapOn = () => localStorage.getItem('ca.soap') !== '0';
-  const soapVol = () => { const v = $('soapVid'); if (v) { const s2 = soundState(); v.volume = Math.min(1, 0.5 * s2.vol); v.muted = s2.muted || !soapUnlocked; } };
+  const SOAP = [['soapVid', '/soap.mp4'], ['carpetVid', '/carpet.mp4']];
+  const soapVol = () => { const s2 = soundState(); for (const [id] of SOAP) { const v = $(id); if (v) { v.volume = Math.min(1, 0.5 * s2.vol); v.muted = s2.muted || !soapUnlocked; } } };
   let soapUnlocked = false;
   const soap = on => {
-    let v = $('soapVid');
-    if (on && !v) { v = document.createElement('video'); v.id = 'soapVid'; v.src = '/soap.mp4'; Object.assign(v, { autoplay: true, loop: true, muted: true, playsInline: true, preload: 'auto', disablePictureInPicture: true }); document.body.appendChild(v); soapVol(); v.play().catch(() => { }); }
-    if (!on && v) v.remove();
+    for (const [id, src] of SOAP) {
+      let v = $(id);
+      if (on && !v) { v = document.createElement('video'); v.id = id; v.className = 'asmrvid'; v.src = src; Object.assign(v, { autoplay: true, loop: true, muted: true, playsInline: true, preload: 'auto', disablePictureInPicture: true }); document.body.appendChild(v); v.play().catch(() => { }); }
+      if (!on && v) v.remove();
+    }
+    soapVol();
   };
   $('chkSoap').checked = soapOn(); soap(soapOn());
   $('chkSoap').onchange = e => { localStorage.setItem('ca.soap', e.target.checked ? '1' : '0'); soap(e.target.checked); };
-  addEventListener('pointerdown', () => { if (!soapUnlocked) { soapUnlocked = true; soapVol(); $('soapVid')?.play().catch(() => { }); } }, { capture: true });
+  addEventListener('pointerdown', () => { if (!soapUnlocked) { soapUnlocked = true; soapVol(); for (const [id] of SOAP) $(id)?.play().catch(() => { }); } }, { capture: true });
   setInterval(soapVol, 500);
   $('chkAmb').checked = st.ambOn; $('chkAmb').onchange = e => setAmbient(e.target.checked);
   $('chkCalm').checked = calm; $('chkCalm').onchange = e => { calm = e.target.checked; localStorage.setItem('ca.calm', calm ? '1' : '0'); document.body.classList.toggle('calm', calm); };
@@ -3526,7 +3530,7 @@ function renderRules() {
 
 // ======================= ВЕРСИЯ =======================
 // Меняй при каждом обновлении: номер и три слова о главном.
-const VERSION = { n: 45, note: 'повтор партии и статистика' };
+const VERSION = { n: 46, note: 'второе АСМР-видео' };
 $('ver').textContent = `version ${VERSION.n}: ${VERSION.note}`;
 
 // ======================= СТАРТ =======================

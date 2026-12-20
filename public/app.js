@@ -2999,7 +2999,7 @@ function renderPanel() {
     <div class="coach"><div class="ava">${pieceSVG('knight', '#ffffff')}</div><div class="bub">${coach}</div></div>
     ${acts}`;
   $('moveList').innerHTML = moveRows();
-  $('gameNav').innerHTML = `<div class="navbar">${p && p.alive && !S.over ? `<button class="btn gray emobtn" id="emoteBtn" title="Эмоция над твоим королём (раз в 20 с)"><img src="/emotes/e6.png" alt="">Эмоции</button>` : p ? '' : '<span class="stat">Зритель</span>'}<span class="sp"></span>${p && p.alive && !S.over ? '<button class="btn gray" id="btnResign">' + ICON.flag.replace('<svg', '<svg width="14" height="14"') + ' Сдаться</button>' : ''}${p && p.alive && !S.over ? '<button class="btn gray" id="btnSell" title="Продать фигуру или постройку рядом с королём за 50% цены (до 2 за ход, ход не тратится)">💰 Продать</button>' : ''}${p && p.alive && !S.over ? '<button class="btn gray" id="btnPause" title="Попросить перерыв (остальные игроки должны согласиться)">⏸ Перерыв</button>' : ''}${!S.over && room.hostId === me ? '<button class="btn gray" id="btnAdmin">Админ</button>' : ''}${S.over && room.hostId === me ? '<button class="btn green sm" id="btnRe">Реванш</button>' : ''}</div>`;
+  $('gameNav').innerHTML = `<div class="navbar">${p && p.alive && !S.over ? `<button class="btn gray emobtn" id="emoteBtn" title="Эмоция над твоим королём (раз в 20 с)"><img src="/emotes/e6.png" alt="">Эмоции</button>` : p ? '' : '<span class="stat">Зритель</span>'}<span class="sp"></span>${p && p.alive && !S.over ? '<button class="btn gray" id="btnResign">' + ICON.flag.replace('<svg', '<svg width="14" height="14"') + ' Сдаться</button>' : ''}${p && p.alive && !S.over ? '<button class="btn gray" id="btnSell" title="Продать фигуру или постройку рядом с королём за 50% цены (до 2 за ход, ход не тратится)"><img class="bico" src="/pieces/sell.png" alt="">Продать</button>' : ''}${p && p.alive && !S.over ? '<button class="btn gray" id="btnPause" title="Попросить перерыв (остальные игроки должны согласиться)">'+'<svg width="14" height="14" viewBox="0 0 14 14" fill="currentColor"><rect x="2.5" y="2" width="3" height="10" rx="1"/><rect x="8.5" y="2" width="3" height="10" rx="1"/></svg> Перерыв</button>' : ''}${!S.over && room.hostId === me ? '<button class="btn gray" id="btnAdmin">Админ</button>' : ''}${S.over && room.hostId === me ? '<button class="btn green sm" id="btnRe">Реванш</button>' : ''}</div>`;
   if ($('emoteBtn')) { $('emoteBtn').onclick = e => { e.stopPropagation(); openEmotes(); }; $('emoteBtn').onpointerdown = e => e.stopPropagation(); updEmoteBtn(); }
   el.querySelectorAll('[data-buy]').forEach(b => b.onpointerdown = e => shopDrag(e, b, 'buy', +b.dataset.buy, () => toggleBuy(+b.dataset.buy)));
   el.querySelectorAll('.shopbtn[data-buy], .act[data-a]').forEach(b => {
@@ -3356,7 +3356,7 @@ function renderRules() {
 
 // ======================= ВЕРСИЯ =======================
 // Меняй при каждом обновлении: номер и три слова о главном.
-const VERSION = { n: 40, note: 'Чинук' };
+const VERSION = { n: 41, note: 'кнопки продать/перерыв' };
 $('ver').textContent = `version ${VERSION.n}: ${VERSION.note}`;
 
 // ======================= СТАРТ =======================

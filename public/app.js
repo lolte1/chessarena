@@ -38,14 +38,27 @@ if (!token) { token = Math.random().toString(36).slice(2) + Math.random().toStri
 // ======================= ВЕРХ: ЗВУК =======================
 function initTop() {
   const st = soundState();
-  $('vol').value = st.vol; $('chkMusic').checked = st.musicOn; $('chkVoices').checked = st.noVoices;
+  $('vol').value = st.vol; $('chkMusic').checked = st.musicOn; $('chkVoices').checked = !st.noVoices;
   const btn = $('btnSound');
   const upd = () => { btn.innerHTML = soundState().muted ? ICON.mute : ICON.sound; };
   upd();
   btn.onclick = () => { setMuted(!soundState().muted); upd(); };
   $('vol').oninput = e => setVolume(+e.target.value);
   $('chkMusic').onchange = e => setMusic(e.target.checked);
-  $('chkVoices').onchange = e => setNoVoices(e.target.checked);
+  $('chkVoices').onchange = e => setNoVoices(!e.target.checked);
+  // АСМР мыло: видео в углу, со звуком после первого клика (браузер не даёт звук до него)
+  const soapOn = () => localStorage.getItem('ca.soap') !== '0';
+  const soapVol = () => { const v = $('soapVid'); if (v) { const s2 = soundState(); v.volume = Math.min(1, 0.5 * s2.vol); v.muted = s2.muted || !soapUnlocked; } };
+  let soapUnlocked = false;
+  const soap = on => {
+    let v = $('soapVid');
+    if (on && !v) { v = document.createElement('video'); v.id = 'soapVid'; v.src = '/soap.mp4'; Object.assign(v, { autoplay: true, loop: true, muted: true, playsInline: true, preload: 'auto', disablePictureInPicture: true }); document.body.appendChild(v); soapVol(); v.play().catch(() => { }); }
+    if (!on && v) v.remove();
+  };
+  $('chkSoap').checked = soapOn(); soap(soapOn());
+  $('chkSoap').onchange = e => { localStorage.setItem('ca.soap', e.target.checked ? '1' : '0'); soap(e.target.checked); };
+  addEventListener('pointerdown', () => { if (!soapUnlocked) { soapUnlocked = true; soapVol(); $('soapVid')?.play().catch(() => { }); } }, { capture: true });
+  setInterval(soapVol, 500);
   $('chkAmb').checked = st.ambOn; $('chkAmb').onchange = e => setAmbient(e.target.checked);
   $('chkCalm').checked = calm; $('chkCalm').onchange = e => { calm = e.target.checked; localStorage.setItem('ca.calm', calm ? '1' : '0'); document.body.classList.toggle('calm', calm); };
   document.body.classList.toggle('calm', calm);
@@ -1974,9 +1987,9 @@ function renderChaos() {
   for (const m of S.monsters || []) { const t = m.target != null && pcs.get(m.target); if (t) t.el.classList.add('hunted', m.kind === 'scp' ? 'byscp' : m.kind === 'bear' ? 'bybear' : 'bysnail'); }
   // вертолёт
   loopSound('heli-rotor', !!S.heli && !S.over, 0.55);
-  loopSound('chinook-loop', !!S.chinook && !S.over, 0.7);
+  loopSound('chinook-loop', (!!S.chinook || !!chinEl?.leaving) && !S.over, 0.7);
   if (S.chinook && !chinEl) { makeChinook(); chinEl.style.transform = chinT(S.chinook.x, S.chinook.y, 0); chinShadow.style.transform = chinT(S.chinook.x, S.chinook.y, 0, 1); }
-  if (!S.chinook && chinEl && !chinEl.querySelector('.chcrate')) { /* улетает */ } else if (!S.chinook && chinEl) removeChinook();
+  if (!S.chinook && chinEl && !chinEl.leaving) removeChinook();
   if (S.heli) { if (!heliEl) makeHeli(); placeHeli(S.heli.x, S.heli.y); }
   else if (heliEl && !heliEl.dataset.dying) { heliEl.remove(); heliShadow.remove(); heliEl = heliShadow = null; }
   // торнадо
@@ -2192,7 +2205,14 @@ function removeChinook() { chinEl?.remove(); chinShadow?.remove(); chinEl = chin
 function flyChinook(from, to, ang, dur) {
   if (!chinEl) makeChinook();
   chinEl.dataset.ang = ang;
-  for (const [el, sh] of [[chinEl, 0], [chinShadow, 1]]) el.animate([{ transform: chinT(...from, ang, sh) }, { transform: chinT(...to, ang, sh) }], { duration: dur, easing: 'ease-out', fill: 'forwards' }).finished.then(() => { el.style.transform = chinT(...to, ang, sh); el.getAnimations().forEach(a => a.cancel()); });
+  for (const [el, sh] of [[chinEl, 0], [chinShadow, 1]]) {
+    // продолжаем с текущей точки, если прошлый полёт не закончился
+    const cur = getComputedStyle(el).transform, start = cur && cur !== 'none' && el.getAnimations().length ? cur : chinT(...from, ang, sh);
+    el.getAnimations().forEach(a => a.cancel());
+    const an = el.animate([{ transform: start }, { transform: chinT(...to, ang, sh) }], { duration: dur, easing: 'cubic-bezier(.35,0,.25,1)', fill: 'forwards' });
+    el.__an = an;
+    an.finished.then(() => { if (el.__an !== an) return; el.style.transform = chinT(...to, ang, sh); an.cancel(); }).catch(() => { });
+  }
 }
 function chinookLootPanel(e) {
   const p = E.player(S, e.id), ov = document.createElement('div'); ov.className = 'chinloot';
@@ -2392,18 +2412,19 @@ const CARD_FX = {
   chinook_in(e) {
     S.chinook = { x: e.x, y: e.y, drop: S.round + 1 }; renderChaos();
     const R = N + 4, dx = Math.cos(e.ang), dy = Math.sin(e.ang), ang = e.ang * 180 / Math.PI + 90;
-    flyChinook([e.x - dx * R, e.y - dy * R], [e.x, e.y], ang, 2000);
+    flyChinook([e.x - dx * R, e.y - dy * R], [e.x, e.y], ang, 6500);
     loopSound('chinook-loop', true, 0.7);
     if (e.x != null) floatText(e.x, e.y - 1, 'Чинук!', '#d8e6c2', 0.8);
   },
   chinook_drop(e) {
-    S.chinook = null; renderChaos();
     const c = chinEl && chinEl.querySelector('.chcrate'); if (c) c.remove();
+    if (chinEl) chinEl.leaving = true;
+    S.chinook = null; renderChaos();
     if (!S.drops.find(d => d.id === e.crate.id)) S.drops.push({ ...e.crate });
     const o = crs.get(e.crate.id) || makeCrate(e.crate); updCrate(o, e.crate);
     o.el.querySelector('.drop').animate([{ transform: `translateY(${-s * 2.5}px) scale(1.4)` }, { transform: 'translateY(0) scale(1)' }], { duration: 260, easing: 'ease-in' });
     setTimeout(() => { play('chinook-crash', 0.9); if (!calm) shake(2.6); puff(...center(e.x, e.y), 16, 1.6, 1.3); burst(...center(e.x, e.y), '#8a7a5a', 22, 3); }, 250);
-    setTimeout(() => { if (chinEl) { const a = +chinEl.dataset.ang || 0, r = (a - 90) * Math.PI / 180, R = N + 6; flyChinook([e.x, e.y], [e.x + Math.cos(r) * R, e.y + Math.sin(r) * R], a, 2600); setTimeout(() => { removeChinook(); loopSound('chinook-loop', false); }, 2500); } else loopSound('chinook-loop', false); }, 600);
+    setTimeout(() => { if (chinEl) { const a = +chinEl.dataset.ang || 0, r = (a - 90) * Math.PI / 180, R = N + 6, el = chinEl; el.leaving = true; flyChinook([e.x, e.y], [e.x + Math.cos(r) * R, e.y + Math.sin(r) * R], a, 9000); setTimeout(() => { if (chinEl === el) { removeChinook(); if (!S.chinook) loopSound('chinook-loop', false); } }, 8800); } else loopSound('chinook-loop', false); }, 900);
   },
   chinook_away(e) { S.chinook = null; renderChaos(); removeChinook(); loopSound('chinook-loop', false); },
   crate_unlock(e) { play('chinook-open', 1); const o = crs.get(e.crate); if (o) { o.el.classList.add('unlocked'); o.el.animate([{ filter: 'brightness(2.5)' }, { filter: 'none' }], { duration: 500 }); } burst(...center(e.x, e.y), '#ffd34d', 14, 2.4, { star: true }); floatText(e.x, e.y - 0.8, 'Открыто!', '#ffd34d', 0.8); },
@@ -3359,7 +3380,7 @@ function renderRules() {
 
 // ======================= ВЕРСИЯ =======================
 // Меняй при каждом обновлении: номер и три слова о главном.
-const VERSION = { n: 42, note: 'админ-панель: события, фигуры, карты' };
+const VERSION = { n: 43, note: 'АСМР мыло, плавный Чинук' };
 $('ver').textContent = `version ${VERSION.n}: ${VERSION.note}`;
 
 // ======================= СТАРТ =======================

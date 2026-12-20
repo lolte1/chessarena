@@ -16,8 +16,11 @@ function ensureCtx() {
   master = ctx.createGain(); master.gain.value = muted ? 0 : vol; master.connect(ctx.destination);
   for (const [name, url] of Object.entries(files)) if (!LOOPS.includes(name)) fetch(url).then(r => r.arrayBuffer()).then(b => ctx.decodeAudioData(b)).then(d => { buf[name] = d; }).catch(() => { });
 }
+let sfxOff = false;
+/** Глушит игровые звуки (фоновый повтор партии). */
+export function setSfxOff(v) { sfxOff = v; if (v) for (const n of Object.keys(loops)) loopSound(n, false); }
 export function play(name, gain = 1) {
-  if (!ctx || muted || !buf[name]) return;
+  if (!ctx || muted || sfxOff || !buf[name]) return;
   if (noVoices && name.startsWith('promote-')) return;
   const s = ctx.createBufferSource(), g = ctx.createGain();
   s.buffer = buf[name]; g.gain.value = gain * (0.92 + Math.random() * 0.08); s.playbackRate.value = 0.98 + Math.random() * 0.04;
@@ -83,6 +86,7 @@ export function setMusic(on) { musicOn = on; localStorage.setItem('ca.music', on
 const loops = {};
 export function loopSound(name, on, gain = 1) {
   if (!ctx) return;
+  if (sfxOff) on = false;
   if (on) {
     if (loops[name] || !buf[name] || muted) return;
     const s = ctx.createBufferSource(), g = ctx.createGain();

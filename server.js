@@ -72,7 +72,7 @@ class Room {
     if (this.replay.frames.length > 4000) this.replay.frames.splice(1, 1);   // защита памяти на очень длинных партиях
   }
   sendReplay(m) {
-    if (!this.replay || this.phase === 'game' || !this.replay.frames.length) return this.send(m, { t: 'error', msg: 'Повтора нет' });
+    if (!this.replay || this.phase === 'game' || !this.replay.frames.length) return;
     const log = JSON.stringify(this.replay.log || (this.S ? this.S.log : []));
     if (m.ws && m.ws.readyState === 1) m.ws.send(`{"t":"replay","log":${log},"frames":[${this.replay.frames.join(',')}]}`);
   }

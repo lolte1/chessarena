@@ -1,6 +1,6 @@
 import * as E from './engine.js';
 import { pieceSVG, pieceURL, loadPieces, badgeSVG, ICON, PIECE_KEYS, BADGES } from './pieces.js';
-import { initSound, play, playAny, loopSound, menuMusic, ambient, gullCry, soundState, setVolume, setMuted, setMusic, setNoVoices, setAmbient } from './sound.js';
+import { initSound, play, playAny, loopSound, menuMusic, ambient, gullCry, soundState, setVolume, setMuted, setMusic, setNoVoices, setAmbient, setSfxOff } from './sound.js';
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -1147,8 +1147,9 @@ function onOver(m) {
       <p>${sub}</p></div><div class="otabs"><button class="otab on" data-ot="res">Итог</button><button class="otab" data-ot="stats">Статистика</button></div></div>
     <div class="mbody res" id="oRes">${rows}</div>
     <div class="mbody ostats" id="oStats" hidden>${statsHTML(S)}</div>
-    <div class="mfoot">${isHost ? '<button class="btn green" id="mRe">Реванш</button>' : '<button class="btn gray" disabled>Ждём хозяина…</button>'}<button class="btn gray" id="mReplay">▶ Повтор</button><button class="btn gray" id="mView">К доске</button></div>`;
+    <div class="mfoot">${isHost ? '<button class="btn green" id="mRe">Реванш</button>' : '<button class="btn gray" disabled>Ждём хозяина…</button>'}<button class="btn gray" id="mView">К доске</button></div>`;
   showOverModal();
+  setTimeout(() => { if (S && S.over && !RP) send({ t: 'replay_req' }); }, 1500);   // повтор партии крутится фоном
 }
 let overHTML = '';
 function showOverModal(tab) {
@@ -1158,7 +1159,6 @@ function showOverModal(tab) {
   document.querySelectorAll('.otab').forEach(b => b.onclick = () => sw(b.dataset.ot));
   if (tab) sw(tab);
   if ($('mRe')) $('mRe').onclick = () => send({ t: 'rematch' });
-  $('mReplay').onclick = () => { send({ t: 'replay_req' }); toast('Загружаю повтор…'); };
   $('mView').onclick = closeModal;
 }
 /** Статистика партии: таблица по игрокам и награды. */
@@ -1204,10 +1204,10 @@ function rpShow(i, clean = true) {
 }
 function startReplay(m) {
   if (!m.frames || m.frames.length < 2) return toast('Повтор пуст', 'warn');
-  closeModal(); hideBanner(); menuMusic(false);
-  RP = { frames: m.frames, log: m.log || [], i: 0, playing: false, speed: 2, held: [], saved: { S, running, turnCur, clocks }, tok: 0 };
-  document.body.classList.add('replaying');
-  const bar = document.createElement('div'); bar.id = 'replayBar'; document.body.appendChild(bar);
+  if (!S || !S.over) return;   // фон — только после конца партии
+  hideBanner();
+  RP = { frames: m.frames, log: m.log || [], i: 0, playing: false, speed: 2, held: [], saved: { S, running, turnCur, clocks }, tok: 0, bg: true };
+  setSfxOff(true); document.body.classList.add('bgreplay');
   RP.rate = setInterval(() => { if (RP) for (const a of document.getAnimations()) if (a.playbackRate !== RP.speed && !a.effect?.target?.closest?.('#replayBar')) a.playbackRate = RP.speed; }, 120);
   if (RP.frames.length > 1 && !RP.frames[0].e) rpShow(0);
   rpPlay(true);
@@ -1215,8 +1215,8 @@ function startReplay(m) {
 function stopReplay() {
   if (!RP) return;
   const held = RP.held, sv = RP.saved;
-  clearInterval(RP.rate); RP = null; animSpeed = 1;
-  document.body.classList.remove('replaying'); $('replayBar')?.remove();
+  clearInterval(RP.rate); RP = null; animSpeed = 1; setSfxOff(false);
+  document.body.classList.remove('replaying', 'bgreplay'); $('replayBar')?.remove();
   rpClean();
   S = sv.S; running = sv.running; turnCur = sv.turnCur; clocks = sv.clocks;
   if (S) applyState(); else { showLobbyBanner(); menuMusic(true); }
@@ -1237,7 +1237,10 @@ async function rpPlay(on) {
     RP.i++; S = rpFrame(RP.i); applyState(); rpBar();
     await sleep(nx.e && nx.e.length ? 260 / RP.speed : 20);
   }
-  if (RP && RP.tok === tok) { RP.playing = false; rpBar(); }
+  if (RP && RP.tok === tok) {
+    if (RP.bg) { await sleep(2500); if (RP && RP.tok === tok) { rpShow(0); RP.tok--; return rpPlay(true); } return; }   // фон крутится по кругу
+    RP.playing = false; rpBar();
+  }
 }
 function rpSeek(i) { if (!RP) return; RP.tok++; RP.playing = false; rpShow(Math.max(0, Math.min(RP.frames.length - 1, i))); }
 function rpBar() {
@@ -1270,7 +1273,7 @@ async function animateEvents(ev) {
   const ep = animEpoch;
   for (const e of ev) {
     if (ep !== animEpoch) return;
-    const d = E.eventDuration(e);
+    const d = RP && e.type === 'crate_open' ? 800 : E.eventDuration(e);
     try { FX[e.type] && FX[e.type](e, d); } catch (err) { console.error(err); }
     if (d && !document.hidden) await sleep(d / animSpeed);
   }
@@ -1802,6 +1805,7 @@ const FX = {
     setTimeout(() => { puff(...center(e.x, e.y), 8, 0.7); burst(...center(e.x, e.y), '#b89c6a', 10, 1.8); play('build', 0.6); o.el.classList.add('landed'); o.el.querySelector('.eta').textContent = ''; o.el.style.zIndex = 8 + e.y * 2; }, 420);
   },
   crate_open(e) {
+    if (e.chinook && RP) { const o = crs.get(e.crate); if (o) { crs.delete(e.crate); o.el.remove(); } S.drops = S.drops.filter(d => d.id !== e.crate); for (const pc of e.pieces) if (pc) { if (!S.pieces.find(q => q.id === pc.id)) S.pieces.push({ ...pc }); const po = pcs.get(pc.id) || makePiece(pc); updPiece(po, pc); } burst(...center(e.x, e.y), '#ffd34d', 24, 3, { star: true }); return; }
     if (e.chinook) { const o = crs.get(e.crate); if (o) { crs.delete(e.crate); o.el.remove(); } S.drops = S.drops.filter(d => d.id !== e.crate); for (const pc of e.pieces) if (pc) { if (!S.pieces.find(q => q.id === pc.id)) S.pieces.push({ ...pc }); const po = pcs.get(pc.id) || makePiece(pc); updPiece(po, pc); po.el.style.opacity = 0; } bumpBlocks(e.id, e.blocks); burst(...center(e.x, e.y), '#ffd34d', 24, 3, { star: true }); chinookCase(e, () => { for (const pc of e.pieces) if (pc) { const po = pcs.get(pc.id); if (po) { po.el.style.opacity = ''; po.el.animate([{ transform: T(e.x, e.y) + ' scale(.3)', opacity: 0 }, { transform: T(pc.x, pc.y) }], { duration: 500, easing: 'ease-out' }); burst(...center(pc.x, pc.y), '#ffd34d', 14, 2.4, { star: true }); } } chinookLootPanel(e); }); return; }
     S.drops = (S.drops || []).filter(o => o.id !== e.crate);
     const o = crs.get(e.crate), [cx, cy] = center(e.x, e.y);
@@ -1819,8 +1823,8 @@ const FX = {
       if (e.id === me) toast(`Ящик твой: ${e.piece ? E.PIECE_NAMES[e.kind] + ' и ' : e.extra ? E.PIECE_NAMES[e.kind] + ' (фигур максимум — монетами) и ' : ''}+${e.coins} монет`);
     };
     bumpBlocks(e.id, e.blocks);
-    const reveal2 = () => { reveal(); if (e.card) setTimeout(() => cardDropRoll(e), 1200); };
-    if (e.roll) caseOpen(e, reveal2); else { reveal2(); if (e.id === me) play('pawn-max', 0.8); }
+    const reveal2 = () => { reveal(); if (e.card && !RP) setTimeout(() => cardDropRoll(e), 1200); };
+    if (e.roll && !RP) caseOpen(e, reveal2); else { reveal2(); if (e.id === me) play('pawn-max', 0.8); }
   },
   crate_lost(e) { const o = crs.get(e.crate); if (o) { o.dying = true; o.el.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 300 }).finished.then(() => { o.el.remove(); crs.delete(e.crate); }); } S.drops = (S.drops || []).filter(q => q.id !== e.crate); },
   fire_mark(e) {
@@ -2237,6 +2241,7 @@ const RARITY = { 1: { c: '#b0c3d9', n: 'Конь' }, 2: { c: '#d32ce6', n: 'Сл
 const caseSound = () => play(['case-chmoshik', 'case-rik', 'case-musor', 'case-babka'][Math.floor(Math.random() * 4)], 0.9);
 /** Перед открытием кейса — короткий баннер «КРУТИТЬ» (2,5 с) на месте ленты. */
 function caseBanner(then) {
+  caseSound();
   document.querySelectorAll('.casebanner').forEach(x => x.remove());
   const v = document.createElement('video'); v.className = 'casebanner';
   Object.assign(v, { src: '/casebanner.webm', muted: true, autoplay: true, playsInline: true, preload: 'auto', disablePictureInPicture: true });
@@ -2247,7 +2252,6 @@ function caseBanner(then) {
 }
 function caseOpen(e, done) { caseBanner(() => caseOpenRun(e, done)); }
 function caseOpenRun(e, done) {
-  caseSound();
   const p = E.player(S, e.id), W = 104, CNT = 48, WIN = 40;
   const roll = () => { const r = Math.random(); return r < 0.45 ? 1 : r < 0.8 ? 2 : r < 0.97 ? 3 : 4; };
   const items = Array.from({ length: CNT }, (_, i) => i === WIN ? e.kind : roll());
@@ -2352,7 +2356,6 @@ function flyChinook(from, to, ang, dur) {
 /** Ящик Чинука: четыре ленты кейса крутятся разом (2 фигуры, 2 карты), потом итог. */
 function chinookCase(e, onDone) { caseBanner(() => chinookCaseRun(e, onDone)); }
 function chinookCaseRun(e, onDone) {
-  caseSound();
   const p = E.player(S, e.id), W = 104, CNT = 44, WIN = 36;
   const pieceIt = k => ({ color: RARITY[k].c, html: `<div class="cimg">${pieceSVG(PIECE_KEYS[k], '#f2f2f2')}</div><div class="cname">${RARITY[k].n}</div>` });
   const rarIt = r => ({ color: RCOL[r], html: `<div class="cimg rar" style="background:${RCOL[r]}"></div><div class="cname">${E.RARITY_NAMES[r]}</div>` });
@@ -3104,6 +3107,7 @@ function armyHTML(id) {
   return `<span class="army">${ps.map(o => pieceSVG(PIECE_KEYS[o.kind], colorOf(id))).join('')}</span>`;
 }
 function renderCards() {
+  if (RP && RP.bg && !RP.inFinal) return finalUI(renderCards);
   const top = $('cardTop'), bot = $('cardBottom');
   if (!S) {
     const mm = room && room.members.find(m => m.id === me);
@@ -3134,6 +3138,7 @@ function cardHTML(p, cur) {
 
 // ======================= ПАНЕЛЬ =======================
 function renderPanel() {
+  if (RP && RP.bg && !RP.inFinal) return finalUI(renderPanel);
   const el = $('gameTop');
   renderEco();
   if (!room) { el.innerHTML = '<div class="waiting">Подключаюсь…</div>'; return; }
@@ -3182,9 +3187,8 @@ function renderPanel() {
     <div class="coach"><div class="ava">${pieceSVG('knight', '#ffffff')}</div><div class="bub">${coach}</div></div>
     ${acts}`;
   $('moveList').innerHTML = moveRows();
-  $('gameNav').innerHTML = `<div class="navbar">${p && p.alive && !S.over ? `<button class="btn gray emobtn" id="emoteBtn" title="Эмоция над твоим королём (раз в 20 с)"><img src="/emotes/e6.png" alt="">Эмоции</button>` : p ? '' : '<span class="stat">Зритель</span>'}<span class="sp"></span>${p && p.alive && !S.over ? '<button class="btn gray" id="btnResign">' + ICON.flag.replace('<svg', '<svg width="14" height="14"') + ' Сдаться</button>' : ''}${p && p.alive && !S.over ? '<button class="btn gray" id="btnSell" title="Продать фигуру или постройку рядом с королём за 50% цены (до 2 за ход, ход не тратится)"><img class="bico" src="/pieces/sell.png" alt="">Продать</button>' : ''}${p && p.alive && !S.over ? '<button class="btn gray" id="btnPause" title="Попросить перерыв (остальные игроки должны согласиться)">'+'<svg width="14" height="14" viewBox="0 0 14 14" fill="currentColor"><rect x="2.5" y="2" width="3" height="10" rx="1"/><rect x="8.5" y="2" width="3" height="10" rx="1"/></svg> Перерыв</button>' : ''}${!S.over && room.hostId === me ? '<button class="btn gray" id="btnAdmin">Админ</button>' : ''}${S.over && !RP ? '<button class="btn gray" id="btnResults">Итоги</button><button class="btn gray" id="btnReplay">▶ Повтор</button>' : ''}${S.over && room.hostId === me && !RP ? '<button class="btn green sm" id="btnRe">Реванш</button>' : ''}</div>`;
+  $('gameNav').innerHTML = `<div class="navbar">${p && p.alive && !S.over ? `<button class="btn gray emobtn" id="emoteBtn" title="Эмоция над твоим королём (раз в 20 с)"><img src="/emotes/e6.png" alt="">Эмоции</button>` : p ? '' : '<span class="stat">Зритель</span>'}<span class="sp"></span>${p && p.alive && !S.over ? '<button class="btn gray" id="btnResign">' + ICON.flag.replace('<svg', '<svg width="14" height="14"') + ' Сдаться</button>' : ''}${p && p.alive && !S.over ? '<button class="btn gray" id="btnSell" title="Продать фигуру или постройку рядом с королём за 50% цены (до 2 за ход, ход не тратится)"><img class="bico" src="/pieces/sell.png" alt="">Продать</button>' : ''}${p && p.alive && !S.over ? '<button class="btn gray" id="btnPause" title="Попросить перерыв (остальные игроки должны согласиться)">'+'<svg width="14" height="14" viewBox="0 0 14 14" fill="currentColor"><rect x="2.5" y="2" width="3" height="10" rx="1"/><rect x="8.5" y="2" width="3" height="10" rx="1"/></svg> Перерыв</button>' : ''}${!S.over && room.hostId === me ? '<button class="btn gray" id="btnAdmin">Админ</button>' : ''}${S.over ? '<button class="btn gray" id="btnResults">Итоги</button>' : ''}${S.over && room.hostId === me ? '<button class="btn green sm" id="btnRe">Реванш</button>' : ''}</div>`;
   if ($('btnResults')) $('btnResults').onclick = () => showOverModal();
-  if ($('btnReplay')) $('btnReplay').onclick = () => { send({ t: 'replay_req' }); toast('Загружаю повтор…'); };
   if ($('emoteBtn')) { $('emoteBtn').onclick = e => { e.stopPropagation(); openEmotes(); }; $('emoteBtn').onpointerdown = e => e.stopPropagation(); updEmoteBtn(); }
   el.querySelectorAll('[data-buy]').forEach(b => b.onpointerdown = e => shopDrag(e, b, 'buy', +b.dataset.buy, () => toggleBuy(+b.dataset.buy)));
   el.querySelectorAll('.shopbtn[data-buy], .act[data-a]').forEach(b => {
@@ -3390,7 +3394,7 @@ function renderLobby(el) {
       ${mm.role === 'player' ? `<div class="colors">${COLORS.map(c => `<button style="background:${c}" data-color="${c}" class="${c === mm.color ? 'on' : ''} ${used.has(c) ? 'taken' : ''}" ${used.has(c) ? 'disabled' : ''}></button>`).join('')}</div>` : ''}
       <button class="btn gray sm" id="btnRole" style="margin-top:12px">${mm.role === 'player' ? 'Только смотреть' : 'Играть'}</button></div>` : ''}
   </div>
-  <div class="pbottom">${room.replay ? '<button class="btn gray" id="btnLobbyReplay" style="width:100%;margin-bottom:8px">▶ Повтор прошлой партии</button>' : ''}${host ? `<button class="btn big green" id="btnStart" ${players.length < 2 ? 'disabled' : ''}>Начать игру</button>${players.length < 2 ? '<div class="waiting">Нужно минимум 2 игрока: позови друга или добавь бота</div>' : ''}` : '<div class="waiting">Ждём, когда хозяин начнёт партию…</div>'}</div>`;
+  <div class="pbottom">${host ? `<button class="btn big green" id="btnStart" ${players.length < 2 ? 'disabled' : ''}>Начать игру</button>${players.length < 2 ? '<div class="waiting">Нужно минимум 2 игрока: позови друга или добавь бота</div>' : ''}` : '<div class="waiting">Ждём, когда хозяин начнёт партию…</div>'}</div>`;
   $('btnCopy').onclick = () => { navigator.clipboard?.writeText(link).then(() => toast('Ссылка скопирована')).catch(() => prompt('Ссылка на комнату:', link)); };
   el.querySelectorAll('[data-mode]').forEach(b => b.onclick = () => send({ t: 'settings', mode: b.dataset.mode }));
   if ($('optShrink')) $('optShrink').onchange = e => send({ t: 'settings', shrink: e.target.checked });
@@ -3407,7 +3411,6 @@ function renderLobby(el) {
   el.querySelectorAll('[data-kick]').forEach(b => b.onclick = () => send({ t: 'kick', id: b.dataset.kick }));
   if ($('btnBot')) $('btnBot').onclick = () => send({ t: 'add_bot' });
   if ($('btnStart')) $('btnStart').onclick = () => send({ t: 'start' });
-  if ($('btnLobbyReplay')) $('btnLobbyReplay').onclick = () => { send({ t: 'replay_req' }); toast('Загружаю повтор…'); };
   if ($('myNick')) $('myNick').onchange = e => { const n = e.target.value.trim(); if (n) { localStorage.setItem('ca.name', n); send({ t: 'profile', name: n }); } };
   el.querySelectorAll('[data-color]').forEach(b => b.onclick = () => { localStorage.setItem('ca.color', b.dataset.color); send({ t: 'profile', color: b.dataset.color }); });
   if ($('btnRole')) $('btnRole').onclick = () => send({ t: 'role', role: mm.role === 'player' ? 'spectator' : 'player' });
@@ -3442,6 +3445,7 @@ function lobbyVideo(on) {
 function hideBanner() { $('boardBanner').classList.add('hidden'); lobbyVideo(false); }
 
 function renderPlayersTab() {
+  if (RP && RP.bg && !RP.inFinal) return finalUI(renderPlayersTab);
   const el = $('tab-players');
   if (!S) {
     el.innerHTML = `<div class="tscroll ptable">${room ? room.members.map(m => `<div class="pr"><span class="sw" style="background:#3a3835">${pieceSVG('king', m.color)}</span><div class="info"><b>${esc(m.name)}</b><small>${m.role === 'player' ? 'игрок' : 'зритель'}${m.bot ? ' · бот' : ''}${m.connected ? '' : ' · не в сети'}</small></div></div>`).join('') : ''}</div>`;
@@ -3492,6 +3496,8 @@ function toast(text, kind = '') {
 function modal(html) { $('mbox').innerHTML = html; $('modal').classList.remove('hidden'); }
 function closeModal() { $('modal').classList.add('hidden'); }
 function renderAll() { renderPanel(); renderCards(); renderPlayersTab(); }
+/** Во время фонового повтора панели показывают итог партии, а доска — повтор. */
+function finalUI(fn) { const k = S; RP.inFinal = true; S = RP.saved.S; try { fn(); } finally { S = k; if (RP) RP.inFinal = false; } }
 
 
 function renderRules() {
@@ -3542,7 +3548,7 @@ function renderRules() {
 
 // ======================= ВЕРСИЯ =======================
 // Меняй при каждом обновлении: номер и три слова о главном.
-const VERSION = { n: 47, note: 'баннер перед кейсом' };
+const VERSION = { n: 48, note: 'повтор фоном после партии' };
 $('ver').textContent = `version ${VERSION.n}: ${VERSION.note}`;
 
 // ======================= СТАРТ =======================

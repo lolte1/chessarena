@@ -443,6 +443,7 @@ export function act(S, id, a) {
   if (!p || p.id !== id) return { ok: false, err: 'Сейчас не ваш ход' };
   const cfg = S.cfg, ev = [], n = S.size;
   let san = '', sqs = [];
+  if (p.bonusTurn && a && !['build', 'upgrade_pawn', 'silo', 'mortar', 'aa', 'bag', 'house', 'tower', 'lab', 'barracks', 'mine', 'boat', 'pass'].includes(a.type)) return { ok: false, err: 'Время остановлено: сейчас можно только строить' };
   if (S.rts && a && a.type !== 'pass') S.mem[id] = [...visionOf(S, id)];   // что фигуры видели до хода — видно ещё ход
   switch (a && a.type) {
     case 'move': {
@@ -779,8 +780,9 @@ function endTurn(S, ev, actor) {
   if (actor) actor.turns = (actor.turns || 0) + 1;
   if (actor) for (const pc of S.pieces) if (pc.owner === actor.id && pc.stun > 0) pc.stun--;
   // остановка времени: тот же игрок ходит ещё раз, круг не меняется
+  if (actor) actor.bonusTurn = false;
   if (actor && actor.extraTurn && actor.alive && !S.over) {
-    actor.extraTurn = false; S.turnNo++;
+    actor.extraTurn = false; actor.bonusTurn = true; S.turnNo++;
     ev.push({ type: 'timestop_turn', id: actor.id });
     beginTurn(S, ev); return;
   }
@@ -940,7 +942,7 @@ export const CARDS = {
   hole: { r: 3, name: 'Чёрная дыра', img: 'blackhole', t: 'any', text: 'Зона 5×5 на 2 круга: всё тянет к центру, центр проваливается' },
   impostor: { r: 3, name: 'Импостор', img: 'impostor', t: 'impostor', text: 'Вражеская фигура (не король и не ферзь) в радиусе 3 от короля становится твоей' },
   thor: { r: 3, name: 'Молот Тора', img: 'thor', t: 'thor', text: 'Молния по линии от короля на 6 клеток: постройки разрушены, фигуры оглушены' },
-  timestop: { r: 4, name: 'Остановка времени', img: 'timestop', t: 'none', text: 'Ты ходишь ещё раз; круг считается за один' },
+  timestop: { r: 4, name: 'Остановка времени', img: 'timestop', t: 'none', text: 'Ещё один ход, но только на стройку (фигуры не ходят); круг считается за один' },
   snap: { r: 4, name: 'Щелчок', img: 'snap', t: 'none', text: 'Исчезает половина всех фигур на арене, кроме королей. Твоих тоже' },
 };
 export const RARITY_NAMES = ['', 'Обычная', 'Редкая', 'Мифическая', 'Легендарная'];
@@ -1040,6 +1042,7 @@ export function playCard(S, id, a) {
   const p = player(S, id), ev = [];
   if (!p || !p.alive) return { ok: false, err: 'Ты не в игре' };
   if (S.over || current(S).id !== id) return { ok: false, err: 'Карты играют только в свой ход' };
+  if (p.bonusTurn) return { ok: false, err: 'Время остановлено: сейчас можно только строить' };
   if (cardsLeft(S, p) <= 0) return { ok: false, err: `Не больше ${S.cfg.cardsPerTurn} карт за ход` };
   const idx = +a.idx, key = p.cards[idx], c = CARDS[key];
   if (!c) return { ok: false, err: 'Нет такой карты' };

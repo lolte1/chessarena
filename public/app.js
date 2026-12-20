@@ -699,6 +699,36 @@ function infoFor(x, y) {
   if ((S.fish || []).some(([a, b]) => a === x && b === y)) return { t: 'Рыбная точка', l: [`Судно здесь — +${c.fishIncome} за ход`] };
   return null;
 }
+/** Справка по пункту меню покупок. */
+function shopInfoFor(key) {
+  const c = S.cfg;
+  if (key[0] === 'p' && key.length === 2) { const k = +key[1]; return { t: E.PIECE_NAMES[k], l: [['', 'Буквой «Г», перепрыгивает. Строить рядом нельзя', 'По диагонали сколько угодно. Строить рядом нельзя', 'По прямой сколько угодно. Рядом можно строить и ставить мины', 'В любую сторону сколько угодно. Рядом можно строить', 'Вперёд на 1–2; первым ходом выбирает сторону. Бьёт по диагонали вперёд'][k], `Появляется рядом с королём. Цена ${c.buy[k]}, за взятие — половина`] }; }
+  const T = {
+    farm: ['Ферма', `Ставится рядом с королём. +${c.pawnIncome[0]}…+${c.pawnIncome[c.pawnIncome.length - 1]} монет за ход, улучшается кликом`],
+    house: ['Дом', `+${c.housePawns} к лимиту ферм`],
+    silo: ['Ракетная станция', `Залп ${c.salvo} ракет в квадрат 3×3 до ${c.siloRange} клеток; перезарядка ${c.siloCooldown} хода`],
+    mortar: ['Миномёт', `1 снаряд в любую клетку, крест из 5; перезарядка ${c.mortarCooldown} ход`],
+    aa: ['Пушка ПВО', 'Зона 5×5: сбивает ракеты (кубик), снаряды миномёта и вертолёт'],
+    bag: ['Спальный мешок', 'Король погиб — воскреснет тут, но монеты уйдут убийце'],
+    tower: ['Сторожевая башня', 'Зона 5×5: метка врагу, через ход — 3 стрелы. Одна цель за ход'],
+    lab: ['Лаборатория', 'Исследования: амфибии, артиллерия, удобрения, академия'],
+    barracks: ['Казарма', `Раз в ${c.barracksEvery} хода бесплатно даёт коня или слона`],
+    mine: ['Мина', 'Невидима врагам. Встал на неё — взрыв. Ставится у короля или ладьи'],
+    boat: ['Рыбацкое судно', `Ходит по воде на 1, везёт фигуру. На рыбной точке +${c.fishIncome} за ход`],
+  }[key];
+  return T ? { t: T[0], l: [T[1], key === 'farm' ? '' : 'Строят рядом с королём, ладьёй или ферзём'] } : null;
+}
+function showShopInfo(key, anchor) {
+  const inf = shopInfoFor(key); if (!inf) return;
+  let p = $('shopInfo'); if (!p) { p = document.createElement('div'); p.id = 'shopInfo'; p.className = 'infopop fixed'; document.body.appendChild(p); p.addEventListener('pointerdown', e => e.stopPropagation()); }
+  if (!p.classList.contains('hidden') && p.dataset.key === key) { p.classList.add('hidden'); return; }
+  p.dataset.key = key;
+  p.innerHTML = `<b>${esc(inf.t)}</b>${inf.l.filter(Boolean).map(t => `<p>${esc(t)}</p>`).join('')}`;
+  p.classList.remove('hidden');
+  const r = anchor.closest('button').getBoundingClientRect();
+  p.style.left = Math.max(6, r.left - p.offsetWidth - 8) + 'px'; p.style.top = Math.max(6, Math.min(r.top, innerHeight - p.offsetHeight - 6)) + 'px';
+}
+document.addEventListener('pointerdown', e => { if (!e.target.closest || !e.target.closest('#shopInfo,.sinfo')) $('shopInfo')?.classList.add('hidden'); });
 let infoCell = null;
 function infoBtn() { let b = $('infoBtn'); if (!b) { b = document.createElement('button'); b.id = 'infoBtn'; b.className = 'infobtn hidden'; b.textContent = 'i'; b.title = 'Что это?'; $('board').appendChild(b);
   b.addEventListener('pointerdown', e => { e.stopPropagation(); e.preventDefault(); });
@@ -716,7 +746,7 @@ function showInfo(x, y) {
 }
 const hideInfo = () => { $('infoPop')?.classList.add('hidden'); };
 $('board').addEventListener('pointermove', e => {
-  if (e.pointerType === 'touch') return;
+  return;   // справка переехала в меню покупок (кнопки «i»)
   const b = infoBtn();
   if (!S || drag || document.body.classList.contains('aiming')) { b.classList.add('hidden'); return; }
   const { gx, gy } = toGrid(e, $('board').getBoundingClientRect());
@@ -2138,14 +2168,14 @@ function cardsUsedNow() { const p = myP(); return p && p.cardUse && p.cardUse.tu
 function renderHand() {
   let h = $('hand'); if (!h) { h = document.createElement('div'); h.id = 'hand'; document.body.appendChild(h); }
   const p = myP(), cards = S && p && p.alive && !S.over && !$('room').classList.contains('hidden') ? (p.cards || []) : [];
-  const act = canAct() && cardsUsedNow() < S.cfg.cardsPerTurn;
+  const act = canAct() && cardsUsedNow() < S.cfg.cardsPerTurn && !(p && p.bonusTurn);
   const key = cards.join(',') + '|' + act + '|' + (cardAim ? cardAim.idx : '');
   if (h.dataset.key === key) return; h.dataset.key = key;
   if (handCount >= 0 && cards.length > handCount) csnd('card-draw', 0.7);
   handCount = cards.length;
-  const step = Math.min(44, 560 / Math.max(1, cards.length));
+  const step = Math.min(52, 560 / Math.max(1, cards.length));
   h.innerHTML = cards.map((k, i) => `<div class="hslot${cardAim && cardAim.idx === i ? ' aim' : ''}" data-i="${i}" style="top:${i * step}px;z-index:${i + 1}">${gameCardHTML(k)}</div>`).join('');
-  h.style.height = (cards.length ? (cards.length - 1) * step + 130 : 0) + 'px';
+  h.style.height = (cards.length ? (cards.length - 1) * step + 156 : 0) + 'px';
   h.classList.toggle('dim', !act); h.classList.toggle('hidden', !cards.length);
   h.querySelectorAll('.hslot').forEach(sl => {
     sl.onmouseenter = () => csnd('card-hover', 0.35);
@@ -2157,6 +2187,7 @@ function useCard(i, el) {
   if (cardAim && cardAim.idx === i) { cancelCardAim(); return; }
   if (!canAct()) { toast('Карты — только в свой ход', 'warn'); el.animate([{ translate: '0 0' }, { translate: '6px 0' }, { translate: '-6px 0' }, { translate: '0 0' }], { duration: 250 }); return; }
   if (cardsUsedNow() >= S.cfg.cardsPerTurn) { toast(`Не больше ${S.cfg.cardsPerTurn} карт за ход`, 'warn'); return; }
+  if (myP().bonusTurn) { toast('Время остановлено: сейчас можно только строить', 'warn'); return; }
   const key = myP().cards[i], tg = E.cardTargets(S, me, key);
   lastThrow = el.querySelector('.gcard').getBoundingClientRect();
   if (!tg) { send({ t: 'card', idx: i }); return; }
@@ -2370,8 +2401,9 @@ const CARD_FX = {
   timestop(e) {
     csnd('timestop', 1);
     document.body.classList.add('timestop');
-    const p = E.player(S, e.id); floatText(N / 2, N / 2, `Время остановлено${p ? ': ' + esc(p.name) + ' ходит ещё раз' : ''}`, '#e8e8e8', 1);
+    const p = E.player(S, e.id); floatText(N / 2, N / 2, `Время остановлено${p ? ': ' + esc(p.name) + ' строит ещё раз' : ''}`, '#e8e8e8', 1);
   },
+  timestop_turn(e) { if (e.id === me) toast('Время остановлено: ещё один ход — только стройка'); },
   timestop_end(e) { csnd('timestop-end', 0.9); document.body.classList.remove('timestop'); },
   snap(e) {
     csnd('snap', 1); flashScreen('rgba(255,215,0,.35)'); if (!calm) shake(1);
@@ -2844,6 +2876,12 @@ function renderPanel() {
   $('gameNav').innerHTML = `<div class="navbar">${p && p.alive && !S.over ? `<button class="btn gray emobtn" id="emoteBtn" title="Эмоция над твоим королём (раз в 20 с)"><img src="/emotes/e6.png" alt="">Эмоции</button>` : p ? '' : '<span class="stat">Зритель</span>'}<span class="sp"></span>${p && p.alive && !S.over ? '<button class="btn gray" id="btnResign">' + ICON.flag.replace('<svg', '<svg width="14" height="14"') + ' Сдаться</button>' : ''}${p && p.alive && !S.over ? '<button class="btn gray" id="btnPause" title="Попросить перерыв (остальные игроки должны согласиться)">⏸ Перерыв</button>' : ''}${!S.over && room.hostId === me ? '<button class="btn gray" id="btnAdmin">Админ</button>' : ''}${S.over && room.hostId === me ? '<button class="btn green sm" id="btnRe">Реванш</button>' : ''}</div>`;
   if ($('emoteBtn')) { $('emoteBtn').onclick = e => { e.stopPropagation(); openEmotes(); }; $('emoteBtn').onpointerdown = e => e.stopPropagation(); updEmoteBtn(); }
   el.querySelectorAll('[data-buy]').forEach(b => b.onpointerdown = e => shopDrag(e, b, 'buy', +b.dataset.buy, () => toggleBuy(+b.dataset.buy)));
+  el.querySelectorAll('.shopbtn[data-buy], .act[data-a]').forEach(b => {
+    const key = b.dataset.buy != null ? 'p' + b.dataset.buy : ({ fire: 'silo', mfire: 'mortar', build: 'farm' }[b.dataset.a] || b.dataset.a);
+    const i = document.createElement('span'); i.className = 'sinfo'; i.textContent = 'i'; i.title = 'Что это?'; b.appendChild(i);
+    i.onpointerdown = ev => { ev.stopPropagation(); ev.preventDefault(); };
+    i.onclick = ev => { ev.stopPropagation(); ev.preventDefault(); showShopInfo(key, i); };
+  });
   el.querySelectorAll('.act').forEach(b => {
     const a = b.dataset.a;
     const click = () => { if (a === 'fire') onStructKey(E.structsOf(S, me, 'silo')[0]); else if (a === 'mfire') onStructKey(E.structsOf(S, me, 'mortar').find(o => +o.id === +b.dataset.m)); else if (a === 'build') toggleBuild(); else toggleStruct(a); };
@@ -3188,7 +3226,7 @@ function renderRules() {
 
 // ======================= ВЕРСИЯ =======================
 // Меняй при каждом обновлении: номер и три слова о главном.
-const VERSION = { n: 35, note: 'крипер, крупнее карта в полёте' };
+const VERSION = { n: 36, note: 'справка в магазине, карты крупнее, нерф остановки времени' };
 $('ver').textContent = `version ${VERSION.n}: ${VERSION.note}`;
 
 // ======================= СТАРТ =======================

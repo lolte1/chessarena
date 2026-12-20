@@ -38,7 +38,7 @@ class Room {
   broadcast(msg) { const s = JSON.stringify(msg); for (const m of this.members.values()) if (m.ws && m.ws.readyState === 1) m.ws.send(s); }
   roomInfo() {
     return {
-      t: 'room', code: this.code, hostId: this.hostId, settings: this.settings, phase: this.phase, replay: !!(this.replay && this.phase !== 'game'),
+      t: 'room', code: this.code, hostId: this.hostId, settings: this.settings, phase: this.phase, replay: !!(this.replay && this.phase !== 'game'), musicUsed: !!this.musicDone, musicOn: !!this.normalMusic,
       members: [...this.members.values()].map(m => ({ id: m.id, name: m.name, color: m.color, role: m.role, connected: m.connected, bot: !!m.bot, team: m.team | 0 })),
     };
   }
@@ -166,6 +166,8 @@ class Room {
         list.forEach((p, i) => { p.team = i % 2; });
         return this.sync();
       }
+      case 'music_req': return this.musicRequest(m);
+      case 'music_vote': return this.musicVote(m, !!msg.yes);
       case 'pause_req': return this.pauseRequest(m);
       case 'pause_vote': return this.pauseVote(m, !!msg.yes);
       case 'pause_resume': return this.pauseResume(m);
@@ -301,7 +303,7 @@ class Room {
     this.mode = E.MODES[this.settings.mode]; this.S.mode = this.settings.mode;
     this.replay = { frames: [], log: null };
     this.clocks = Object.fromEntries(list.map(p => [p.id, this.mode.base]));
-    this.phase = 'game'; this.running = false; this.marks = []; this.clearPause(); this.pauseDone = false;
+    this.phase = 'game'; this.running = false; this.marks = []; this.clearPause(); this.pauseDone = false; this.clearMusic();
     this.broadcast({ t: 'marks', marks: [] });
     this.sync();
     for (const m of this.members.values()) m.lastVis = null;
@@ -363,6 +365,28 @@ class Room {
     this.broadcast({ t: 'resume', by: m ? m.id : null, ms: 3000 });
     setTimeout(() => { this.paused = null; if (this.phase === 'game' && this.S && !this.S.over) this.startClock(); }, 3000);
   }
+  // ---------- «нормальная музыка»: запрос раз за партию, нужно два одобрения ----------
+  musicRequest(m) {
+    if (this.phase !== 'game' || !this.S || this.S.over) return;
+    const p = E.player(this.S, m.id); if (!p) return this.send(m, { t: 'error', msg: 'Музыку могут просить только игроки' });
+    if (this.normalMusic) return this.send(m, { t: 'error', msg: 'Музыка уже играет' });
+    if (this.musicReq) return this.send(m, { t: 'error', msg: 'Музыку уже запросили — ждём одобрения' });
+    if (this.musicDone) return this.send(m, { t: 'error', msg: 'Музыку в этой партии уже запрашивали' });
+    this.musicDone = true; this.sync();
+    const pool = this.voters(m.id), need = Math.min(2, pool.length);
+    if (!need) return this.musicApprove();
+    this.musicReq = { by: m.id, need, yes: new Set(), timer: setTimeout(() => this.musicFail('не набралось двух одобрений'), 15000) };
+    this.broadcast({ t: 'music_req', by: m.id, name: p.name, need, ms: 15000 });
+  }
+  musicVote(m, yes) {
+    const r = this.musicReq; if (!r || m.id === r.by || r.yes.has(m.id) || !yes) return;
+    r.yes.add(m.id);
+    this.broadcast({ t: 'music_vote', id: m.id, yes: [...r.yes], need: r.need });
+    if (r.yes.size >= r.need) { clearTimeout(r.timer); this.musicReq = null; this.musicApprove(); }
+  }
+  musicFail(why) { const r = this.musicReq; if (!r) return; clearTimeout(r.timer); this.musicReq = null; this.broadcast({ t: 'music_no', by: r.by, why }); }
+  musicApprove() { this.normalMusic = true; this.broadcast({ t: 'music_on' }); this.sysChat('🎵 Включена нормальная музыка'); this.sync(); }
+  clearMusic() { if (this.musicReq) clearTimeout(this.musicReq.timer); this.musicReq = null; this.musicDone = false; this.normalMusic = false; }
   clearPause() { if (this.paused) clearTimeout(this.paused.timer); if (this.pauseReq) clearTimeout(this.pauseReq.timer); this.paused = null; this.pauseReq = null; }
   onFlag() {
     if (this.phase !== 'game') return;

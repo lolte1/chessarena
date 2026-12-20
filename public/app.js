@@ -1,6 +1,6 @@
 import * as E from './engine.js';
 import { pieceSVG, pieceURL, loadPieces, badgeSVG, ICON, PIECE_KEYS, BADGES } from './pieces.js';
-import { initSound, play, playAny, loopSound, menuMusic, ambient, gullCry, soundState, setVolume, setMuted, setMusic, setNoVoices, setAmbient, setSfxOff } from './sound.js';
+import { initSound, play, playAny, loopSound, menuMusic, ambient, gullCry, soundState, setVolume, setMuted, setMusic, setNoVoices, setAmbient, setSfxOff, normalMusic } from './sound.js';
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -134,7 +134,7 @@ function onMsg(m) {
   switch (m.t) {
     case 'replay': startReplay(m); break;
     case 'welcome': me = m.you; break;
-    case 'room': room = m; if (room.phase === 'lobby') { menuMusic(true); if (!S) showLobbyBanner(); } renderPanel(); renderCards(); renderPlayersTab(); break;
+    case 'room': room = m; normalMusic(!!(m.musicOn && m.phase === 'game')); if (room.phase === 'lobby') { menuMusic(true); if (!S) showLobbyBanner(); } renderPanel(); renderCards(); renderPlayersTab(); break;
     case 'chatlog': $('chatList').innerHTML = ''; m.items.forEach(i => addChat(i, true)); break;
     case 'chat': addChat(m.item); break;
     case 'emote': showEmote(m.id, m.e); break;
@@ -146,6 +146,10 @@ function onMsg(m) {
     case 'state': enqueue(() => { S = m.state; clocks = m.clocks; running = m.running; clockRef = performance.now(); turnCur = running ? E.currentId(S) : null; menuMusic(false); ambient(!S.over); hideBanner(); applyState(); if (m.paused && !$('pauseOv')) showPause(m.paused); else if (!m.paused) { $('pauseOv')?.remove(); document.body.classList.remove('paused'); } }); break;
     case 'events': enqueue(() => onEvents(m)); break;
     case 'turn': enqueue(() => onTurn(m)); break;
+    case 'music_req': musicAsk(m); break;
+    case 'music_vote': { const b = $('musicAsk'); if (b) b.querySelector('.pv').textContent = `одобрили: ${m.yes.length} из ${m.need}`; break; }
+    case 'music_no': $('musicAsk')?.remove(); toast(`Музыки не будет: ${m.why}`, m.by === me ? 'warn' : ''); break;
+    case 'music_on': $('musicAsk')?.remove(); normalMusic(true); toast('🎵 Нормальная музыка включена'); break;
     case 'pause_req': pauseAsk(m); break;
     case 'pause_vote': { const b = $('pauseAsk'); if (b) b.querySelector('.pv').textContent = `одобрили: ${m.yes.length} из ${m.need}`; break; }
     case 'pause_no': $('pauseAsk')?.remove(); toast(`Перерыва не будет: ${m.why}`, m.by === me ? 'warn' : ''); break;
@@ -2306,6 +2310,17 @@ function pauseAsk(m) {
   setTimeout(() => d.remove(), m.ms + 500);
   if (mine) play('check', 0.6);
 }
+function musicAsk(m) {
+  $('musicAsk')?.remove();
+  const d = document.createElement('div'); d.id = 'musicAsk'; d.className = 'pauseask';
+  const mine = m.by !== me;
+  d.innerHTML = `<b>🎵 ${esc(m.name)} просит нормальную музыку</b><span class="pv">${mine ? `нужно одобрение ${m.need === 1 ? 'одного' : 'двоих'}` : 'ждём одобрения…'}</span>${mine ? '<div class="pb"><button class="btn green sm" data-y="1">Одобрить</button><button class="btn gray sm" data-y="0">Нет</button></div>' : ''}<i class="pt"></i>`;
+  document.body.appendChild(d);
+  d.querySelector('.pt').animate([{ transform: 'scaleX(1)' }, { transform: 'scaleX(0)' }], { duration: m.ms, fill: 'forwards' });
+  d.querySelectorAll('[data-y]').forEach(b => b.onclick = () => { if (b.dataset.y === '1') send({ t: 'music_vote', yes: true }); else d.remove(); d.querySelector('.pb')?.remove(); });
+  setTimeout(() => d.remove(), m.ms + 500);
+  if (mine) play('check', 0.6);
+}
 function showPause(m) {
   $('pauseOv')?.remove();
   const d = document.createElement('div'); d.id = 'pauseOv'; d.className = 'pauseov';
@@ -3187,7 +3202,7 @@ function renderPanel() {
     <div class="coach"><div class="ava">${pieceSVG('knight', '#ffffff')}</div><div class="bub">${coach}</div></div>
     ${acts}`;
   $('moveList').innerHTML = moveRows();
-  $('gameNav').innerHTML = `<div class="navbar">${p && p.alive && !S.over ? `<button class="btn gray emobtn" id="emoteBtn" title="Эмоция над твоим королём (раз в 20 с)"><img src="/emotes/e6.png" alt="">Эмоции</button>` : p ? '' : '<span class="stat">Зритель</span>'}<span class="sp"></span>${p && p.alive && !S.over ? '<button class="btn gray" id="btnResign">' + ICON.flag.replace('<svg', '<svg width="14" height="14"') + ' Сдаться</button>' : ''}${p && p.alive && !S.over ? '<button class="btn gray" id="btnSell" title="Продать фигуру или постройку рядом с королём за 50% цены (до 2 за ход, ход не тратится)"><img class="bico" src="/pieces/sell.png" alt="">Продать</button>' : ''}${p && p.alive && !S.over ? '<button class="btn gray" id="btnPause" title="Попросить перерыв (остальные игроки должны согласиться)">'+'<svg width="14" height="14" viewBox="0 0 14 14" fill="currentColor"><rect x="2.5" y="2" width="3" height="10" rx="1"/><rect x="8.5" y="2" width="3" height="10" rx="1"/></svg> Перерыв</button>' : ''}${!S.over && room.hostId === me ? '<button class="btn gray" id="btnAdmin">Админ</button>' : ''}${S.over ? '<button class="btn gray" id="btnResults">Итоги</button>' : ''}${S.over && room.hostId === me ? '<button class="btn green sm" id="btnRe">Реванш</button>' : ''}</div>`;
+  $('gameNav').innerHTML = `<div class="navbar">${p && p.alive && !S.over ? `<button class="btn gray emobtn" id="emoteBtn" title="Эмоция над твоим королём (раз в 20 с)"><img src="/emotes/e6.png" alt=""></button>` : p ? '' : '<span class="stat">Зритель</span>'}<span class="sp"></span>${p && p.alive && !S.over ? '<button class="btn gray" id="btnResign">' + ICON.flag.replace('<svg', '<svg width="14" height="14"') + ' Сдаться</button>' : ''}${p && p.alive && !S.over ? '<button class="btn gray" id="btnSell" title="Продать фигуру или постройку рядом с королём за 50% цены (до 2 за ход, ход не тратится)"><img class="bico" src="/pieces/sell.png" alt="">Продать</button>' : ''}${p && p.alive && !S.over ? '<button class="btn gray" id="btnPause" title="Попросить перерыв (остальные игроки должны согласиться)">'+'<svg width="14" height="14" viewBox="0 0 14 14" fill="currentColor"><rect x="2.5" y="2" width="3" height="10" rx="1"/><rect x="8.5" y="2" width="3" height="10" rx="1"/></svg> Перерыв</button>' : ''}${p && !S.over && !room.musicUsed ? '<button class="btn gray" id="btnMusic" title="Запросить нормальную музыку (раз за партию, нужно два одобрения)"><svg width="15" height="15" viewBox="0 0 16 16" fill="currentColor"><path d="M6 2.5 14 1v9.6a2.2 2.2 0 1 1-1.4-2V4.2L7.4 5.2v7.4A2.2 2.2 0 1 1 6 10.6z"/></svg></button>' : ''}${!S.over && room.hostId === me ? '<button class="btn gray" id="btnAdmin">Админ</button>' : ''}${S.over ? '<button class="btn gray" id="btnResults">Итоги</button>' : ''}${S.over && room.hostId === me ? '<button class="btn green sm" id="btnRe">Реванш</button>' : ''}</div>`;
   if ($('btnResults')) $('btnResults').onclick = () => showOverModal();
   if ($('emoteBtn')) { $('emoteBtn').onclick = e => { e.stopPropagation(); openEmotes(); }; $('emoteBtn').onpointerdown = e => e.stopPropagation(); updEmoteBtn(); }
   el.querySelectorAll('[data-buy]').forEach(b => b.onpointerdown = e => shopDrag(e, b, 'buy', +b.dataset.buy, () => toggleBuy(+b.dataset.buy)));
@@ -3203,6 +3218,7 @@ function renderPanel() {
     if (a === 'fire' || a === 'mfire') b.onclick = click; else b.onpointerdown = e => shopDrag(e, b, a, null, click);
   });
   if ($('btnPause')) $('btnPause').onclick = () => send({ t: 'pause_req' });
+  if ($('btnMusic')) $('btnMusic').onclick = () => send({ t: 'music_req' });
   if ($('btnSell')) { $('btnSell').onclick = e => { e.stopPropagation(); startSell(); }; $('btnSell').onpointerdown = e => e.stopPropagation(); }
   if ($('btnResign')) $('btnResign').onclick = () => { if (window.confirm('Сдаться и выйти из партии?')) send({ t: 'resign' }); };
   if ($('btnRe')) $('btnRe').onclick = () => send({ t: 'rematch' });
@@ -3548,7 +3564,7 @@ function renderRules() {
 
 // ======================= ВЕРСИЯ =======================
 // Меняй при каждом обновлении: номер и три слова о главном.
-const VERSION = { n: 49, note: 'кусты: шах раскрывает, постройки прячутся' };
+const VERSION = { n: 50, note: 'нормальная музыка' };
 $('ver').textContent = `version ${VERSION.n}: ${VERSION.note}`;
 
 // ======================= СТАРТ =======================

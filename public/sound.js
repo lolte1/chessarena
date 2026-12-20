@@ -7,7 +7,7 @@ const files = {};
 
 export async function initSound() {
   try { const list = await (await fetch('/api/sounds')).json(); for (const f of list) files[f.replace(/\.(mp3|wav|ogg)$/i, '')] = '/sounds/' + f; } catch { /* */ }
-  const unlock = () => { ensureCtx(); if (musicWanted) startMusic(); if (ambWanted) startAmbient(); };
+  const unlock = () => { ensureCtx(); if (musicWanted) startMusic(); if (ambWanted) startAmbient(); nmPlay(); };
   addEventListener('pointerdown', unlock); addEventListener('keydown', unlock);
 }
 function ensureCtx() {
@@ -71,17 +71,40 @@ function stopAmbient() {
   for (const a of Object.values(amb)) if (!a.paused) fade(a, 0, 800, () => a.pause());
 }
 export function setAmbient(on) { ambOn = on; localStorage.setItem('ca.amb', on ? '1' : '0'); if (on) startAmbient(); else stopAmbient(); }
+// ---------- «нормальная музыка» в партии: сначала заставка один раз, потом трек по кругу ----------
+let nmOn = false, nmIntro = null, nmLoop = null;
+const nmVol = () => 0.45 * vol;
+function nmPlay() {
+  if (!nmOn || muted || !musicOn) return;
+  if (nmIntro && !nmIntro.done) { if (nmIntro.paused) nmIntro.play().catch(() => { }); return; }
+  if (!nmLoop) { nmLoop = new Audio('/music/normal.mp3'); nmLoop.loop = true; }
+  nmLoop.volume = nmVol(); if (nmLoop.paused) nmLoop.play().catch(() => { });
+}
+export function normalMusic(on) {
+  if (on === nmOn) return;
+  nmOn = on;
+  if (on) {
+    nmIntro = new Audio('/music/intro.mp3'); nmIntro.volume = Math.min(1, 0.6 * vol);
+    nmIntro.onended = () => { nmIntro.done = true; nmPlay(); };
+    nmPlay();
+  } else {
+    for (const a of [nmIntro, nmLoop]) if (a && !a.paused) fade(a, 0, 700, () => a.pause());
+    nmIntro = null; nmLoop = null;
+  }
+}
+function nmPause() { for (const a of [nmIntro, nmLoop]) if (a) a.pause(); }
 // ---------- настройки ----------
 export const soundState = () => ({ vol, muted, musicOn, noVoices, ambOn });
 export function setNoVoices(v) { noVoices = v; localStorage.setItem('ca.novoice', v ? '1' : '0'); }
-export function setVolume(v) { vol = v; localStorage.setItem('ca.vol', v); if (master && !muted) master.gain.value = v; if (music && !music.paused) music.volume = 0.35 * v; for (const [n, a] of Object.entries(amb)) if (!a.paused) a.volume = AMB_VOL[n] * v; }
+export function setVolume(v) { vol = v; localStorage.setItem('ca.vol', v); if (master && !muted) master.gain.value = v; if (music && !music.paused) music.volume = 0.35 * v; if (nmLoop) nmLoop.volume = nmVol(); if (nmIntro) nmIntro.volume = Math.min(1, 0.6 * v); for (const [n, a] of Object.entries(amb)) if (!a.paused) a.volume = AMB_VOL[n] * v; }
 export function setMuted(m) {
   muted = m; localStorage.setItem('ca.mute', m ? '1' : '0');
   if (master) master.gain.value = m ? 0 : vol;
   if (m && music) music.pause(); else if (!m) startMusic();
+  if (m) nmPause(); else nmPlay();
   if (m) stopAmbient(); else startAmbient();
 }
-export function setMusic(on) { musicOn = on; localStorage.setItem('ca.music', on ? '1' : '0'); if (!on && music) music.pause(); else startMusic(); }
+export function setMusic(on) { musicOn = on; localStorage.setItem('ca.music', on ? '1' : '0'); if (!on && music) music.pause(); else startMusic(); if (!on) nmPause(); else nmPlay(); }
 /** Зацикленный звук из буфера (например, вертолёт): on — включить с плавным нарастанием, off — затухание. */
 const loops = {};
 export function loopSound(name, on, gain = 1) {

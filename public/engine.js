@@ -444,7 +444,7 @@ export function act(S, id, a) {
   const p = current(S);
   if (!p || p.id !== id) return { ok: false, err: 'Сейчас не ваш ход' };
   const cfg = S.cfg, ev = [], n = S.size;
-  let san = '', sqs = [];
+  let san = '', sqs = [], movedPc = null;
   if (p.bonusTurn && a && !['build', 'upgrade_pawn', 'silo', 'mortar', 'aa', 'bag', 'house', 'tower', 'lab', 'barracks', 'mine', 'boat', 'pass'].includes(a.type)) return { ok: false, err: 'Время остановлено: сейчас можно только строить' };
   if (S.rts && a && a.type !== 'pass') S.mem[id] = [...visionOf(S, id)];   // что фигуры видели до хода — видно ещё ход
   switch (a && a.type) {
@@ -454,7 +454,7 @@ export function act(S, id, a) {
       if (!pc) return { ok: false, err: 'Это не твоя фигура' };
       const m = legalMoves(S, pc).find(([x, y]) => x === a.x && y === a.y);
       if (!m) return { ok: false, err: 'Так эта фигура не ходит' };
-      const from = [pc.x, pc.y];
+      const from = [pc.x, pc.y]; movedPc = pc;
       if (m[2] && hitWall(S, a.x, a.y, p, ev, { piece: pc.id, kind: pc.kind, from })) { san = `${PIECE_SAN[pc.kind]} ⚒ ${sq(a.x, a.y, n)}`; sqs = [from, [a.x, a.y]]; break; }
       let cap = null;
       const carrier = carrierOf(S, pc), evBefore = ev.length;
@@ -463,6 +463,7 @@ export function act(S, id, a) {
         // взял фигуру на чужом судне — судно тоже достаётся (и тонет)
         if (isWater(S, a.x, a.y) && boatAt(S, a.x, a.y) && boatAt(S, a.x, a.y).owner !== id) capture(S, a.x, a.y, p, ev, true);
         cap.events = ev.length - evBefore;
+        pc.reveal = S.round + 1;   // взявшая фигура видна всем до конца следующего круга, даже в кусте
         if (cap.info && cap.info.what === 'piece') {   // статистика: лучшая фигура партии и самая крупная добыча
           pc.caps = (pc.caps || 0) + 1;
           if (!S.mvp || pc.caps > S.mvp.caps) S.mvp = { id: pc.id, owner: id, kind: pc.kind, caps: pc.caps };
@@ -609,7 +610,10 @@ export function act(S, id, a) {
     const checked = S.players.filter(q => !ally(S, q.id, id) && q.alive && q.king && (attackedBy(S, kingOf(S, q.id), id) || (a.type === 'launch' && inStrike(S, kingOf(S, q.id).x, kingOf(S, q.id).y, id))));
     if (checked.length) { san += '+'; ev.push({ type: 'check', id, kings: checked.map(q => ({ id: q.id, x: kingOf(S, q.id).x, y: kingOf(S, q.id).y })) }); }
   }
-  S.log.push({ round: S.round, id, san, kind: a.type, sqs });
+  const entry = { round: S.round, id, san, kind: a.type, sqs };
+  // ход в кусте: тем, кто фигуру не видит, — ни текста, ни жёлтых клеток последнего хода
+  if (movedPc && (S.grass || []).length && S.pieces.includes(movedPc)) { const hid = S.players.filter(q => q.alive && !ally(S, q.id, id) && hiddenFrom(S, movedPc, q.id)).map(q => q.id); if (hid.length) entry.hid = hid; }
+  S.log.push(entry);
   if (!S.over) updateCities(S, ev);
   if (!S.over && (S.monsters || []).length) scpWatch(S, ev);
   if (!S.over) endTurn(S, ev, p);
@@ -1016,6 +1020,7 @@ function revealedByCheck(S, pc) {
   finally { S._chk = false; }
 }
 export function hiddenFrom(S, pc, pid) {
+  if (pc.reveal != null && pc.reveal >= S.round) return false;
   return cellHiddenFrom(S, pc.x, pc.y, pc.owner, pid) && !revealedByCheck(S, pc);
 }
 const burnGrass = (S, x, y, ev) => { if (!grassAt(S, x, y)) return; const i = y * S.size + x; S.grass = S.grass.filter(j => j !== i); (S.grassBurnt ||= []).push(i); syncGrass(S); ev.push({ type: 'grass_burn', x, y }); };   // остаётся сожжённый куст (просто декор)
@@ -2146,7 +2151,7 @@ export function viewFor(S, pid) {
   }
   if (me && me.alive) {
     v.structs = (v.structs || S.structs || []).filter(o => o.type !== 'mine' || ally(S, o.owner, pid));
-    v.log = S.log.map(l => l.kind === 'mine' && !ally(S, l.id, pid) ? { ...l, san: '?', sqs: [] } : l);
+    v.log = S.log.map(l => (l.kind === 'mine' && !ally(S, l.id, pid)) || (l.hid && l.hid.includes(pid)) ? { ...l, san: '?', sqs: [], hid: undefined } : l);
   }
   if (!fogActive(S) || !me || !me.alive) return v;
   const vis = teamVision(S, pid), n = S.size, see = o => ally(S, o.owner, pid) || vis.has(o.y * n + o.x);
@@ -2166,7 +2171,8 @@ export function eventsFor(S, pid, ev, vis) {
   if (me && me.alive && (S.grass || []).length) ev = ev.flatMap(e => {
     if (e.type !== 'move' || !e.from || ally(S, e.id, pid)) return [e];
     const pc = S.pieces.find(o => o.id === e.piece), near = c => S.pieces.some(o => ally(S, o.owner, pid) && cheb([o.x, o.y], c) <= 1);
-    const toHid = pc ? hiddenFrom(S, pc, pid) : false, fromHid = grassAt(S, e.from[0], e.from[1]) && !near(e.from);
+    const sawFrom = e.cap && e.cap.owner != null && ally(S, e.cap.owner, pid) && cheb([e.cap.x, e.cap.y], e.from) <= 1;   // взятая фигура стояла рядом — откуда шли, было видно
+    const toHid = pc ? hiddenFrom(S, pc, pid) : false, fromHid = grassAt(S, e.from[0], e.from[1]) && !near(e.from) && !sawFrom;
     if (toHid) return fromHid ? [] : [{ type: 'grass_enter', x: e.to[0], y: e.to[1] }];
     if (fromHid) return [{ type: 'grass_exit', piece: e.piece, x: e.to[0], y: e.to[1] }];
     return [e];

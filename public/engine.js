@@ -299,7 +299,7 @@ export function legalMoves(S, pc, see) {
     }
     const o = ownerAt(S, x, y, me);
     if (o !== undefined && !hostile(S, o, me)) return 'stop';
-    if (o !== undefined) { out.push([x, y, true]); const hp = pieceAt(S, x, y); return hp && !see && hiddenFrom(S, hp, me) ? 'go' : 'stop'; }   // спрятанного в кусте пролетают мимо
+    if (o !== undefined) { out.push([x, y, true]); const hp = pieceAt(S, x, y); return !see && (hp ? hiddenFrom(S, hp, me) : !wallAt(S, x, y) && cellHiddenFrom(S, x, y, o, me)) ? 'go' : 'stop'; }   // спрятанного в кусте (фигуру или постройку) пролетают мимо
     out.push([x, y, false]); return 'go';
   };
   if (pc.kind === 0) { for (const [dx, dy] of DIR8) tryAt(pc.x + dx, pc.y + dy); return out; }
@@ -1003,9 +1003,20 @@ function makeGrass(S, rnd, teams) {
   S.grass = best; syncGrass(S);
 }
 /** Спрятана ли фигура pc от игрока pid: стоит в кусте, а рядом нет фигур pid и союзников. */
+/** Клетка с чужим объектом в кусте не видна игроку pid, пока рядом нет его фигур. */
+export function cellHiddenFrom(S, x, y, owner, pid) {
+  if (!pid || owner == null || ally(S, owner, pid) || !grassAt(S, x, y)) return false;
+  return !S.pieces.some(o => ally(S, o.owner, pid) && cheb([o.x, o.y], [x, y]) <= 1);
+}
+/** Фигура в кусте даёт шах вражескому королю — её видят все. */
+function revealedByCheck(S, pc) {
+  if (S._chk) return false;
+  S._chk = true;
+  try { return legalMoves(S, pc).some(([x, y, c]) => c && S.pieces.some(k => k.kind === 0 && k.x === x && k.y === y && hostile(S, k.owner, pc.owner) && player(S, k.owner)?.king)); }
+  finally { S._chk = false; }
+}
 export function hiddenFrom(S, pc, pid) {
-  if (!pid || ally(S, pc.owner, pid) || !grassAt(S, pc.x, pc.y)) return false;
-  return !S.pieces.some(o => ally(S, o.owner, pid) && cheb([o.x, o.y], [pc.x, pc.y]) <= 1);
+  return cellHiddenFrom(S, pc.x, pc.y, pc.owner, pid) && !revealedByCheck(S, pc);
 }
 const burnGrass = (S, x, y, ev) => { if (!grassAt(S, x, y)) return; const i = y * S.size + x; S.grass = S.grass.filter(j => j !== i); (S.grassBurnt ||= []).push(i); syncGrass(S); ev.push({ type: 'grass_burn', x, y }); };   // остаётся сожжённый куст (просто декор)
 
@@ -2118,19 +2129,23 @@ export function teamVision(S, pid) {
  * Выбывшим и зрителям (pid не живой игрок) показывается всё. Состояние ГСЧ никому не уходит.
  */
 export function viewFor(S, pid) {
-  const v = { ...S }; delete v.rng; delete v.mem; delete v._fallen; delete v.grassSet;
+  const v = { ...S }; delete v.rng; delete v.mem; delete v._fallen; delete v.grassSet; delete v._chk;
   const me = pid && player(S, pid);
   v.players = S.players.map(q => q.id === pid ? q : { ...q, cards: [], cardCount: (q.cards || []).length });
   if (me && me.alive) v.bananas = (S.bananas || []).filter(b => ally(S, b.owner, pid));
   // в кусте не видно, пока рядом нет своих
-  if (me && me.alive && (S.grass || []).length) v.pieces = (v.pieces || S.pieces).filter(o => !hiddenFrom(S, o, pid));
+  if (me && me.alive && (S.grass || []).length) {
+    v.pieces = (v.pieces || S.pieces).filter(o => !hiddenFrom(S, o, pid));
+    v.structs = (v.structs || S.structs || []).filter(o => !cellHiddenFrom(S, o.x, o.y, o.owner, pid));   // постройки и фермы в кустах тоже не видно
+    v.pawns = (v.pawns || S.pawns).filter(o => !cellHiddenFrom(S, o.x, o.y, o.owner, pid));
+  }
   // в чужом дыму ничего не видно
   if (me && me.alive && (S.smokes || []).length) {
     const hid = o => o.owner !== pid && !ally(S, o.owner, pid) && inEnemySmoke(S, o.x, o.y, pid);
-    v.pieces = (v.pieces || S.pieces).filter(o => !hid(o)); v.pawns = S.pawns.filter(o => !hid(o)); v.structs = (S.structs || []).filter(o => !hid(o));
+    v.pieces = (v.pieces || S.pieces).filter(o => !hid(o)); v.pawns = (v.pawns || S.pawns).filter(o => !hid(o)); v.structs = (v.structs || S.structs || []).filter(o => !hid(o));
   }
   if (me && me.alive) {
-    v.structs = (S.structs || []).filter(o => o.type !== 'mine' || ally(S, o.owner, pid));
+    v.structs = (v.structs || S.structs || []).filter(o => o.type !== 'mine' || ally(S, o.owner, pid));
     v.log = S.log.map(l => l.kind === 'mine' && !ally(S, l.id, pid) ? { ...l, san: '?', sqs: [] } : l);
   }
   if (!fogActive(S) || !me || !me.alive) return v;
@@ -2146,6 +2161,7 @@ export function viewFor(S, pid) {
 export function eventsFor(S, pid, ev, vis) {
   const me = pid && player(S, pid);
   if (me && me.alive) ev = ev.filter(e => !(e.type === 'struct' && e.struct.type === 'mine' && !ally(S, e.id, pid)));
+  if (me && me.alive && (S.grass || []).length) ev = ev.filter(e => !((e.type === 'struct' && cellHiddenFrom(S, e.struct.x, e.struct.y, e.id, pid)) || (e.type === 'build' && cellHiddenFrom(S, e.pawn.x, e.pawn.y, e.id, pid)) || (e.type === 'pawn_up' && cellHiddenFrom(S, e.x, e.y, e.id, pid))));
   // кусты: ход внутри куста не виден, вход — только «шорох», выход — фигура появляется
   if (me && me.alive && (S.grass || []).length) ev = ev.flatMap(e => {
     if (e.type !== 'move' || !e.from || ally(S, e.id, pid)) return [e];

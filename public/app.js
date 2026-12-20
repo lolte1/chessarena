@@ -2397,7 +2397,7 @@ function renderGrass() {
     const x = i % N, y = (i / N) | 0;
     if (!el) { el = document.createElement('div'); el.className = 'grass'; el.innerHTML = '<img src="/pieces/grass.png" alt="" draggable="false">'; L.appendChild(el); grassEls.set(i, el); el.style.setProperty('--gr', ((i * 37) % 7 - 3) + 'deg'); el.classList.toggle('gflip', i % 2 === 1); }
     el.style.transform = T(x, y); el.style.zIndex = 11 + y * 2;
-    el.classList.toggle('thin', S.pieces.some(o => o.x === x && o.y === y));
+    el.classList.toggle('thin', [S.pieces, S.structs || [], S.pawns || []].some(l => l.some(o => o.x === x && o.y === y)));
   }
   const D = $('layerDecor'); D.querySelectorAll('.grassburnt').forEach(d => d.remove());
   for (const i of S.grassBurnt || []) { if (!S.cells[i]) continue; const d = document.createElement('div'); d.className = 'grassburnt'; d.style.transform = T(i % N, (i / N) | 0); d.innerHTML = '<img src="/pieces/grass-burnt.png" alt="">'; D.appendChild(d); }
@@ -3548,7 +3548,7 @@ function renderRules() {
 
 // ======================= ВЕРСИЯ =======================
 // Меняй при каждом обновлении: номер и три слова о главном.
-const VERSION = { n: 48, note: 'повтор фоном после партии' };
+const VERSION = { n: 49, note: 'кусты: шах раскрывает, постройки прячутся' };
 $('ver').textContent = `version ${VERSION.n}: ${VERSION.note}`;
 
 // ======================= СТАРТ =======================

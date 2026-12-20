@@ -10,7 +10,7 @@ export const CFG = {
   cityIncome: 5, cityRadius: 2, cityKingDist: 6,                                 // город (один на карте), зона 5×5
   sellsPerTurn: 2, sellShare: 0.5, cardsStart: 0, cardsPerTurn: 2, cardChance: [45, 25, 15, 15], peaReward: 3, wolfReward: 5, creeperReward: 0, smokeRounds: 2, portalRounds: 3, cloneRounds: 3, shieldRounds: 2, holeRounds: 2, hookRange: 5, thorRange: 6,
   boarReward: 5, bearReward: 8, bearFlee: 2, zombieFirst: 6, zombieEvery: 4, zombieMin: 4, zombieReward: 1, chaosEvery: 5, meteorCount: 10, meteorBurn: 2, snailEvery: 2, scpRest: 2, lavaRounds: 3, heliRounds: 5, heliVision: 3, heliSpeed: 3, heliAAChance: 0.5, heliKill: 0.5, tornadoRounds: 3, hogWarn: 1,
-  dropFirst: 5, dropEvery: 9, dropFall: 3, dropCoins: 15, dropKinds: [1, 2, 3],   // аирдроп: ящик в зону города
+  chinookChance: 0.1, chinookTimer: 6, dropFirst: 5, dropEvery: 9, dropFall: 3, dropCoins: 15, dropKinds: [1, 2, 3],   // аирдроп: ящик в зону города
   quarryIncome: 3, quarryRadius: 1, quarryKingDist: 3, quarries: 3,              // шахты (минимум 3), зона 3×3
   pawnReward: 5, kingLootShare: 0.5,
   wallCost: 8, maxWalls: 4, wallHp: 2,  // стены
@@ -82,7 +82,8 @@ export const crateAt = (S, x, y) => (S.drops || []).find(d => d.x === x && d.y =
 const noCrate = S => ([x, y]) => !crateAt(S, x, y);
 export const burningAt = (S, x, y) => !!(S.fire && S.fire.burn && S.fire.burn.x === x && S.fire.burn.y === y) || (S.flames || []).some(f => f.x === x && f.y === y);
 export const bushAt = (S, x, y) => !!S.bush && S.bush.includes(y * S.size + x);
-export const cellOn = (S, x, y) => inGrid(S, x, y) && S.cells[y * S.size + x] === 1 && !burningAt(S, x, y) && !bushAt(S, x, y);
+export const chinookLocked = (S, x, y) => (S.drops || []).some(d => d.chinook && d.opens > S.round && d.x === x && d.y === y);
+export const cellOn = (S, x, y) => inGrid(S, x, y) && S.cells[y * S.size + x] === 1 && !burningAt(S, x, y) && !bushAt(S, x, y) && !chinookLocked(S, x, y);   // запертый ящик Чинука — как стена
 export const pieceAt = (S, x, y) => S.pieces.find(o => o.x === x && o.y === y);
 export const pawnAt = (S, x, y) => S.pawns.find(w => w.x === x && w.y === y);
 export const piecesOf = (S, id) => S.pieces.filter(o => o.owner === id);
@@ -865,6 +866,19 @@ function processRound(S, ev) {
 /** Аирдроп: самолёт пролетает над ареной и сбрасывает ящик в зону города; ящик спускается на парашюте dropFall кругов. */
 function airdropRound(S, ev) {
   const cfg = S.cfg; S.drops = S.drops || [];
+  // Чинук сбрасывает ящик без парашюта: всё на клетке давит
+  if (S.chinook && S.chinook.drop <= S.round) {
+    const { x, y } = S.chinook; S.chinook = null;
+    if (!S.cells[y * S.size + x]) ev.push({ type: 'chinook_away' });
+    else {
+      destroyAt(S, x, y, ev);
+      const d = { id: S.nid++, x, y, land: S.round, landed: true, chinook: true, opens: S.round + cfg.chinookTimer };
+      S.drops.push(d); ev.push({ type: 'chinook_drop', x, y, crate: { ...d } });
+      S.log.push({ round: S.round, id: null, san: `🚁 Чинук: ящик ${sq(x, y, S.size)}`, kind: 'airdrop', sqs: [[x, y]] });
+      afterKills(S, ev); if (S.over) return;
+    }
+  }
+  for (const d of S.drops.filter(o => o.chinook && o.opens === S.round)) ev.push({ type: 'crate_unlock', crate: d.id, x: d.x, y: d.y });
   // приземление
   for (const d of S.drops.filter(o => !o.landed && o.land <= S.round)) {
     if (!cellOn(S, d.x, d.y)) { S.drops = S.drops.filter(o => o !== d); ev.push({ type: 'crate_lost', crate: d.id, x: d.x, y: d.y }); continue; }
@@ -877,9 +891,16 @@ function airdropRound(S, ev) {
     openCrate(S, d.x, d.y, ev);   // фигура стояла прямо под ящиком — забирает сразу
   }
   // новый сброс
-  if (S.round >= cfg.dropFirst && (S.round - cfg.dropFirst) % cfg.dropEvery === 0 && !S.drops.some(o => !o.landed)) {
+  if (S.round >= cfg.dropFirst && (S.round - cfg.dropFirst) % cfg.dropEvery === 0 && !S.drops.some(o => !o.landed) && !S.chinook) {
     const spots = dropSpots(S); if (!spots.length) return;
     const [x, y] = spots[Math.floor(rand(S) * spots.length)];
+    // редко вместо аирдропа прилетает Чинук (пока арена не начала сужаться)
+    if (!S.warn.length && !S.nextRing && rand(S) < cfg.chinookChance) {
+      S.chinook = { x, y, drop: S.round + 1 };
+      ev.push({ type: 'chinook_in', x, y, ang: rand(S) * Math.PI * 2 });
+      S.log.push({ round: S.round, id: null, san: `🚁 Чинук над ${sq(x, y, S.size)}`, kind: 'airdrop', sqs: [[x, y]] });
+      return;
+    }
     const d = { id: S.nid++, x, y, land: S.round + cfg.dropFall, landed: false };
     S.drops.push(d);
     const ang = rand(S) * Math.PI * 2;
@@ -902,6 +923,21 @@ function openCrate(S, x, y, ev) {
   const pc = pieceAt(S, x, y); if (!pc) return false;
   const p = player(S, pc.owner); if (!p || !p.alive) return false;
   S.drops = S.drops.filter(o => o !== d);
+  if (d.chinook) {   // ящик Чинука: 2 фигуры и 2 карты
+    const cfg = S.cfg, got = [], kinds = []; let extra = 0;
+    for (let i = 0; i < 2; i++) {
+      const kind = (r => r < 0.45 ? 1 : r < 0.80 ? 2 : r < 0.97 ? 3 : 4)(rand(S)); kinds.push(kind);
+      const spots = DIR8.map(([dx, dy]) => [x + dx, y + dy]).filter(([cx, cy]) => empty(S, cx, cy, p.id) && !crateAt(S, cx, cy));
+      if (p.king && piecesOf(S, p.id).length < cfg.maxPieces && spots.length) { const [cx, cy] = spots[Math.floor(rand(S) * spots.length)]; const np = { id: S.nid++, owner: p.id, kind, x: cx, y: cy }; S.pieces.push(np); got.push({ ...np }); }
+      else { extra += cfg.buy[kind]; got.push(null); }
+    }
+    p.blocks += extra; p.stats.earned += extra;
+    const cards = [drawCard(S, p), drawCard(S, p)];
+    ev.push({ type: 'crate_open', id: p.id, crate: d.id, x, y, chinook: true, kinds, pieces: got, cards, coins: extra, blocks: p.blocks });
+    S.log.push({ round: S.round, id: p.id, san: `🚁 ящик Чинука: ${kinds.map(k => PIECE_SAN[k]).join(' ')} + 2 карты`, kind: 'crate', sqs: [[x, y]] });
+    for (const np of got) if (np) tripMine(S, np.x, np.y, ev);
+    return true;
+  }
   const cfg = S.cfg, kind = (r => r < 0.45 ? 1 : r < 0.80 ? 2 : r < 0.97 ? 3 : 4)(rand(S));   // конь / слон / ладья / ферзь (редко)
   const coins = d.half ? Math.ceil(cfg.dropCoins / 2) : cfg.dropCoins, givePiece = !d.half || rand(S) < 0.5;
   p.blocks += coins; p.stats.earned += coins;
@@ -1213,7 +1249,7 @@ export function playCard(S, id, a) {
         const w = pawnAt(S, X, y), wl = wallAt(S, X, y), cr = crateAt(S, X, y);
         if (w && w.owner !== id) eaten.push([X, y, 'farm']);
         else if (wl && wl.owner !== id) eaten.push([X, y, 'wall']);
-        else if (cr && cr.landed) eaten.push([X, y, 'crate', cr.id]);
+        else if (cr && cr.landed && !chinookLocked(S, X, y)) eaten.push([X, y, 'crate', cr.id]);
       }
       ev.push({ type: 'pacman', id, y, ltr, eaten });
       for (const [X, Y, what, cid] of eaten) { if (what === 'crate') S.drops = S.drops.filter(o => o.id !== cid); else capture(S, X, Y, p, ev, false); }
@@ -1247,7 +1283,7 @@ export function playCard(S, id, a) {
     case 'timestop': { p.extraTurn = 2; p.timeStopped = true; ev.push({ type: 'timestop', id }); break; }
     case 'snap': {
       const pool = S.pieces.filter(o => o.kind !== 0), gone = [];
-      const cnt = Math.floor(pool.length / 2);
+      const cnt = pool.length === 1 ? 1 : Math.floor(pool.length / 2);   // одна фигура на поле — исчезает она
       for (let i = 0; i < cnt; i++) { const j = Math.floor(rand(S) * pool.length); gone.push(pool.splice(j, 1)[0]); }
       ev.push({ type: 'snap', id, pieces: gone.map(o => ({ id: o.id, x: o.x, y: o.y, owner: o.owner, kind: o.kind })) });
       for (const o of gone) { S.pieces = S.pieces.filter(q => q !== o); const pl = player(S, o.owner); if (pl) pl.stats.lost++; }
@@ -1335,7 +1371,7 @@ function destroyAt(S, x, y, ev) {
   burnGrass(S, x, y, ev);
   if (zombieAt(S, x, y)) capture(S, x, y, null, ev, false);
   for (let g = 0; g < 6; g++) { if (!(pieceAt(S, x, y) || pawnAt(S, x, y) || wallAt(S, x, y) || structAt(S, x, y) || boatAt(S, x, y))) break; capture(S, x, y, null, ev, false); }
-  const cr = crateAt(S, x, y); if (cr) { S.drops = S.drops.filter(o => o !== cr); ev.push({ type: 'crate_lost', crate: cr.id, x, y }); }
+  const cr = crateAt(S, x, y); if (cr && !chinookLocked(S, x, y)) { S.drops = S.drops.filter(o => o !== cr); ev.push({ type: 'crate_lost', crate: cr.id, x, y }); }
 }
 function afterKills(S, ev) {
   for (const p of living(S)) if (!piecesOf(S, p.id).length) eliminate(S, p.id, p.cause || 'chaos', ev);
@@ -1795,7 +1831,7 @@ function fireRound(S, ev) {
     const at = o => o.x === x && o.y === y;
     const pcs = S.pieces.filter(at), pws = S.pawns.filter(at), sts = S.structs.filter(at), wls = S.walls.filter(at);
     S.pieces = S.pieces.filter(o => !at(o)); S.pawns = S.pawns.filter(o => !at(o)); S.structs = S.structs.filter(o => !at(o)); S.walls = S.walls.filter(o => !at(o));
-    const cr = crateAt(S, x, y); if (cr) S.drops = S.drops.filter(o => o !== cr);
+    const cr = chinookLocked(S, x, y) ? null : crateAt(S, x, y); if (cr) S.drops = S.drops.filter(o => o !== cr);
     ev.push({ type: 'fire', x, y, crate: cr ? cr.id : null, pieces: pcs.map(o => o.id), pawns: pws.map(o => o.id), structs: sts.map(o => o.id), walls: wls.map(o => o.id) });
     if (pcs.length || pws.length || sts.length) S.log.push({ round: S.round, id: (pcs[0] || pws[0] || sts[0]).owner, san: `🔥 ${sq(x, y, S.size)}`, kind: 'fire', sqs: [[x, y]] });
     for (const o of pcs) { const v = player(S, o.owner); v.stats.lost++; if (o.kind === 0) kingDown(S, v, null, ev, 'fire'); }
@@ -2212,7 +2248,8 @@ export function eventDuration(e) {
     case 'tornado_end': return 400;
     case 'site_ruined': return 900;
     case 'crate_land': return 700;
-    case 'crate_open': return (e.roll ? 5600 : 800) + (e.card ? 5200 : 0);
+    case 'crate_open': return e.chinook ? 4200 : (e.roll ? 5600 : 800) + (e.card ? 5200 : 0);
+    case 'chinook_in': return 2200; case 'chinook_drop': return 1400; case 'crate_unlock': return 600; case 'chinook_away': return 300;
     case 'crate_lost': return 300;
     case 'coinbird': case 'coinbird_gone': case 'coinbird_taken': return 0;
     case 'thicket': return 1300;

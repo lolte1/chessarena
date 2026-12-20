@@ -335,7 +335,8 @@ const CHUTE = `<svg class="chute" viewBox="0 0 120 110"><defs><radialGradient id
 const dropH = d => d.landed ? 0 : 0.15 + Math.max(1, d.land - S.round) * 0.4;   // высота в клетках
 function makeCrate(d) {
   const el = document.createElement('div'); el.className = 'obj crate';
-  el.innerHTML = `<div class="ctarget"></div><div class="cshadow"></div><div class="drop"><div class="sway">${CHUTE}<div class="box">${pieceSVG('crate', '#e9dcc0')}</div></div></div><div class="eta"></div>`;
+  el.innerHTML = d.chinook ? `<div class="cshadow"></div><div class="drop"><div class="chbox"><img src="/pieces/chinook-crate.png" alt="" draggable="false"></div></div><div class="eta ch"></div>` : `<div class="ctarget"></div><div class="cshadow"></div><div class="drop"><div class="sway">${CHUTE}<div class="box">${pieceSVG('crate', '#e9dcc0')}</div></div></div><div class="eta"></div>`;
+  if (d.chinook) el.classList.add('chinookcrate');
   $('layerObj').appendChild(el);
   const o = { el, landed: false }; crs.set(d.id, o); return o;
 }
@@ -344,7 +345,8 @@ function updCrate(o, d) {
   const h = dropH(d);
   o.el.querySelector('.drop').style.transform = `translateY(${-h * s}px)`;
   const sh = o.el.querySelector('.cshadow'); sh.style.transform = `scale(${0.45 + 0.55 / (1 + h * 0.5)})`; sh.style.opacity = 0.25 + 0.35 / (1 + h * 0.5);
-  o.el.querySelector('.eta').textContent = d.landed ? '' : Math.max(0, d.land - S.round);
+  o.el.querySelector('.eta').textContent = d.chinook ? (d.opens > S.round ? d.opens - S.round : '') : d.landed ? '' : Math.max(0, d.land - S.round);
+  if (d.chinook) o.el.classList.toggle('unlocked', d.opens <= S.round);
   o.el.classList.toggle('landed', !!d.landed); o.landed = d.landed;
 }
 const pendingDrops = new Set();   // ящик ещё в самолёте
@@ -1662,6 +1664,7 @@ const FX = {
     setTimeout(() => { puff(...center(e.x, e.y), 8, 0.7); burst(...center(e.x, e.y), '#b89c6a', 10, 1.8); play('build', 0.6); o.el.classList.add('landed'); o.el.querySelector('.eta').textContent = ''; o.el.style.zIndex = 8 + e.y * 2; }, 420);
   },
   crate_open(e) {
+    if (e.chinook) { const o = crs.get(e.crate); if (o) { crs.delete(e.crate); o.el.remove(); } S.drops = S.drops.filter(d => d.id !== e.crate); for (const pc of e.pieces) if (pc) { if (!S.pieces.find(q => q.id === pc.id)) S.pieces.push({ ...pc }); const po = pcs.get(pc.id) || makePiece(pc); updPiece(po, pc); po.el.animate([{ transform: T(e.x, e.y) + ' scale(.3)', opacity: 0 }, { transform: T(pc.x, pc.y) }], { duration: 500, easing: 'ease-out' }); } bumpBlocks(e.id, e.blocks); chinookLootPanel(e); burst(...center(e.x, e.y), '#ffd34d', 24, 3, { star: true }); return; }
     S.drops = (S.drops || []).filter(o => o.id !== e.crate);
     const o = crs.get(e.crate), [cx, cy] = center(e.x, e.y);
     if (o) { o.dying = true; o.el.querySelector('.box').animate([{ transform: 'none', opacity: 1 }, { transform: 'scale(1.25)', opacity: 1, offset: 0.3 }, { transform: 'scale(.4) rotate(12deg)', opacity: 0 }], { duration: 420, fill: 'forwards' }).finished.then(() => { o.el.remove(); crs.delete(e.crate); }); }
@@ -1948,6 +1951,7 @@ function renderChaos() {
   for (const m of S.meteors || []) mark(m.x, m.y, 'mtr' + (m.at - S.round <= 1 ? ' soon' : ''), m.at - S.round);
   for (const sp of S.spawns || []) mark(sp.x, sp.y, 'spawn ' + sp.kind, sp.at - S.round);
   for (const sp of S.zspawns || []) mark(sp.x, sp.y, 'zspawn');
+  if (S.chinook) mark(S.chinook.x, S.chinook.y, 'chinmark');
   for (const b of S.bananas || []) mark(b.x, b.y, 'banana').innerHTML = '<img src="/cards/banana.png" alt="">';
   for (const po of S.portals || []) { mark(po.a[0], po.a[1], 'portal pa'); mark(po.b[0], po.b[1], 'portal pb'); }
   for (const sm of S.smokes || []) { const d = mark(sm.x - 1, sm.y - 1, 'smokecloud'); d.innerHTML = '<i></i><i></i><i></i><i></i><i></i>'; }
@@ -1967,6 +1971,9 @@ function renderChaos() {
   for (const m of S.monsters || []) { const t = m.target != null && pcs.get(m.target); if (t) t.el.classList.add('hunted', m.kind === 'scp' ? 'byscp' : m.kind === 'bear' ? 'bybear' : 'bysnail'); }
   // вертолёт
   loopSound('heli-rotor', !!S.heli && !S.over, 0.55);
+  loopSound('chinook-loop', !!S.chinook && !S.over, 0.7);
+  if (S.chinook && !chinEl) { makeChinook(); chinEl.style.transform = chinT(S.chinook.x, S.chinook.y, 0); chinShadow.style.transform = chinT(S.chinook.x, S.chinook.y, 0, 1); }
+  if (!S.chinook && chinEl && !chinEl.querySelector('.chcrate')) { /* улетает */ } else if (!S.chinook && chinEl) removeChinook();
   if (S.heli) { if (!heliEl) makeHeli(); placeHeli(S.heli.x, S.heli.y); }
   else if (heliEl && !heliEl.dataset.dying) { heliEl.remove(); heliShadow.remove(); heliEl = heliShadow = null; }
   // торнадо
@@ -2160,6 +2167,39 @@ function resumeCountdown(ms) {
   const step = () => { if (!d.isConnected) return; if (n <= 0) { d.remove(); document.body.classList.remove('paused'); return; } box.innerHTML = `<div class="pcount">${n}</div><small>игра продолжается</small>`; play('tick', 0.6); n--; setTimeout(step, 1000); };
   step();
 }
+// ---------- Чинук ----------
+const CHINOOK_SVG = `<svg viewBox="0 0 120 300" class="chsvg"><defs><linearGradient id="chB" x1="0" x2="1"><stop offset="0" stop-color="#3a4630"/><stop offset=".5" stop-color="#66764f"/><stop offset="1" stop-color="#36412d"/></linearGradient></defs>
+  <rect x="44" y="40" width="32" height="222" rx="15" fill="url(#chB)" stroke="#1f2618" stroke-width="2.5"/>
+  <path d="M48 46 Q60 22 72 46 Z" fill="#2c3a4a" stroke="#1f2618" stroke-width="2"/>
+  <rect x="48" y="52" width="24" height="12" rx="4" fill="#2c3a4a" opacity=".85"/>
+  <g fill="#4d5a3c" stroke="#1f2618" stroke-width="2"><rect x="30" y="205" width="16" height="34" rx="7"/><rect x="74" y="205" width="16" height="34" rx="7"/></g>
+  <rect x="50" y="232" width="20" height="40" rx="8" fill="#55633f" stroke="#1f2618" stroke-width="2"/>
+  <g fill="#1f2618" opacity=".55"><circle cx="60" cy="100" r="3"/><circle cx="60" cy="130" r="3"/><circle cx="60" cy="160" r="3"/></g>
+  <circle cx="60" cy="70" r="7" fill="#2a3322"/><circle cx="60" cy="236" r="7" fill="#2a3322"/>
+  <g class="rot r1" style="transform-origin:60px 70px"><circle cx="60" cy="70" r="58" fill="rgba(30,35,25,.18)"/><g stroke="#1b1f16" stroke-width="5" stroke-linecap="round"><line x1="60" y1="70" x2="60" y2="13"/><line x1="60" y1="70" x2="109" y2="99"/><line x1="60" y1="70" x2="11" y2="99"/></g></g>
+  <g class="rot r2" style="transform-origin:60px 236px"><circle cx="60" cy="236" r="58" fill="rgba(30,35,25,.18)"/><g stroke="#1b1f16" stroke-width="5" stroke-linecap="round"><line x1="60" y1="236" x2="60" y2="179"/><line x1="60" y1="236" x2="109" y2="265"/><line x1="60" y1="236" x2="11" y2="265"/></g></g>
+  <g class="hang"><line x1="60" y1="150" x2="60" y2="150" stroke="#222" stroke-width="2"/></g></svg>`;
+let chinEl = null, chinShadow = null;
+const chinT = (x, y, ang, sh) => `translate(${(x + 0.5) * s + (sh ? s * 1.4 : 0)}px,${(y + 0.5) * s + (sh ? s * 2.1 : 0)}px) translate(-50%,-50%) rotate(${ang}deg)`;
+function makeChinook() {
+  chinShadow = document.createElement('div'); chinShadow.className = 'chinook shadow'; chinShadow.innerHTML = CHINOOK_SVG; $('layerObj').appendChild(chinShadow);
+  chinEl = document.createElement('div'); chinEl.className = 'chinook'; chinEl.innerHTML = CHINOOK_SVG + '<div class="chcrate"><img src="/pieces/chinook-crate.png" alt=""></div>'; $('layerFloat').appendChild(chinEl);
+}
+function removeChinook() { chinEl?.remove(); chinShadow?.remove(); chinEl = chinShadow = null; }
+function flyChinook(from, to, ang, dur) {
+  if (!chinEl) makeChinook();
+  chinEl.dataset.ang = ang;
+  for (const [el, sh] of [[chinEl, 0], [chinShadow, 1]]) el.animate([{ transform: chinT(...from, ang, sh) }, { transform: chinT(...to, ang, sh) }], { duration: dur, easing: 'ease-out', fill: 'forwards' }).finished.then(() => { el.style.transform = chinT(...to, ang, sh); el.getAnimations().forEach(a => a.cancel()); });
+}
+function chinookLootPanel(e) {
+  const p = E.player(S, e.id), ov = document.createElement('div'); ov.className = 'chinloot';
+  const items = [...e.kinds.map((k, i) => `<div class="lslot"><div class="lpiece" style="--rc:${RARITY[k].c}">${pieceSVG(PIECE_KEYS[k], p ? p.color : '#eee')}<b>${E.PIECE_NAMES[k]}${e.pieces[i] ? '' : ' → монеты'}</b></div></div>`), ...e.cards.map(c => `<div class="lslot">${gameCardHTML(c)}</div>`)];
+  ov.innerHTML = `<div class="ltitle"><b style="color:${p ? p.color : '#fff'}">${p ? esc(p.name) : '?'}</b> вскрыл ящик Чинука</div><div class="lrow">${items.join('')}</div>`;
+  document.body.appendChild(ov);
+  [...ov.querySelectorAll('.lslot')].forEach((sl, i) => sl.animate([{ transform: 'rotateY(90deg) scale(.6)', opacity: 0 }, { transform: 'rotateY(0) scale(1)', opacity: 1 }], { duration: 380, delay: 250 + i * 420, easing: 'ease-out', fill: 'backwards' }));
+  for (let i = 0; i < 4; i++) setTimeout(() => (i < 2 ? play('build', 0.8) : csnd('card-draw', 0.8)), 250 + i * 420);
+  ov.animate([{ opacity: 0 }, { opacity: 1, offset: 0.06 }, { opacity: 1, offset: 0.9 }, { opacity: 0 }], { duration: 4000, fill: 'forwards' }).finished.then(() => ov.remove());
+}
 // ---------- кусты ----------
 const grassEls = new Map();
 /** Кусты поверх фигур: в своём кусте (и где видно врага) — полупрозрачные. Сожжённые — декор под объектами. */
@@ -2346,6 +2386,24 @@ function lineFx(from, to, cls, dur) {
 function boltPath(ax, ay, bx, by) { const n = 10; let p = `M${ax},${ay}`; for (let i = 1; i < n; i++) { const t = i / n, px = ax + (bx - ax) * t, py = ay + (by - ay) * t, nx = -(by - ay), ny = bx - ax, l = Math.hypot(nx, ny) || 1, j = (Math.random() - 0.5) * s * 0.7; p += ` L${px + nx / l * j},${py + ny / l * j}`; } return p + ` L${bx},${by}`; }
 const CARD_FX = {
   card_play(e) { flyCard(e); },
+  chinook_in(e) {
+    S.chinook = { x: e.x, y: e.y, drop: S.round + 1 }; renderChaos();
+    const R = N + 4, dx = Math.cos(e.ang), dy = Math.sin(e.ang), ang = e.ang * 180 / Math.PI + 90;
+    flyChinook([e.x - dx * R, e.y - dy * R], [e.x, e.y], ang, 2000);
+    loopSound('chinook-loop', true, 0.7);
+    if (e.x != null) floatText(e.x, e.y - 1, 'Чинук!', '#d8e6c2', 0.8);
+  },
+  chinook_drop(e) {
+    S.chinook = null; renderChaos();
+    const c = chinEl && chinEl.querySelector('.chcrate'); if (c) c.remove();
+    if (!S.drops.find(d => d.id === e.crate.id)) S.drops.push({ ...e.crate });
+    const o = crs.get(e.crate.id) || makeCrate(e.crate); updCrate(o, e.crate);
+    o.el.querySelector('.drop').animate([{ transform: `translateY(${-s * 2.5}px) scale(1.4)` }, { transform: 'translateY(0) scale(1)' }], { duration: 260, easing: 'ease-in' });
+    setTimeout(() => { play('chinook-crash', 0.9); if (!calm) shake(2.6); puff(...center(e.x, e.y), 16, 1.6, 1.3); burst(...center(e.x, e.y), '#8a7a5a', 22, 3); }, 250);
+    setTimeout(() => { if (chinEl) { const a = +chinEl.dataset.ang || 0, r = (a - 90) * Math.PI / 180, R = N + 6; flyChinook([e.x, e.y], [e.x + Math.cos(r) * R, e.y + Math.sin(r) * R], a, 2600); setTimeout(() => { removeChinook(); loopSound('chinook-loop', false); }, 2500); } else loopSound('chinook-loop', false); }, 600);
+  },
+  chinook_away(e) { S.chinook = null; renderChaos(); removeChinook(); loopSound('chinook-loop', false); },
+  crate_unlock(e) { play('chinook-open', 1); const o = crs.get(e.crate); if (o) { o.el.classList.add('unlocked'); o.el.animate([{ filter: 'brightness(2.5)' }, { filter: 'none' }], { duration: 500 }); } burst(...center(e.x, e.y), '#ffd34d', 14, 2.4, { star: true }); floatText(e.x, e.y - 0.8, 'Открыто!', '#ffd34d', 0.8); },
   grass_enter(e) { const el = grassEls.get(e.y * N + e.x); if (el) el.querySelector('img').animate([{ rotate: '0deg' }, { rotate: '-7deg' }, { rotate: '6deg' }, { rotate: '-3deg' }, { rotate: '0deg' }], { duration: 450, easing: 'ease-out' }); burst(...center(e.x, e.y), '#6fbf4a', 6, 1.6); },
   grass_burn(e) { S.grass = (S.grass || []).filter(i => i !== e.y * N + e.x); (S.grassBurnt ||= []).push(e.y * N + e.x); burst(...center(e.x, e.y), '#ff9a3d', 10, 2.2); puff(...center(e.x, e.y), 4, 0.6); renderGrass(); },
   sell(e) {
@@ -3266,6 +3324,7 @@ function renderRules() {
     <h3>ХАОС</h3><p>Если хозяин включил ХАОС, каждые ${cfg.chaosEvery} кругов случается событие:</p><p><b>Метеоритный дождь</b> — ${cfg.meteorCount} клеток помечаются цифрами; каждый круг на одну из них падает метеорит и уничтожает всё, потом клетка ${cfg.meteorBurn} круга горит.<br><b>Улитка-убийца</b> — появляется в центре (через 2 круга после метки), неуязвима, раз в ${cfg.snailEvery} круга ползёт к жертве как король и съедает её, потом выбирает фигуру другого игрока.<br><b>SCP-096</b> — сидит и плачет, пока какая-нибудь фигура не сможет его взять («посмотрит»). Тогда кричит и бежит к ней по 2 клетки за круг, разрывает, потом ${cfg.scpRest} круга сидит. Убить нельзя.<br><b>Лава</b> — через круг вся вода на ${cfg.lavaRounds} круга становится лавой: суда и всё на воде сгорает. Ещё через круг лава один раз выходит из берегов на соседние клетки суши и сжигает всё на них; когда лава остывает, там остаётся гарь.<br><b>Патрульный вертолёт</b> — ${cfg.heliRounds} кругов летает над ареной; заметив ладью или ферзя в ${cfg.heliVision} клетках, наводится и в следующем круге даёт залп из 6 фугасов в 2 ряда, каждый с шансом 50% разрывает то, во что попал. Как только он влетает в зону ПВО, она стреляет: одна пушка сбивает с шансом 50%, две — наверняка. Сбитый вертолёт роняет 4 ящика (по половине аирдропа).<br><b>Хог райдер</b> — отмечает линию и в следующем круге проносится по ней, снося все постройки.<br><b>Заросли</b> — в середине карты вырастает таинственный куст; раз в 2 круга он захватывает 2 соседние клетки (в первую очередь с фигурами и постройками) и уничтожает всё на них. Сквозь куст ходить нельзя; ракеты, миномёт и метеориты его выжигают.<br><b>Дикий кабан</b> — выходит с края арены и бродит по клетке за круг; подошла фигура вплотную — всегда убегает от неё на 2 круга; взявший его получает ${cfg.boarReward} монет.<br><b>Медведь</b> — выходит с края и идёт к самой слабой ближайшей фигуре. Оказавшись вплотную к фигуре, с шансом 50% задирает её, иначе убегает от неё на 2 круга; короля не трогает — убегает. Взявший медведя получает ${cfg.bearReward} монет.<br><b>Торнадо</b> — ${cfg.tornadoRounds} круга бродит по полю и раскидывает фигуры из своей зоны 3×3. Улитка и SCP-096 бывают не больше одного раза за партию.</p>
     <h3>Режим ТУРБО</h3><p>Хозяин комнаты может включить ТУРБО: на старте на 30 монет больше, фермы приносят в 3 раза больше, карта на 20% меньше.</p>
     <h3>Карты</h3><p>Хозяин комнаты задаёт, сколько карт у каждого на старте (0–15); ещё по карте даёт каждый аирдроп (после фигуры крутится редкость: обычная 45%, редкая 25%, мифическая 15%, легендарная 15%). Карты лежат слева. Сыграть карту можно только в свой ход — ход она не тратит; не больше ${cfg.cardsPerTurn || 2} карт за ход. Нажми на карту, затем на подсвеченную клетку (Esc — отмена).<br>${Object.values(E.CARDS).map(c => `<b style="color:${RCOL[c.r]}">${c.name}</b> — ${c.text}.`).join('<br>')}</p>
+    <h3>Чинук</h3><p>Изредка (10%) вместо аирдропа прилетает Чинук — только пока арена не начала сужаться. Он зависает над зоной города, и через круг без парашюта роняет тяжёлый ящик: всё на этой клетке уничтожается. Ящик заперт 6 кругов и стоит как стена — его не пройти и не сломать. Когда таймер дойдёт до нуля, первая фигура, вставшая на ящик, получает 2 фигуры и 2 карты.</p>
     <h3>Кусты</h3><p>На каждой карте растут кусты. Фигура в кусте не видна врагам, пока рядом с ней (вплотную) нет их фигуры; король тоже может прятаться. Сквозь спрятанного врага можно пролететь, а встав на его клетку — взять. Враги видят только шорох, когда фигура входит в куст. Ракеты, миномёт, метеориты, пожар и взрывы сжигают куст насовсем.</p>
     <h3>Продажа</h3><p>Кнопка «💰 Продать» внизу: в свой ход можно продать до ${cfg.sellsPerTurn || 2} своих фигур или построек, стоящих вплотную к королю, за 50% их цены. Ход не тратится.</p>
     <h3>Режим МИНИ</h3><p>Карта 8×8 сразу и сужается только до 6×6, дальше пожар. Город в центре с зоной 3×3, две шахты, одно-два маленьких озера. До 6 игроков.</p>
@@ -3297,7 +3356,7 @@ function renderRules() {
 
 // ======================= ВЕРСИЯ =======================
 // Меняй при каждом обновлении: номер и три слова о главном.
-const VERSION = { n: 39, note: 'кусты' };
+const VERSION = { n: 40, note: 'Чинук' };
 $('ver').textContent = `version ${VERSION.n}: ${VERSION.note}`;
 
 // ======================= СТАРТ =======================

@@ -8,7 +8,7 @@ export const CFG = {
   pawnCost: 10, pawnUp: [10, 16, 24], pawnIncome: [2, 3, 4, 5], maxPawns: 4,   // «pawns» в состоянии — это фермы
   houseCost: 25, maxHouses: 3, housePawns: 2,                                    // дом: +2 к лимиту ферм
   cityIncome: 5, cityRadius: 2, cityKingDist: 6,                                 // город (один на карте), зона 5×5
-  sellsPerTurn: 2, sellShare: 0.5, cardsStart: 0, cardsPerTurn: 2, cardChance: [45, 25, 15, 15], peaReward: 3, wolfReward: 5, creeperReward: 0, smokeRounds: 2, portalRounds: 3, cloneRounds: 3, shieldRounds: 2, holeRounds: 2, hookRange: 5, thorRange: 6,
+  sellsPerTurn: 2, sellShare: 0.5, cardsStart: 0, cardsPerTurn: 2, cardChance: [45, 25, 15, 15], peaReward: 3, wolfReward: 5, creeperReward: 0, smokeRounds: 2, portalRounds: 3, cloneRounds: 3, shieldRounds: 2, holeRounds: 2, hookRange: 5, thorRange: 3,
   boarReward: 5, bearReward: 8, bearFlee: 2, zombieFirst: 6, zombieEvery: 4, zombieMin: 4, zombieReward: 1, chaosEvery: 5, meteorCount: 10, meteorBurn: 2, snailEvery: 2, scpRest: 2, lavaRounds: 3, heliRounds: 5, heliVision: 3, heliSpeed: 3, heliAAChance: 0.5, heliKill: 0.5, tornadoRounds: 3, hogWarn: 1,
   chinookChance: 0.1, chinookTimer: 6, dropFirst: 5, dropEvery: 9, dropFall: 3, dropCoins: 15, dropKinds: [1, 2, 3],   // аирдроп: ящик в зону города
   quarryIncome: 3, quarryRadius: 1, quarryKingDist: 3, quarries: 3,              // шахты (минимум 3), зона 3×3
@@ -1127,7 +1127,7 @@ export const CARDS = {
   pacman: { r: 3, name: 'Пакман', img: 'pacman', t: 'row', text: 'Едет по ряду и съедает всё чужое. Ферзь или король отбрасывают его' },
   midas: { r: 3, name: 'Мидас', img: 'midas', t: 'midas', text: 'Вражеский конь или пешка вплотную к твоей ладье или ферзю превращается в золото: фигура исчезает, тебе — её двойная цена' },
   impostor: { r: 3, name: 'Импостор', img: 'impostor', t: 'impostor', text: 'Вражеская фигура (не король и не ферзь) в радиусе 3 от короля становится твоей' },
-  thor: { r: 3, name: 'Молот Тора', img: 'thor', t: 'thor', text: 'Молния по линии от короля на 6 клеток: постройки разрушены, фигуры оглушены' },
+  thor: { r: 3, name: 'Молот Тора', img: 'thor', t: 'thor', text: 'Молния по линии от короля на 3 клетки: постройки разрушены, фигуры оглушены' },
   timestop: { r: 4, name: 'Остановка времени', img: 'timestop', t: 'none', text: 'Ещё 2 хода подряд, но только на стройку (фигуры не ходят); круг считается за один' },
   snap: { r: 4, name: 'Щелчок', img: 'snap', t: 'none', text: 'Исчезает половина всех фигур на арене, кроме королей. Твоих тоже' },
 };

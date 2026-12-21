@@ -2716,9 +2716,10 @@ const CARD_FX = {
     const sc = document.createElement('div'); sc.className = 'scaffold'; sc.style.transform = T(e.x, e.y); $('layerFloat').appendChild(sc);
     sc.animate([{ opacity: 0 }, { opacity: 1, offset: 0.1 }, { opacity: 1, offset: 0.85 }, { opacity: 0 }], { duration: 2100, fill: 'forwards' }).finished.then(() => sc.remove());
     const w = document.createElement('div'); w.className = 'wrench'; w.innerHTML = WRENCH_SVG; w.style.transform = T(e.x + 0.45, e.y - 0.45); $('layerFloat').appendChild(w);
-    w.animate([{ opacity: 0, rotate: '40deg' }, { opacity: 1, rotate: '-30deg', offset: 0.08 }, ...Array.from({ length: 4 }, (_, i) => [{ rotate: '25deg', offset: 0.12 + i * 0.2 }, { rotate: '-35deg', offset: 0.2 + i * 0.2 }]).flat(), { opacity: 1, rotate: '0deg', offset: 0.95 }, { opacity: 0, rotate: '0deg' }], { duration: 2200, fill: 'forwards' }).finished.then(() => w.remove());
+    w.animate([{ opacity: 0, rotate: '0deg' }, { opacity: 1, rotate: '0deg', offset: 0.08 }, ...Array.from({ length: 4 }, (_, i) => [{ rotate: '-14deg', offset: 0.14 + i * 0.2, easing: 'ease-in' }, { rotate: '0deg', offset: 0.2 + i * 0.2, easing: 'ease-out' }]).flat(), { opacity: 1, rotate: '0deg', offset: 0.95 }, { opacity: 0, rotate: '0deg' }], { duration: 2200, fill: 'forwards' }).finished.then(() => w.remove());   // спокойные удары, без тряски
     const [cx, cy] = center(e.x, e.y);
-    for (let i = 0; i < 4; i++) setTimeout(() => { play('build', 0.55); burst(cx + s * 0.25, cy - s * 0.1, '#ffd34d', 7, 1.6, { star: true }); puff(cx, cy + s * 0.3, 3, 0.6, 0.6); }, 280 + i * 440);
+    play('repair', 0.9);
+    for (let i = 0; i < 4; i++) setTimeout(() => { burst(cx + s * 0.25, cy - s * 0.1, '#ffd34d', 7, 1.6, { star: true }); puff(cx, cy + s * 0.3, 3, 0.6, 0.6); }, 280 + i * 440);
     setTimeout(() => { burst(cx, cy, '#a8f08a', 22, 3, { star: true }); play('pawn-max', 0.7); }, 1950);
   },
   scan(e) {   // спутник 5G: волны летят к кустам, радар просвечивает их, одна клетка выгорает
@@ -3837,7 +3838,7 @@ function renderRules() {
 
 // ======================= ВЕРСИЯ =======================
 // Меняй при каждом обновлении: номер и три слова о главном.
-const VERSION = { n: 60, note: 'свои постройки больше не полупрозрачные' };
+const VERSION = { n: 61, note: 'звук починки, Молот Тора 3 клетки' };
 $('ver').textContent = `version ${VERSION.n}: ${VERSION.note}`;
 
 // ======================= СТАРТ =======================

@@ -1238,10 +1238,10 @@ body.replaying #hand,body.replaying .shop,body.replaying #gameNav{opacity:.35;po
 
 /* v59: починка руин */
 .repbtn{position:absolute;left:0;top:0;width:var(--s);height:var(--s);z-index:97;pointer-events:auto;background:none;border:0;padding:0;cursor:pointer;display:flex;align-items:flex-start;justify-content:flex-end}
-.repbtn svg{width:46%;height:46%;filter:drop-shadow(0 2px 3px rgba(0,0,0,.6));animation:repbob 1.2s ease-in-out infinite;margin:4% 4% 0 0}
+.repbtn svg{width:46%;height:46%;filter:drop-shadow(0 2px 3px rgba(0,0,0,.6));animation:reppulse 1.6s ease-in-out infinite;margin:4% 4% 0 0;transition:transform .15s}
 .repbtn b{position:absolute;right:2%;top:46%;font:800 calc(var(--s)*.2)/1 system-ui;color:#ffd34d;text-shadow:0 1px 2px #000}
-.repbtn:hover svg{transform:scale(1.2) rotate(-15deg)}
-@keyframes repbob{0%,100%{transform:rotate(-10deg)}50%{transform:rotate(12deg)}}
+.repbtn:hover svg{transform:scale(1.15)}
+@keyframes reppulse{0%,100%{filter:drop-shadow(0 2px 3px rgba(0,0,0,.6))}50%{filter:drop-shadow(0 0 5px rgba(255,211,77,.9))}}
 .wrench{position:absolute;left:0;top:0;width:var(--s);height:var(--s);pointer-events:none;z-index:98;transform-origin:20% 80%}
 .wrench svg{width:70%;height:70%;filter:drop-shadow(0 3px 4px rgba(0,0,0,.5))}
 .scaffold{position:absolute;left:0;top:0;width:var(--s);height:var(--s);pointer-events:none;z-index:96;background:repeating-linear-gradient(90deg,transparent 0 22%,rgba(196,150,90,.9) 22% 26%,transparent 26% 48%),repeating-linear-gradient(0deg,transparent 0 30%,rgba(196,150,90,.8) 30% 34%,transparent 34% 50%);border-radius:4px;mix-blend-mode:normal;opacity:.85}

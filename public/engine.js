@@ -25,7 +25,7 @@ export const CFG = {
   towerCost: 35, maxTowers: 3, towerRadius: 2,                         // сторожевая башня
   bankCost: 25, maxBanks: 1, depositTurns: 2,                            // банк (больше не строится)
   labCost: 25, maxLabs: 1, artRange: 6, artSalvo: 5, artMortarMiss: 0.05, sapperReward: 10,   // лаборатория
-  research: { amph: [0, 3], art: [0, 3], fert: [0, 3], acad: [0, 3] },   // [цена, ходов]: бесплатно, 3 круга, одно на игрока
+  research: { amph: [0, 3], art: [0, 3], fert: [0, 3], acad: [0, 3] },   // [цена, своих ходов]: бесплатно, 3 круга, по одному за раз
   deposits: { wood: [15, 25], metal: [30, 42], sulfur: [50, 65] },
   mineCost: 15, maxMines: 5,                                             // мина
   barracksCost: 40, maxBarracks: 1, barracksEvery: 3,                    // казарма
@@ -2218,7 +2218,6 @@ export function research(S, id, key) {
   if (!lab) return { ok: false, err: 'Нужна лаборатория' };
   if ((p.tech || {})[key]) return { ok: false, err: 'Уже изучено' };
   if (p.research) return { ok: false, err: 'Лаборатория занята другим исследованием' };
-  if (Object.keys(p.tech || {}).length) return { ok: false, err: 'Изучить можно только одно улучшение' };
   if (p.blocks < r[0]) return { ok: false, err: `Нужно ${r[0]} монет` };
   p.blocks -= r[0];
   p.research = { key, at: p.turns + r[1], turns: r[1] };

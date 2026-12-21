@@ -1260,3 +1260,5 @@ body.replaying #hand,body.replaying .shop,body.replaying #gameNav{opacity:.35;po
 .grass.onfire::after{content:"";position:absolute;left:10%;right:10%;bottom:20%;height:70%;border-radius:50% 50% 40% 40%;background:radial-gradient(ellipse at 50% 80%,rgba(255,230,120,.9),rgba(255,120,30,.75) 40%,rgba(229,60,30,.0) 70%);mix-blend-mode:screen;animation:bushflame .28s ease-in-out infinite alternate;pointer-events:none}
 @keyframes bushburn{from{transform:translateY(0) scale(1)}to{transform:translateY(-2%) scale(1.03)}}
 @keyframes bushflame{from{transform:scaleY(.85) translateY(6%);opacity:.75}to{transform:scaleY(1.12) translateY(-4%);opacity:1}}
+.hint.ignite{background:radial-gradient(circle,rgba(255,122,31,.6) 0 22%,rgba(255,122,31,.15) 23% 60%,transparent 61%);cursor:pointer}
+.hint.ignite:hover{background:rgba(255,122,31,.35)}

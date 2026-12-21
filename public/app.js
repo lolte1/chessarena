@@ -540,7 +540,7 @@ function applyState() {
   renderScorch();
   if (sel && !selObj()) sel = null;
   if (mode !== 'move') for (const o of [...pcs.values(), ...pws.values()]) o.el.classList.remove('lift');
-  if (mode && !canAct() && !((mode === 'move' || mode === 'buy' || BUILD_MODES.includes(mode)) && canPlan())) setMode(null);
+  if (mode && mode !== 'ignite' && !canAct() && !((mode === 'move' || mode === 'buy' || BUILD_MODES.includes(mode)) && canPlan())) setMode(null);
   if (premove && !canPlan() && !canAct()) premove = null;
   refreshTurnMarks();
   updateView();
@@ -631,6 +631,8 @@ function buildHints(add) {
   } else if (BUILD_MODES.includes(mode)) {
     const t = mode;
     E.targetsFor(S, me, t).forEach(([x, y], i) => add(x, y, canAct() ? 'build' : 'build pre', i).onclick = () => canAct() ? sendAct({ type: t, x, y }) : planBuild(t, x, y));
+  } else if (mode === 'ignite') {   // админ: поджечь куст
+    (S.grass || []).filter(i => S.cells[i]).forEach((i, k) => add(i % N, (i / N) | 0, 'ignite', k).onclick = () => { send({ t: 'admin', op: 'ignite', arg: `${i % N},${(i / N) | 0}` }); setMode(null); });
   } else if (mode === 'scan') {   // спутник: выбор до 3 соседних клеток кустов
     const cand = scanCands();
     cand.forEach(([x, y], i) => add(x, y, 'scan', i).onclick = () => {
@@ -678,7 +680,7 @@ function openAdmin() {
       <h4>Монеты</h4><div class="admrow">${[10, 50, 100, 500, 1000].map(n => `<button class="btn gray sm" data-give="${n}">+${n}</button>`).join('')}<button class="btn gray sm" data-give="-50">−50</button></div>
       <h4>Фигура</h4><div class="admrow">${[5, 1, 2, 3, 4].map(k => B('piece', k, `<span class="admpc">${pieceSVG(PIECE_KEYS[k], '#eee')}</span>`)).join('')}</div>
       <h4>Карта</h4><div class="admrow"><select id="admCard">${Object.entries(E.CARDS).sort((x, y) => x[1].r - y[1].r).map(([k, c]) => `<option value="${k}">${'◆'.repeat(c.r)} ${esc(c.name)}</option>`).join('')}</select><button class="btn green sm" id="admCardGo">Дать</button>${B('card', 'random', '🎲')}</div>
-      <h4>События</h4><div class="admrow">${B('airdrop', '', '📦 Аирдроп')}${B('chinook', '', '🚁 Чинук')}${B('unlock', '', '🔓 Открыть ящики')}${B('zombies', '', '🧟 Зомби')}${B('clearmon', '', '🧹 Убрать монстров')}${B('reveal', '', '🌿 Убрать кусты')}</div>
+      <h4>События</h4><div class="admrow">${B('airdrop', '', '📦 Аирдроп')}${B('chinook', '', '🚁 Чинук')}${B('unlock', '', '🔓 Открыть ящики')}${B('zombies', '', '🧟 Зомби')}${B('clearmon', '', '🧹 Убрать монстров')}${B('reveal', '', '🌿 Убрать кусты')}<button class="btn gray sm" id="admIgnite">🔥 Поджечь куст</button></div>
       <h4>Хаос</h4><div class="admrow">${Object.entries(E.CHAOS_NAMES).map(([k, n]) => B('chaos', k, n)).join('')}</div>
       <h4>Тест</h4><div class="admrow"><button class="btn gray sm" id="admFork">♞ Вилка</button><button class="btn gray sm" id="admReload">🚀 Перезарядка</button></div>
     </div>
@@ -688,6 +690,7 @@ function openAdmin() {
   document.querySelectorAll('[data-give]').forEach(b => b.onclick = () => send({ t: 'admin', op: 'coins', id: who(), amount: +b.dataset.give }));
   document.querySelectorAll('[data-op]').forEach(b => b.onclick = () => { send({ t: 'admin', op: b.dataset.op, arg: b.dataset.arg, id: who() }); if (!stay[b.dataset.op]) closeModal(); });
   $('admCardGo').onclick = () => send({ t: 'admin', op: 'card', arg: $('admCard').value, id: who() });
+  $('admIgnite').onclick = () => { closeModal(); setMode('ignite'); toast('Выбери куст'); };
   $('admFork').onclick = () => { send({ t: 'admin', op: 'fork' }); closeModal(); };
   $('admReload').onclick = () => { send({ t: 'admin', op: 'reload' }); closeModal(); };
   $('admClose').onclick = closeModal;
@@ -3861,7 +3864,7 @@ function renderRules() {
 
 // ======================= ВЕРСИЯ =======================
 // Меняй при каждом обновлении: номер и три слова о главном.
-const VERSION = { n: 62, note: 'карта Молотов' };
+const VERSION = { n: 63, note: 'админ: поджечь куст' };
 $('ver').textContent = `version ${VERSION.n}: ${VERSION.note}`;
 
 // ======================= СТАРТ =======================

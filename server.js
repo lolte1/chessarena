@@ -254,7 +254,7 @@ class Room {
           if (!r.ok) return this.send(m, { t: 'error', msg: r.err });
           this.sysChat('Админ расставил тестовую вилку конём');
           this.send(m, { t: 'admin_ok', msg: 'Готово: сходи конём на подсвеченную клетку', sqs: [r.from, r.to] });
-        } else if (['chinook', 'airdrop', 'unlock', 'chaos', 'zombies', 'clearmon', 'card', 'piece', 'reveal'].includes(msg.op)) {
+        } else if (['chinook', 'airdrop', 'unlock', 'chaos', 'zombies', 'clearmon', 'card', 'piece', 'reveal', 'ignite'].includes(msg.op)) {
           const r = E.adminOp(this.S, m.id, msg.op, msg.arg, msg.id != null ? String(msg.id) : null);
           if (!r.ok) return this.send(m, { t: 'error', msg: r.err });
           this.sysChat('Админ: ' + r.msg);

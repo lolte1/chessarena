@@ -2509,6 +2509,14 @@ export function adminOp(S, hid, op, arg, who) {
     S.pieces.push({ id: S.nid++, owner: p.id, kind, x, y });
     return { ok: true, msg: `${p.name}: ${PIECE_NAMES[kind]}` };
   }
+  if (op === 'ignite') {   // поджечь куст, как при попадании молотова
+    const [x, y] = String(arg || '').split(',').map(Number);
+    if (!inGrid(S, x, y) || !grassAt(S, x, y)) return { ok: false, err: 'Там нет куста' };
+    ev.push({ type: 'molotov_hit', id: hid, x, y });
+    destroyAt(S, x, y, ev); (S.bfire ||= []).push({ i: y * n + x, lit: S.turnNo });
+    afterKills(S, ev);
+    return { ok: true, events: ev, msg: 'Куст подожжён' };
+  }
   if (op === 'reveal') { S.grass = []; syncGrass(S); return { ok: true, msg: 'Кусты убраны' }; }
   return { ok: false, err: 'Неизвестная команда' };
 }

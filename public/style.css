@@ -1209,3 +1209,17 @@ body.replaying #hand,body.replaying .shop,body.replaying #gameNav{opacity:.35;po
 .musfile{display:block;background:#1e1d1b;border:1px dashed #666;border-radius:8px;padding:12px;text-align:center;cursor:pointer;color:#ccc}
 .musfile input{display:none}
 .musfile:hover{border-color:#81b64c}
+
+/* v56: иконки статистики */
+.sti{display:inline-flex;width:20px;height:20px;align-items:center;justify-content:center;vertical-align:middle}
+.sti img,.sti .pz,.sti svg{width:100%;height:100%;object-fit:contain}
+.sti.ic svg{width:16px;height:16px}
+.sti.brl{background:#1baca6;color:#fff;border-radius:50%;font:900 10px/1 system-ui;width:18px;height:18px}
+.sttab th .sti{width:22px;height:22px}
+.sttab th{cursor:help}
+.award .ai .sti{width:30px;height:30px}
+.award .ai .sti.brl{width:26px;height:26px;font-size:13px}
+.award,.pstats div{cursor:help}
+.pstats .sti{width:22px;height:22px;margin-bottom:2px}
+.sti.ic{color:#e0e0e0}
+.sti.brl{font:900 11px/1 system-ui;letter-spacing:-1px;width:20px;height:20px}

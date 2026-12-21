@@ -1182,24 +1182,45 @@ function showOverModal(tab) {
   if ($('mRe')) $('mRe').onclick = () => send({ t: 'rematch' });
   $('mView').onclick = closeModal;
 }
+// иконки и подсказки для статистики (из готовых картинок игры)
+const SI = (k, c = '#e8e8e8') => `<span class="sti">${pieceSVG(k, c)}</span>`, SIMG = src => `<span class="sti"><img src="${src}" alt=""></span>`, SIC = n => `<span class="sti ic">${ICON[n]}</span>`;
+const STAT_META = {
+  games: [() => SIC('board'), 'Партий', 'Сколько партий сыграно (без ботов и без админ-панели)'],
+  wins: [() => SIMG('/badges/win.png'), 'Побед', 'Партии, где ты (или твоя команда) остался последним'],
+  podiums: [() => SIC('trophy'), 'В тройке', 'Сколько раз занял 1–3 место'],
+  captures: [() => SI('knight'), 'Взятий', 'Сколько фигур противников ты взял'],
+  kingKills: [() => SI('king'), 'Королей взято', 'Сколько вражеских королей ты взял'],
+  lost: [() => SIC('heartEmpty'), 'Потерь', 'Сколько твоих фигур погибло'],
+  earned: [() => SIC('brick'), 'Заработано', 'Все монеты, полученные за партию: доход, взятия, ящики, продажи'],
+  peak: [() => SI('bank'), 'Пик казны', 'Больше всего монет в казне одновременно'],
+  bought: [() => SI('bishop'), 'Куплено фигур', 'Сколько фигур куплено в магазине'],
+  built: [() => SI('farm'), 'Пешек', 'Сколько ферм-пешек построено'],
+  cards: [() => SIMG('/cards/qblock.png'), 'Карт сыграно', 'Сколько карт разыграно'],
+  sold: [() => SIMG('/pieces/sell.png'), 'Продано', 'Сколько фигур и построек продано у короля'],
+  launched: [() => SI('silo'), 'Залпов', 'Сколько залпов ракет и мин запущено'],
+  brill: [() => '<span class="sti brl">!!</span>', 'Ходов !!', 'Бриллиантовые ходы: жертва ладьи или ферзя и вилки конём'],
+  mvp: [() => SIC('crown'), 'Фигура партии', 'Сколько раз твоя фигура взяла больше всех за партию'],
+  rounds: [() => SIC('clock'), 'Кругов сыграно', 'Сумма кругов во всех партиях'],
+  best: [() => SI('crate'), 'Крупная добыча', 'Больше всего монет за одно взятие'],
+};
 /** Статистика партии: таблица по игрокам и награды. */
 function statsHTML(S) {
   const ps = [...S.players].sort((a, b) => (a.place || 99) - (b.place || 99)), st = p => p.stats || {};
-  const cols = [['Взятий', p => st(p).captures], ['Потерь', p => st(p).lost], ['Заработал', p => st(p).earned], ['Пик казны', p => st(p).peak], ['Купил', p => st(p).bought], ['Пешек', p => st(p).built], ['Карт', p => st(p).cards], ['Продал', p => st(p).sold], ['Ракет', p => st(p).launched], ['!!', p => st(p).brill]];
+  const cols = ['captures', 'lost', 'earned', 'peak', 'bought', 'built', 'cards', 'sold', 'launched', 'brill'].map(k => [k, p => st(p)[k]]);
   const best = cols.map(([, f]) => Math.max(0, ...ps.map(p => f(p) || 0)));
-  const table = `<div class="stwrap"><table class="sttab"><tr><th></th><th>#</th>${cols.map(c => `<th>${c[0]}</th>`).join('')}</tr>${ps.map(p => `<tr class="${p.id === me ? 'me' : ''}"><td class="stn"><span class="sw">${pieceSVG('king', p.color)}</span>${esc(p.name)}</td><td>${p.place || '—'}</td>${cols.map(([, f], i) => { const v = f(p) || 0; return `<td class="${v && v === best[i] && i !== 1 ? 'top' : ''}">${v}</td>`; }).join('')}</tr>`).join('')}</table></div>`;
+  const table = `<div class="stwrap"><table class="sttab"><tr><th></th><th title="Место в партии">#</th>${cols.map(([k]) => `<th title="${STAT_META[k][1]}: ${STAT_META[k][2]}">${STAT_META[k][0]()}</th>`).join('')}</tr>${ps.map(p => `<tr class="${p.id === me ? 'me' : ''}"><td class="stn"><span class="sw">${pieceSVG('king', p.color)}</span>${esc(p.name)}</td><td>${p.place || '—'}</td>${cols.map(([, f], i) => { const v = f(p) || 0; return `<td class="${v && v === best[i] && i !== 1 ? 'top' : ''}">${v}</td>`; }).join('')}</tr>`).join('')}</table></div>`;
   const top = (f, min = 1) => { let b = null; for (const p of ps) if ((f(p) || 0) >= min && (!b || f(p) > f(b))) b = p; return b; };
   const aw = [];
-  const award = (icon, title, p, val) => p && aw.push(`<div class="award"><div class="ai">${icon}</div><div><b>${title}</b><span style="color:color-mix(in srgb,${p.color} 65%,#fff)">${esc(p.name)}</span><small>${val}</small></div></div>`);
-  if (S.mvp) { const p = E.player(S, S.mvp.owner); if (p) aw.push(`<div class="award mvp"><div class="ai">${pieceSVG(PIECE_KEYS[S.mvp.kind], p.color)}</div><div><b>Фигура партии</b><span style="color:color-mix(in srgb,${p.color} 65%,#fff)">${E.PIECE_NAMES[S.mvp.kind]} · ${esc(p.name)}</span><small>${S.mvp.caps} ${ru(S.mvp.caps, 'взятие', 'взятия', 'взятий')}</small></div></div>`); }
+  const award = (k, title, p, val) => p && aw.push(`<div class="award" title="${STAT_META[k][2]}"><div class="ai">${STAT_META[k][0]()}</div><div><b>${title}</b><span style="color:color-mix(in srgb,${p.color} 65%,#fff)">${esc(p.name)}</span><small>${val}</small></div></div>`);
+  if (S.mvp) { const p = E.player(S, S.mvp.owner); if (p) aw.push(`<div class="award mvp" title="Фигура, взявшая больше всех фигур за партию"><div class="ai">${pieceSVG(PIECE_KEYS[S.mvp.kind], p.color)}</div><div><b>Фигура партии</b><span style="color:color-mix(in srgb,${p.color} 65%,#fff)">${E.PIECE_NAMES[S.mvp.kind]} · ${esc(p.name)}</span><small>${S.mvp.caps} ${ru(S.mvp.caps, 'взятие', 'взятия', 'взятий')}</small></div></div>`); }
   let b;
-  b = top(p => st(p).captures); award('⚔️', 'Мясник', b, b && `${st(b).captures} ${ru(st(b).captures, 'взятие', 'взятия', 'взятий')}`);
-  b = top(p => st(p).earned); award('💰', 'Богач', b, b && `заработал ${st(b).earned}`);
-  b = top(p => st(p).best); award('🎯', 'Крупная добыча', b, b && `+${st(b).best} за одно взятие`);
-  b = top(p => st(p).brill); award('💎', 'Бриллиант', b, b && `${st(b).brill} ${ru(st(b).brill, 'ход', 'хода', 'ходов')} !!`);
-  b = top(p => st(p).bought); award('🏗️', 'Полководец', b, b && `купил ${st(b).bought} ${ru(st(b).bought, 'фигуру', 'фигуры', 'фигур')}`);
-  b = top(p => st(p).cards); award('🃏', 'Картёжник', b, b && `${st(b).cards} ${ru(st(b).cards, 'карта', 'карты', 'карт')}`);
-  b = top(p => st(p).launched); award('🚀', 'Ракетчик', b, b && `${st(b).launched} ${ru(st(b).launched, 'залп', 'залпа', 'залпов')}`);
+  b = top(p => st(p).captures); award('captures', 'Мясник', b, b && `${st(b).captures} ${ru(st(b).captures, 'взятие', 'взятия', 'взятий')}`);
+  b = top(p => st(p).earned); award('earned', 'Богач', b, b && `заработал ${st(b).earned}`);
+  b = top(p => st(p).best); award('best', 'Крупная добыча', b, b && `+${st(b).best} за одно взятие`);
+  b = top(p => st(p).brill); award('brill', 'Бриллиант', b, b && `${st(b).brill} ${ru(st(b).brill, 'ход', 'хода', 'ходов')} !!`);
+  b = top(p => st(p).bought); award('bought', 'Полководец', b, b && `купил ${st(b).bought} ${ru(st(b).bought, 'фигуру', 'фигуры', 'фигур')}`);
+  b = top(p => st(p).cards); award('cards', 'Картёжник', b, b && `${st(b).cards} ${ru(st(b).cards, 'карта', 'карты', 'карт')}`);
+  b = top(p => st(p).launched); award('launched', 'Ракетчик', b, b && `${st(b).launched} ${ru(st(b).launched, 'залп', 'залпа', 'залпов')}`);
   return `<div class="awards">${aw.join('')}</div>${table}<p class="stnote">Партия: ${S.round} ${ru(S.round, 'круг', 'круга', 'кругов')}</p>`;
 }
 const resBadge = win => `<img class="pz" alt="" src="/badges/${win ? 'win' : 'loss'}.png">`;
@@ -1427,7 +1448,6 @@ const FX = {
     o.el.animate([{ transform: tr + ' translateY(-110%)', opacity: 0 }, { transform: tr, opacity: 1 }], { duration: 225, easing: 'cubic-bezier(.4,0,.6,1)' });
     setTimeout(() => { burst(...center(pc.x, pc.y), '#ffd34d', calm ? 8 : 20, 3.5, { star: true }); burst(...center(pc.x, pc.y), colorOf(pc.owner), 12, 3); shake(0.6); }, 260);
     playAny(['promote-' + PIECE_KEYS[pc.kind]]) || play(e.id === me ? 'move-self' : 'move-opponent');
-    floatText(pc.x, pc.y - 0.7, E.PIECE_NAMES[pc.kind] + '!', '#ffd34d', 0.8);
     bumpBlocks(e.id, e.blocks);
     lastHl([[pc.x, pc.y]]);
   },
@@ -1490,7 +1510,7 @@ const FX = {
     for (const id of e.structs || []) { const o = sts.get(id); if (o) { o.el.animate([{ opacity: 1 }, { opacity: 0, transform: o.el.style.transform + ' scale(.4)' }], { duration: 450, delay: 300, fill: 'forwards' }).finished.then(() => o.el.remove()); sts.delete(id); } }
     for (const id of e.walls || []) { const o = wls.get(id); if (o) { o.el.animate([{ opacity: 1 }, { opacity: 0, transform: o.el.style.transform + ' scale(.4)' }], { duration: 450, delay: 300, fill: 'forwards' }).finished.then(() => o.el.remove()); wls.delete(id); } }
   },
-  pass(e) { floatText(e.x, e.y - 0.4, 'пропуск', '#c8c7c5', 0.75); },
+  pass(e) { },
   wall(e) {
     const w = e.wall;
     if (!S.walls.find(o => o.id === w.id)) S.walls.push({ ...w });
@@ -1587,7 +1607,7 @@ const FX = {
   research(e) {
     const k = E.kingOf(S, e.id); if (k) for (let i = 0; i < 5; i++) flyBrick(k.x, k.y, e.x, e.y, i * 60);
     bumpBlocks(e.id, e.blocks); const p = E.player(S, e.id); if (p) p.research = { key: e.key, at: e.at };
-    floatText(e.x, e.y - 0.7, `🔬 ${E.TECH_NAMES[e.key]}`, '#7fd4ff', 0.6); if (e.id === me) play('build');
+    if (e.id === me) play('build');
     renderEco();
   },
   research_done(e) {
@@ -1896,13 +1916,11 @@ const FX = {
     const o = pcs.get(pc.id) || makePiece(pc); updPiece(o, pc);
     o.el.animate([{ transform: T(...e.from), opacity: 0 }, { transform: T(pc.x, pc.y), opacity: 1 }], { duration: 300, easing: 'ease-out' });
     burst(...center(pc.x, pc.y), colorOf(pc.owner), 12, 2.5);
-    floatText(pc.x, pc.y - 0.6, 'Новобранец!', '#ffd34d', 0.65);
     if (e.id === me) play('build');
   },
   deposit(e) {
     const k = E.kingOf(S, e.id);
     if (k) for (let i = 0; i < Math.min(6, Math.ceil(e.cost / 8)); i++) flyBrick(k.x, k.y, e.x, e.y, i * 55);
-    floatText(e.x, e.y - 0.7, `${E.DEPOSIT_NAMES[e.kind]}: ${e.cost} → ${e.pay}`, '#ffd34d', 0.6);
     bumpBlocks(e.id, e.blocks); if (e.id === me) play('build');
     const b = S.structs.find(o => o.id === e.bank); if (b) b.dep = { kind: e.kind, cost: e.cost, pay: e.pay, at: e.at };
   },
@@ -1976,7 +1994,6 @@ const FX = {
     o.el.animate([{ transform: T(w.x, w.y) + ' translateY(-140%) scale(.5)', opacity: 0 }, { transform: T(w.x, w.y) }], { duration: 420, easing: 'ease-in' });
     setTimeout(() => { burst(...center(w.x, w.y), '#b9b4aa', 22, 3.2); shake(0.8); }, 360);
     if (e.id === me) play('build');
-    floatText(w.x, w.y - 0.7, E.STRUCT[w.type].name, '#ffd34d', 0.62);
     bumpBlocks(e.id, e.blocks);
     lastHl([[w.x, w.y]]);
   },
@@ -2659,7 +2676,7 @@ const CARD_FX = {
     if (moved) slidePiece(e.piece, e.from, e.to, 300);
     setTimeout(() => {
       const o = pcs.get(e.piece); if (o) { const [ax, ay] = e.at, dx = (ax - e.to[0]) * 0.25, dy = (ay - e.to[1]) * 0.25; o.el.animate([{ transform: T(...e.to) }, { transform: T(e.to[0] + dx, e.to[1] + dy) }, { transform: T(...e.to) }], { duration: 220, easing: 'ease-out' }); }
-      play('illegal', 0.8); puff(...center(...e.at), 8, 1, 0.8); floatText(e.at[0], e.at[1] - 0.6, 'Упёрся!', '#ffb3a7', 0.75);
+      play('illegal', 0.8); puff(...center(...e.at), 8, 1, 0.8);
     }, moved ? 280 : 0);
   },
   chinook_in(e) {
@@ -2667,7 +2684,6 @@ const CARD_FX = {
     const R = N + 4, dx = Math.cos(e.ang), dy = Math.sin(e.ang), ang = e.ang * 180 / Math.PI + 90;
     flyChinook([e.x - dx * R, e.y - dy * R], [e.x, e.y], ang, 6500);
     loopSound('chinook-loop', true, 0.7);
-    if (e.x != null) floatText(e.x, e.y - 1, 'Чинук!', '#d8e6c2', 0.8);
   },
   chinook_drop(e) {
     const c = chinEl && chinEl.querySelector('.chcrate'); if (c) c.remove();
@@ -2696,7 +2712,7 @@ const CARD_FX = {
     slidePiece(e.piece, e.from, e.to, e.why === 'fus' ? 380 : 300);
     if (e.died) { const o = pcs.get(e.piece); if (o) o.el.animate([{ opacity: 1 }, { opacity: 0, filter: 'blur(2px)' }], { duration: 300, delay: 250, fill: 'forwards' }); }
   },
-  stun(e) { setStun(e.piece, true); floatText(e.x, e.y - 0.6, '✦ оглушён', '#ffe27a', 0.55); },
+  stun(e) { setStun(e.piece, true); },
   flash(e) {
     csnd('flashbang', 0.9);
     const f = document.createElement('div'); f.className = 'flashfx'; document.body.appendChild(f);
@@ -2778,7 +2794,6 @@ const CARD_FX = {
       if (o) o.el.animate([{ transform: T(e.stop.x, e.y) }, { transform: T(e.stop.x - dir * 0.12, e.y) + ' scale(1.25) rotate(' + (-dir * 12) + 'deg)', offset: 0.25 }, { transform: T(e.stop.x, e.y) + ' scale(.95)', offset: 0.6 }, { transform: T(e.stop.x, e.y) }], { duration: 520, easing: 'ease-out' });
       csnd('shield-hit-1', 0.9); if (!calm) shake(1.6); flashScreen('rgba(255,255,255,.18)');
       burst(...center(e.stop.x - dir * 0.5, e.y), '#ffffff', 16, 3, { star: true });
-      floatText(e.stop.x, e.y - 0.8, 'Отбит!', '#ffe27a', 0.85);
       const bx = x1 - dir * 3.2, by = e.y - 1.6;
       d.animate([
         { transform: T(x1, e.y) + ' rotate(0deg) scale(1)' },
@@ -3649,14 +3664,14 @@ function openLogin(tab = 'login') {
     setSession(r.token, r.profile); localStorage.setItem('ca.name', r.profile.name); closeModal(); toast(`Привет, ${r.profile.name}!`);
   };
 }
-const STAT_ROWS = [['games', 'Партий'], ['wins', 'Побед'], ['podiums', 'В тройке'], ['captures', 'Взятий'], ['kingKills', 'Королей взято'], ['lost', 'Потерь'], ['earned', 'Заработано'], ['bought', 'Куплено фигур'], ['built', 'Пешек'], ['cards', 'Карт сыграно'], ['launched', 'Залпов'], ['brill', 'Ходов !!'], ['mvp', 'Фигура партии'], ['rounds', 'Кругов сыграно']];
+const STAT_ROWS = ['games', 'wins', 'podiums', 'captures', 'kingKills', 'lost', 'earned', 'bought', 'built', 'cards', 'launched', 'brill', 'mvp', 'rounds'];
 async function openProfile(id) {
   const r = id === PROF.me?.id ? { profile: (await papi('me')).profile } : await papi('user/' + id);
   const p = r.profile; if (!p) return toast(r.err || 'Профиль не найден', 'err');
   const mine = PROF.me && p.id === PROF.me.id; if (mine) { p.avv = PROF.me.avv; PROF.me = { ...PROF.me, ...p }; }
   const st = p.stats, wr = st.games ? Math.round(st.wins / st.games * 100) : 0;
   modal(`<div class="mhead prof"><div class="pbig">${avatarHTML(p, 'pavb')}</div><h2>${esc(p.name)}</h2><p>${st.games ? `${st.wins} ${ru(st.wins, 'победа', 'победы', 'побед')} из ${st.games} · ${wr}%` : 'Ещё нет сыгранных партий'}</p></div>
-    <div class="mbody"><div class="pstats">${STAT_ROWS.map(([k, n]) => `<div><b>${st[k] || 0}</b><span>${n}</span></div>`).join('')}</div>
+    <div class="mbody"><div class="pstats">${STAT_ROWS.map(k => `<div title="${STAT_META[k][2]}">${STAT_META[k][0]()}<b>${st[k] || 0}</b><span>${STAT_META[k][1]}</span></div>`).join('')}</div>
     <p class="stnote">Считаются партии без ботов и без админ-панели.</p>
     ${mine ? `<div class="pedit"><label class="btn gray sm">Сменить аватар<input type="file" id="pfAv" accept="image/*" hidden></label>${p.avatar ? '<button class="btn gray sm" id="pfAvDel">Убрать аватар</button>' : ''}<button class="btn gray sm" id="pfOut">Выйти</button></div>` : ''}</div>
     <div class="mfoot"><button class="btn gray" id="pfClose">Закрыть</button></div>`);
@@ -3748,7 +3763,7 @@ function renderRules() {
 
 // ======================= ВЕРСИЯ =======================
 // Меняй при каждом обновлении: номер и три слова о главном.
-const VERSION = { n: 55, note: 'ящики как стена, ПОСЛЕДНЕЕ, Пакман ест всё' };
+const VERSION = { n: 56, note: 'иконки и подсказки в статистике' };
 $('ver').textContent = `version ${VERSION.n}: ${VERSION.note}`;
 
 // ======================= СТАРТ =======================

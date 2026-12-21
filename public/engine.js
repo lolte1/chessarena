@@ -25,7 +25,7 @@ export const CFG = {
   towerCost: 35, maxTowers: 3, towerRadius: 2,                         // сторожевая башня
   bankCost: 25, maxBanks: 1, depositTurns: 2,                            // банк (больше не строится)
   labCost: 25, maxLabs: 1, artRange: 6, artSalvo: 5, artMortarMiss: 0.05, sapperReward: 10,   // лаборатория
-  research: { amph: [50, 3], art: [40, 2], fert: [40, 2], acad: [40, 2] },   // [цена, ходов]
+  research: { amph: [0, 3], art: [0, 3], fert: [0, 3], acad: [0, 3] },   // [цена, ходов]: бесплатно, 3 круга, одно на игрока
   deposits: { wood: [15, 25], metal: [30, 42], sulfur: [50, 65] },
   mineCost: 15, maxMines: 5,                                             // мина
   barracksCost: 40, maxBarracks: 1, barracksEvery: 3,                    // казарма
@@ -715,6 +715,10 @@ function capture(S, x, y, by, ev, fromMove) {
     S.structs = S.structs.filter(o => o !== st);
     let reward = by && !ally(S, by.id, st.owner) ? Math.floor(S.cfg[STRUCT[st.type].cost] / 2) : 0;
     if (st.type === 'bank' && st.dep && by && !ally(S, by.id, st.owner)) reward += st.dep.cost;   // вклад достаётся тому, кто сломал банк
+    if ((st.type === 'silo' || st.type === 'mortar') && (S.strikes || []).some(o => o.silo === st.id)) {   // станцию сломали — наведённый залп отменяется
+      for (const o of S.strikes.filter(q => q.silo === st.id)) ev.push({ type: 'strike_cancel', strike: o.id, x: o.x, y: o.y, from: o.from });
+      S.strikes = S.strikes.filter(o => o.silo !== st.id);
+    }
     if (st.type === 'lab') { const o = player(S, st.owner); if (o && o.research) { ev.push({ type: 'research_lost', id: o.id, key: o.research.key }); o.research = null; } }
     if (reward) { by.blocks += reward; by.stats.earned += reward; }
     info = { what: 'struct', stype: st.type, id: st.id, owner: st.owner, x, y, reward, by: by ? by.id : null, blocks: by ? by.blocks : 0 };
@@ -2009,7 +2013,11 @@ export function beginTurn(S, ev) {
   const mine = (S.strikes || []).filter(st => st.owner === p.id);
   if (mine.length) {
     S._fallen = [];
-    for (const st of mine) { S.strikes = S.strikes.filter(o => o !== st); resolveStrike(S, st, ev); if (S.over) return; }
+    for (const st of mine) {
+      S.strikes = S.strikes.filter(o => o !== st);
+      if (st.silo != null && !S.structs.some(o => o.id === st.silo)) { ev.push({ type: 'strike_cancel', strike: st.id, x: st.x, y: st.y, from: st.from }); continue; }   // станции нет — залпа нет
+      resolveStrike(S, st, ev); if (S.over) return;
+    }
     checkWin(S, ev);
     if (S.over || !p.alive) return;
   }
@@ -2210,6 +2218,7 @@ export function research(S, id, key) {
   if (!lab) return { ok: false, err: 'Нужна лаборатория' };
   if ((p.tech || {})[key]) return { ok: false, err: 'Уже изучено' };
   if (p.research) return { ok: false, err: 'Лаборатория занята другим исследованием' };
+  if (Object.keys(p.tech || {}).length) return { ok: false, err: 'Изучить можно только одно улучшение' };
   if (p.blocks < r[0]) return { ok: false, err: `Нужно ${r[0]} монет` };
   p.blocks -= r[0];
   p.research = { key, at: p.turns + r[1], turns: r[1] };
@@ -2389,7 +2398,7 @@ export function eventDuration(e) {
     case 'zombie_dead': return 300;
     case 'bear_maul': return 500;
     case 'card_play': return e.r >= 3 ? 1500 : 700;
-    case 'repair': return 2300; case 'scan': return 1900; case 'molotov_throw': return 900; case 'molotov_hit': return 1000; case 'bush_fire': return 450; case 'bump': return 520; case 'grass_enter': return 350; case 'grass_exit': return 300; case 'grass_burn': return 120;
+    case 'repair': return 2300; case 'strike_cancel': return 500; case 'scan': return 1900; case 'molotov_throw': return 900; case 'molotov_hit': return 1000; case 'bush_fire': return 450; case 'bump': return 520; case 'grass_enter': return 350; case 'grass_exit': return 300; case 'grass_burn': return 120;
     case 'sell': return 450;
     case 'banana': return 300; case 'banana_slip': return 300; case 'knock': return e.why === 'fus' ? 420 : 380; case 'stun': return 60;
     case 'flash': return 900; case 'smoke': return 700; case 'qblock': return 5600; case 'hook': return 900; case 'coinflip': return 1900;

@@ -1223,3 +1223,15 @@ body.replaying #hand,body.replaying .shop,body.replaying #gameNav{opacity:.35;po
 .pstats .sti{width:22px;height:22px;margin-bottom:2px}
 .sti.ic{color:#e0e0e0}
 .sti.brl{font:900 11px/1 system-ui;letter-spacing:-1px;width:20px;height:20px}
+
+/* v57: спутник 5G */
+.hint.scan{background:radial-gradient(circle,rgba(61,255,176,.55) 0 22%,rgba(61,255,176,.12) 23% 60%,transparent 61%);cursor:pointer}
+.hint.scan:hover{background:rgba(61,255,176,.35)}
+.hl.scansel{background:rgba(61,255,176,.4);box-shadow:inset 0 0 0 3px #3dffb0}
+.cmark.scanned{box-shadow:inset 0 0 0 2px rgba(61,255,176,.75);background:repeating-linear-gradient(0deg,rgba(61,255,176,.10) 0 3px,transparent 3px 6px);animation:scanpulse 1.6s ease-in-out infinite alternate;pointer-events:none}
+@keyframes scanpulse{from{opacity:.55}to{opacity:1}}
+.satwave{position:absolute;left:0;top:0;border-radius:50%;border:3px solid rgba(61,255,176,.9);border-left-color:transparent;border-bottom-color:transparent;pointer-events:none;z-index:95;filter:drop-shadow(0 0 4px #3dffb0)}
+.radar{position:absolute;left:0;top:0;width:var(--s);height:var(--s);overflow:hidden;pointer-events:none;z-index:94;background:rgba(10,40,25,.35);box-shadow:inset 0 0 0 2px #3dffb0}
+.radar i{position:absolute;left:50%;top:50%;width:150%;height:150%;transform-origin:0 0;background:conic-gradient(from 0deg,rgba(61,255,176,.85),transparent 25%);animation:radarspin .55s linear infinite}
+@keyframes radarspin{to{transform:rotate(360deg)}}
+.radwave{position:absolute;left:0;top:0;width:var(--s);height:var(--s);border-radius:50%;pointer-events:none;z-index:95;background:radial-gradient(circle,rgba(182,255,61,.85),rgba(61,255,176,.35) 45%,transparent 70%)}

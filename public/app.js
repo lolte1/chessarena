@@ -579,6 +579,7 @@ function renderHl() {
   }
   if ((mode === 'buy') && myP()?.king) { const k = E.kingOf(S, me); if (k) add(k.x, k.y, 'sel'); }
   if (mode === 'boatmove') { const b = (S.boats || []).find(q => q.id === sel); if (b) add(b.x, b.y, 'sel'); }
+  if (mode === 'scan') { const si = S.structs.find(o => o.id === sel); if (si) add(si.x, si.y, 'sel'); for (const [x, y] of scanSel) add(x, y, 'scansel'); }
   if (mode === 'aim') { const si = S.structs.find(o => o.id === sel); if (si) add(si.x, si.y, 'sel'); if (aimAt) for (const [x, y] of E.strikeArea(S, aimAt[0], aimAt[1], si && si.type === 'mortar')) add(x, y, 'aimprev' + (x === aimAt[0] && y === aimAt[1] ? ' tgt' : '')); }
 }
 function enemyAttackSet() {
@@ -615,6 +616,13 @@ function buildHints(add) {
   } else if (BUILD_MODES.includes(mode)) {
     const t = mode;
     E.targetsFor(S, me, t).forEach(([x, y], i) => add(x, y, canAct() ? 'build' : 'build pre', i).onclick = () => canAct() ? sendAct({ type: t, x, y }) : planBuild(t, x, y));
+  } else if (mode === 'scan') {   // спутник: выбор до 3 соседних клеток кустов
+    const cand = scanCands();
+    cand.forEach(([x, y], i) => add(x, y, 'scan', i).onclick = () => {
+      scanSel.push([x, y]); play('sat-ping', 0.35);
+      if (scanSel.length >= 3 || !scanCands().length) { const cells = scanSel, sid = sel; setMode(null); sendAct({ type: 'scan', sat: sid, cells }); }
+      else { renderHl(); renderHints(); }
+    });
   } else if (mode === 'aim') {
     const si = S.structs.find(o => o.id === sel); if (!si) return;
     for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
@@ -625,6 +633,11 @@ function buildHints(add) {
     }
   }
 }
+let scanSel = [];
+function scanCands() {
+  const live = (S.grass || []).filter(i => S.cells[i]).map(i => [i % N, (i / N) | 0]);
+  return live.filter(([x, y]) => !scanSel.some(c => c[0] === x && c[1] === y) && (!scanSel.length || scanSel.some(c => Math.max(Math.abs(c[0] - x), Math.abs(c[1] - y)) === 1)));
+}
 function setMode(m, opt) {
   closePop();
   mode = m;
@@ -632,7 +645,8 @@ function setMode(m, opt) {
   if (m !== 'move') { sel = null; for (const o of [...pcs.values(), ...pws.values()]) o.el.classList.remove('lift'); }
   void 0;
   aimAt = null;
-  if (m === 'aim' || m === 'boatmove') sel = opt;
+  if (m === 'aim' || m === 'boatmove' || m === 'scan') sel = opt;
+  scanSel = [];
   if (m === 'buy') buyKind = opt;
   if (m === 'move') { sel = opt; for (const [id, o] of pcs) o.el.classList.toggle('lift', id === opt.id); }
   renderHl(); renderHints(); renderPanel();
@@ -730,6 +744,7 @@ function infoFor(x, y) {
     barracks: `Раз в ${c.barracksEvery} хода бесплатно даёт коня или слона`,
     mine: 'Невидима врагам. Встал на неё — взрыв',
     boat: 'Ходит по воде на 1; везёт фигуру. На рыбной точке +' + c.fishIncome,
+    sat: 'Нажми — просветит 3 соседних куста до своего хода и выжжет один (тратит ход)',
   }[st.type] || '', `Взять — +${Math.floor(c[E.STRUCT[st.type]?.cost] / 2) || 0}`] };
   const bt = (S.boats || []).find(o => o.x === x && o.y === y);
   if (bt) return { t: 'Рыбацкое судно', o: own(bt.owner), l: [`Ходит по воде на 1, везёт фигуру. На рыбной точке 🐟 +${c.fishIncome} за ход`] };
@@ -764,6 +779,7 @@ function shopInfoFor(key) {
     barracks: ['Казарма', `Раз в ${c.barracksEvery} хода бесплатно даёт коня или слона`],
     mine: ['Мина', 'Невидима врагам. Встал на неё — взрыв. Ставится у короля или ладьи'],
     boat: ['Рыбацкое судно', `Ходит по воде на 1, везёт фигуру. На рыбной точке +${c.fishIncome} за ход`],
+    sat: ['Спутник 5G', 'Нажми на спутник и выбери 3 соседних куста: до твоего следующего хода видно всё, что в них, а один куст выгорит. Тратит ход'],
   }[key];
   return T ? { t: T[0], l: [T[1], key === 'farm' ? '' : 'Строят рядом с королём, ладьёй или ферзём'] } : null;
 }
@@ -891,6 +907,7 @@ function onStructPointer(e) {
   if (st.owner !== me || !canAct()) return;
   if (st.type === 'bank') { e.preventDefault(); return showBankPop(st); }
   if (st.type === 'lab') { e.preventDefault(); return showLabPop(st); }
+  if (st.type === 'sat') { e.preventDefault(); return setMode(mode === 'scan' && sel === st.id ? null : 'scan', st.id); }
   if (st.type !== 'silo' && st.type !== 'mortar') return;
   e.preventDefault();
   onStructKey(st);
@@ -1029,9 +1046,9 @@ function canPlanBuild(type) {
   if (type === 'build') return coins >= S.cfg.pawnCost && E.pawnsOf(S, me).length < E.farmCap(S, me);
   return E.canStruct(S, me, type, coins);
 }
-const BUILD_IMG = { build: 'farm', house: 'house', silo: 'silo', mortar: 'mortar', aa: 'aa', bag: 'bag', tower: 'tower', lab: 'lab', barracks: 'barracks', mine: 'mine', boat: 'boat' };
-const BUILD_NAME = { build: 'ферму', house: 'дом', silo: 'ракетную станцию', mortar: 'миномёт', aa: 'пушку ПВО', bag: 'спальный мешок', tower: 'башню', lab: 'лабораторию', barracks: 'казарму', mine: 'мину', boat: 'судно' };
-const BUILD_MODES = ['build', 'house', 'silo', 'mortar', 'aa', 'bag', 'tower', 'lab', 'barracks', 'mine', 'boat'];
+const BUILD_IMG = { build: 'farm', house: 'house', silo: 'silo', mortar: 'mortar', aa: 'aa', bag: 'bag', tower: 'tower', lab: 'lab', barracks: 'barracks', mine: 'mine', boat: 'boat', sat: 'sat' };
+const BUILD_NAME = { build: 'ферму', house: 'дом', silo: 'ракетную станцию', mortar: 'миномёт', aa: 'пушку ПВО', bag: 'спальный мешок', tower: 'башню', lab: 'лабораторию', barracks: 'казарму', mine: 'мину', boat: 'судно', sat: 'спутник 5G' };
+const BUILD_MODES = ['build', 'house', 'silo', 'mortar', 'aa', 'bag', 'tower', 'lab', 'barracks', 'mine', 'boat', 'sat'];
 function planBuild(type, x, y) {
   if (!canPlanBuild(type)) { play('illegal'); return toast(`К следующему ходу будет ${coinsNextTurn()} монет — не хватит`, 'err'); }
   premove = { t: 'build', type, x, y }; setMode(null); play('move-self', 0.5); renderHl();
@@ -1090,9 +1107,10 @@ document.addEventListener('keydown', e => {
   else if (k === 'v' || k === 'м') toggleStruct('aa');
   else if (k === 'b' || k === 'и') toggleStruct('bag');
   else if (k === 'g' || k === 'п') { const mo = E.structsOf(S, me, 'mortar').find(o => E.siloReady(S, o) && !(S.strikes || []).some(q => q.silo === o.id)); if (mo) onStructKey(mo); else toggleStruct('mortar'); }
+  else if ((k === 'y' || k === 'н') && E.structsOf(S, me, 'sat').length) { const sa = E.structsOf(S, me, 'sat')[0]; setMode(mode === 'scan' ? null : 'scan', sa.id); }
   else if (EXTRA_KEYS[k]) toggleStruct(EXTRA_KEYS[k]);
 });
-const EXTRA_KEYS = { n: 'tower', 'т': 'tower', m: 'lab', 'ь': 'lab', k: 'barracks', 'л': 'barracks', l: 'mine', 'д': 'mine', j: 'boat', 'о': 'boat', g: 'mortar', 'п': 'mortar' };
+const EXTRA_KEYS = { y: 'sat', 'н': 'sat', n: 'tower', 'т': 'tower', m: 'lab', 'ь': 'lab', k: 'barracks', 'л': 'barracks', l: 'mine', 'д': 'mine', j: 'boat', 'о': 'boat', g: 'mortar', 'п': 'mortar' };
 function onStructKey(si) {
   const mo = si.type === 'mortar';
   if (mo && (S.strikes || []).some(o => o.silo === si.id)) { play('illegal'); return toast('Миномёт уже навёл удар — снаряд вылетит в начале твоего хода', 'err'); }
@@ -2133,6 +2151,7 @@ function renderChaos() {
   for (const sp of S.spawns || []) mark(sp.x, sp.y, 'spawn ' + sp.kind, sp.at - S.round);
   for (const sp of S.zspawns || []) mark(sp.x, sp.y, 'zspawn');
   if (S.chinook) mark(S.chinook.x, S.chinook.y, 'chinmark');
+  for (const sc of S.scans || []) for (const i of sc.cells) if (S.cells[i]) mark(i % N, (i / N) | 0, 'scanned');
   for (const b of S.bananas || []) mark(b.x, b.y, 'banana').innerHTML = '<img src="/cards/banana.png" alt="">';
   for (const po of S.portals || []) { mark(po.a[0], po.a[1], 'portal pa'); mark(po.b[0], po.b[1], 'portal pb'); }
   for (const sm of S.smokes || []) { const d = mark(sm.x - 1, sm.y - 1, 'smokecloud'); d.innerHTML = '<i></i><i></i><i></i><i></i><i></i>'; }
@@ -2671,6 +2690,29 @@ function lineFx(from, to, cls, dur) {
 function boltPath(ax, ay, bx, by) { const n = 10; let p = `M${ax},${ay}`; for (let i = 1; i < n; i++) { const t = i / n, px = ax + (bx - ax) * t, py = ay + (by - ay) * t, nx = -(by - ay), ny = bx - ax, l = Math.hypot(nx, ny) || 1, j = (Math.random() - 0.5) * s * 0.7; p += ` L${px + nx / l * j},${py + ny / l * j}`; } return p + ` L${bx},${by}`; }
 const CARD_FX = {
   card_play(e) { flyCard(e); },
+  scan(e) {   // спутник 5G: волны летят к кустам, радар просвечивает их, одна клетка выгорает
+    const o = sts.get(e.sat); if (o) o.el.querySelector('.body')?.animate([{ transform: 'none' }, { transform: 'rotate(-12deg) scale(1.1)' }, { transform: 'rotate(8deg)' }, { transform: 'none' }], { duration: 700 });
+    play('sat-ping', 0.8);
+    const cx = e.cells.reduce((a, c) => a + c[0], 0) / e.cells.length, cy = e.cells.reduce((a, c) => a + c[1], 0) / e.cells.length;
+    const [ax, ay] = center(...e.from), [bx, by] = center(cx, cy), ang = Math.atan2(by - ay, bx - ax);
+    for (let i = 0; i < 4; i++) setTimeout(() => {
+      const w = document.createElement('div'); w.className = 'satwave'; w.style.width = w.style.height = s * 1.2 + 'px';
+      $('layerFloat').appendChild(w);
+      w.animate([{ transform: `translate(${ax}px,${ay}px) translate(-50%,-50%) rotate(${ang}rad) scale(.4)`, opacity: 0.9 }, { transform: `translate(${bx}px,${by}px) translate(-50%,-50%) rotate(${ang}rad) scale(1.3)`, opacity: 0.25 }], { duration: 650, easing: 'ease-in' }).finished.then(() => w.remove());
+    }, i * 130);
+    setTimeout(() => {
+      for (const [x, y] of e.cells) {
+        const d = document.createElement('div'); d.className = 'radar'; d.style.transform = T(x, y); d.innerHTML = '<i></i>'; $('layerFloat').appendChild(d);
+        d.animate([{ opacity: 0 }, { opacity: 1, offset: 0.15 }, { opacity: 1, offset: 0.8 }, { opacity: 0 }], { duration: 1100, fill: 'forwards' }).finished.then(() => d.remove());
+      }
+    }, 650);
+    setTimeout(() => {
+      const [x, y] = e.burn, [px, py] = center(x, y); play('sat-zap', 0.8);
+      const z = document.createElement('div'); z.className = 'radwave'; z.style.transform = T(x, y); $('layerFloat').appendChild(z);
+      z.animate([{ scale: '0.2', opacity: 1 }, { scale: '2.2', opacity: 0 }], { duration: 700, easing: 'ease-out' }).finished.then(() => z.remove());
+      burst(px, py, '#b6ff3d', 18, 2.6); burst(px, py, '#3dffb0', 10, 1.8, { star: true });
+    }, 1300);
+  },
   bump(e) {   // упёрлись в спрятанного в кусте врага
     const moved = e.from[0] !== e.to[0] || e.from[1] !== e.to[1];
     if (moved) slidePiece(e.piece, e.from, e.to, 300);
@@ -3408,8 +3450,8 @@ function showTip() {
   }
 }
 showTip(); setInterval(showTip, 15000);
-const ACT_LIST = [['build', 'Z'], ['house', 'X'], ['silo', 'C'], ['mortar', 'G'], ['aa', 'V'], ['bag', 'B'], ['tower', 'N'], ['lab', 'M'], ['barracks', 'K'], ['mine', 'L'], ['boat', 'J']];
-const ACT_NAMES = { mortar: 'Миномёт', build: 'Ферма', house: 'Дом', aa: 'ПВО', bag: 'Спальник', tower: 'Башня', lab: 'Лаборатория', barracks: 'Казарма', mine: 'Мина', boat: 'Судно' };
+const ACT_LIST = [['build', 'Z'], ['house', 'X'], ['silo', 'C'], ['mortar', 'G'], ['aa', 'V'], ['bag', 'B'], ['tower', 'N'], ['lab', 'M'], ['barracks', 'K'], ['mine', 'L'], ['boat', 'J'], ['sat', 'Y']];
+const ACT_NAMES = { mortar: 'Миномёт', build: 'Ферма', house: 'Дом', aa: 'ПВО', bag: 'Спальник', tower: 'Башня', lab: 'Лаборатория', barracks: 'Казарма', mine: 'Мина', boat: 'Судно', sat: 'Спутник 5G' };
 function actBtn(p, type, key, bdis) {
   const cost = type === 'build' ? S.cfg.pawnCost : S.cfg[E.STRUCT[type].cost];
   const cnt = type === 'build' ? `${E.pawnsOf(S, me).length}/${E.farmCap(S, me)}` : type === 'bag' ? `ост. ${E.bagsLeft(S, me)}` : `${E.countOf(S, me, type)}/${S.cfg[E.STRUCT[type].max]}`;
@@ -3438,7 +3480,7 @@ const SHOP = {
   mortar: { img: () => pieceSVG('mortar', myP().color), targets: () => E.buildTargets(S, me), act: (k, x, y) => ({ type: 'mortar', x, y }), ok: () => E.canStruct(S, me, 'mortar') },
   aa: { img: () => pieceSVG('aa', myP().color), targets: () => E.buildTargets(S, me), act: (k, x, y) => ({ type: 'aa', x, y }), ok: () => E.canStruct(S, me, 'aa') },
   bag: { img: () => pieceSVG('bag', myP().color), targets: () => E.buildTargets(S, me), act: (k, x, y) => ({ type: 'bag', x, y }), ok: () => E.canStruct(S, me, 'bag') },
-  ...Object.fromEntries(['tower', 'lab', 'barracks', 'mine', 'boat'].map(t => [t, { img: () => pieceSVG(t, myP().color), targets: () => E.targetsFor(S, me, t), act: (k, x, y) => ({ type: t, x, y }), ok: () => E.canStruct(S, me, t) }])),
+  ...Object.fromEntries(['tower', 'lab', 'barracks', 'mine', 'boat', 'sat'].map(t => [t, { img: () => pieceSVG(t, myP().color), targets: () => E.targetsFor(S, me, t), act: (k, x, y) => ({ type: t, x, y }), ok: () => E.canStruct(S, me, t) }])),
 };
 function shopDrag(e, btn, kind, k, click) {
   if (e.button !== 0 || btn.disabled) return;
@@ -3748,6 +3790,7 @@ function renderRules() {
     <h3>Ракетная станция</h3><p>${cfg.siloCost} монет, одна на игрока (клавиша C, или нажми на станцию). Раз в ${cfg.siloCooldown} хода: выбираешь квадрат 3×3 на расстоянии до ${cfg.siloRange} клеток — он краснеет для всех, король в нём получает шах. В начале твоего следующего хода ${cfg.salvo} ракеты взлетают и падают в случайные клетки зоны, уничтожая всё, даже своих. Остаётся гарь на ${cfg.scorchRounds} круга.</p>
     <h3>Пушка ПВО</h3><p>${cfg.aaCost} монет, до ${cfg.maxAA} штук (клавиша V). Если над её зоной 5×5 летят вражеские ракеты, пушка бросает кубик: «1» — сбивает одну ракету, «6» — весь залп, иначе две. Обломки падают под траекторией и ничего не ломают.</p>
     <h3>Спальный мешок</h3><p>${cfg.bagCost} монет (клавиша B). На доске один мешок, за партию — не больше ${cfg.bagsPerGame}. Если короля возьмут, он появится на мешке, но все твои монеты достанутся тому, кто его взял.</p>
+    <h3>Спутник 5G</h3><p>${cfg.satCost} монет, один на игрока (клавиша Y). Нажми на спутник и выбери до 3 соседних клеток кустов в любом месте карты: до конца твоего следующего хода ты видишь всё, что в них спрятано, а одна из клеток выгорает. Фигуры и постройки в выгоревшем кусте остаются целы. Использование тратит ход, перезарядки нет.</p>
     <h3>Сторожевая башня</h3><p>${cfg.towerCost} монет, до ${cfg.maxTowers} штук (клавиша N). Зона — ромб на 2 клетки по прямой. Вражеская фигура в зоне в начале твоего хода получает метку-мишень; если в начале следующего твоего хода она всё ещё там — её расстреливают стрелами. Каждая башня за ход стреляет только по одной помеченной фигуре — самой ценной. Пройти зону можно, стоять в ней — нет. Башни не ставят ближе ${cfg.towerRadius} клеток друг к другу.</p>
     <h3>Лаборатория</h3><p>${cfg.labCost} монет, одна (клавиша M). Кликни по ней и выбери исследование: платишь сразу, ход не тратится, через несколько своих ходов улучшение действует навсегда. Одновременно — одно исследование. Если лабораторию сломают, текущее исследование пропадёт (готовые улучшения остаются).<br>${Object.entries(cfg.research).map(([k, [c, t]]) => `${TECH_ICON[k]} <b>${E.TECH_NAMES[k]}</b> — ${c} монет, ${t} ${ru(t, 'ход', 'хода', 'ходов')}: ${E.TECH_TEXT[k]}.`).join('<br>')}</p>
     <h3>Казарма</h3><p>${cfg.barracksCost} монет, одна (клавиша K). Раз в ${cfg.barracksEvery} хода бесплатно выпускает лёгкую фигуру — коня или слона — рядом с собой (если есть место и не превышен лимит фигур).</p>
@@ -3763,7 +3806,7 @@ function renderRules() {
 
 // ======================= ВЕРСИЯ =======================
 // Меняй при каждом обновлении: номер и три слова о главном.
-const VERSION = { n: 56, note: 'иконки и подсказки в статистике' };
+const VERSION = { n: 57, note: 'спутник 5G' };
 $('ver').textContent = `version ${VERSION.n}: ${VERSION.note}`;
 
 // ======================= СТАРТ =======================

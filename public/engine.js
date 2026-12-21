@@ -21,6 +21,7 @@ export const CFG = {
   mortarCost: 15, maxMortars: 2, mortarCooldown: 1, mortarMiss: 0.2,        // миномёт: 1 снаряд, крест, любая дальность
   aaCost: 20, maxAA: 2, aaRadius: 2, aaTwoChance: 0.8,                           // пушка ПВО
   bagCost: 50, maxBags: 1, bagsPerGame: 2,                              // спальный мешок
+  satCost: 20, maxSats: 1,                                               // спутник 5G
   towerCost: 35, maxTowers: 3, towerRadius: 2,                         // сторожевая башня
   bankCost: 25, maxBanks: 1, depositTurns: 2,                            // банк (больше не строится)
   labCost: 25, maxLabs: 1, artRange: 6, artSalvo: 5, artMortarMiss: 0.05, sapperReward: 10,   // лаборатория
@@ -35,7 +36,7 @@ export const CFG = {
 export const STRUCT = { silo: { name: 'Ракетная станция', cost: 'siloCost', max: 'maxSilos' }, mortar: { name: 'Миномёт', cost: 'mortarCost', max: 'maxMortars' }, aa: { name: 'Пушка ПВО', cost: 'aaCost', max: 'maxAA' }, bag: { name: 'Спальный мешок', cost: 'bagCost', max: 'maxBags' }, house: { name: 'Дом', cost: 'houseCost', max: 'maxHouses' },
   tower: { name: 'Сторожевая башня', cost: 'towerCost', max: 'maxTowers' }, lab: { name: 'Лаборатория', cost: 'labCost', max: 'maxLabs' },
   barracks: { name: 'Казарма', cost: 'barracksCost', max: 'maxBarracks' }, mine: { name: 'Мина', cost: 'mineCost', max: 'maxMines' },
-  boat: { name: 'Рыбацкое судно', cost: 'boatCost', max: 'maxBoats' } };
+  boat: { name: 'Рыбацкое судно', cost: 'boatCost', max: 'maxBoats' }, sat: { name: 'Спутник 5G', cost: 'satCost', max: 'maxSats' } };
 export const TECH_NAMES = { amph: 'Амфибии', art: 'Точная артиллерия', fert: 'Удобрения', acad: 'Военная академия' };
 export const TECH_TEXT = { amph: 'Фигуры проходят сквозь воду (останавливаться на воде нельзя)', art: 'Станция: дальность +6 и 5 ракет; миномёт мажет в 5% вместо 20%', fert: 'Каждая твоя ферма приносит на 1 монету больше', acad: 'Казарма выпускает фигуру раз в 2 хода, и с шансом 20% это ладья' };
 export const hasTech = (S, id, t) => !!(player(S, id)?.tech || {})[t];
@@ -560,7 +561,7 @@ export function act(S, id, a) {
       san = `ферма ${sq(w.x, w.y, n)} ↑${w.level}`; sqs = [[w.x, w.y]];
       break;
     }
-    case 'silo': case 'mortar': case 'aa': case 'bag': case 'house': case 'tower': case 'lab': case 'barracks': case 'mine': case 'boat': {
+    case 'silo': case 'mortar': case 'aa': case 'bag': case 'house': case 'tower': case 'lab': case 'barracks': case 'mine': case 'boat': case 'sat': {
       const d = STRUCT[a.type];
       if (a.type === 'bag' && bagsLeft(S, id) <= 0) return { ok: false, err: `За партию можно поставить только ${cfg.bagsPerGame} мешка` };
       if (!p.king) return { ok: false, err: 'Без короля строить нельзя' };
@@ -579,7 +580,7 @@ export function act(S, id, a) {
       if (a.type === 'bag') p.bags = (p.bags || 0) + 1;
       S.structs.push(st);
       ev.push({ type: 'struct', id, struct: { ...st }, blocks: p.blocks });
-      san = `${{ silo: '🚀', mortar: 'миномёт', aa: 'ПВО', bag: 'мешок', house: 'дом', tower: 'башня', lab: 'лаборатория', barracks: 'казарма', mine: 'мина' }[a.type]} ${sq(a.x, a.y, n)}`; sqs = [[a.x, a.y]];
+      san = `${{ silo: '🚀', mortar: 'миномёт', aa: 'ПВО', bag: 'мешок', house: 'дом', tower: 'башня', lab: 'лаборатория', barracks: 'казарма', mine: 'мина', sat: '📡' }[a.type]} ${sq(a.x, a.y, n)}`; sqs = [[a.x, a.y]];
       tripMine(S, a.x, a.y, ev);
       break;
     }
@@ -620,6 +621,21 @@ export function act(S, id, a) {
       S.strikes.push(st); p.stats.launched++;
       ev.push({ type: 'launch', id, silo: silo.id, from: [silo.x, silo.y], x: a.x, y: a.y, strike: st.id, n: mortar ? 1 : salvoFor(S, id, a.x, a.y), mortar });
       san = `${mortar ? '💣' : '🚀'} ${sq(a.x, a.y, n)}`; sqs = [[silo.x, silo.y], [a.x, a.y]];
+      break;
+    }
+    case 'scan': {   // спутник 5G: просвечивает до 3 соседних клеток кустов до своего следующего хода и выжигает одну из них
+      const sat = S.structs.find(o => o.id === a.sat && o.owner === id && o.type === 'sat');
+      if (!sat) return { ok: false, err: 'Нет спутника' };
+      const cells = (Array.isArray(a.cells) ? a.cells : []).slice(0, 3).map(c => [c[0] | 0, c[1] | 0]);
+      if (!cells.length || new Set(cells.map(([x, y]) => x + ',' + y)).size !== cells.length) return { ok: false, err: 'Выбери кусты' };
+      if (!cells.every(([x, y]) => inGrid(S, x, y) && grassAt(S, x, y))) return { ok: false, err: 'Можно выбрать только кусты' };
+      const conn = [cells[0]]; for (let k = 0; k < cells.length; k++) for (const c of cells) if (!conn.includes(c) && conn.some(q => cheb(q, c) === 1)) conn.push(c);
+      if (conn.length !== cells.length) return { ok: false, err: 'Кусты должны быть рядом друг с другом' };
+      const idx = cells.map(([x, y]) => y * n + x), burn = cells[Math.floor(rand(S) * cells.length)];
+      (S.scans ||= []).push({ id: S.nid++, owner: id, cells: idx, until: p.turns + 2 });
+      ev.push({ type: 'scan', id, sat: sat.id, from: [sat.x, sat.y], cells, burn });
+      burnGrass(S, burn[0], burn[1], ev);
+      san = `📡 ${sq(cells[0][0], cells[0][1], n)}`; sqs = [[sat.x, sat.y], ...cells];
       break;
     }
     case 'pass': { const k = kingOf(S, id) || piecesOf(S, id)[0]; ev.push({ type: 'pass', id, x: k ? k.x : 0, y: k ? k.y : 0 }); san = 'пропуск'; break; }
@@ -807,6 +823,7 @@ export function resign(S, id, cause = 'time') {
 }
 
 function endTurn(S, ev, actor) {
+  if (actor && (S.scans || []).length) S.scans = S.scans.filter(sc => !(sc.owner === actor.id && actor.turns + 1 >= sc.until));   // просвет спутника гаснет после следующего хода владельца
   for (const q of S.players) if (q.blocks > (q.stats.peak || 0)) q.stats.peak = q.blocks;
   if (actor) actor.turns = (actor.turns || 0) + 1;
   if (actor) for (const pc of S.pieces) if (pc.owner === actor.id && pc.stun > 0) pc.stun--;
@@ -1057,6 +1074,7 @@ function seesCell(S, pid, x, y) {
 }
 /** Клетка с чужим объектом в кусте не видна игроку pid, пока рядом нет его фигур и ни одна его фигура на неё не смотрит. */
 export function cellHiddenFrom(S, x, y, owner, pid) {
+  if ((S.scans || []).some(sc => ally(S, sc.owner, pid) && sc.cells.includes(y * S.size + x))) return false;   // кусты, просвеченные спутником
   return basicHidden(S, x, y, owner, pid) && !seesCell(S, pid, x, y);
 }
 /** Фигура в кусте даёт шах вражескому королю — её видят все. */
@@ -2203,7 +2221,7 @@ export function teamVision(S, pid) {
  * Выбывшим и зрителям (pid не живой игрок) показывается всё. Состояние ГСЧ никому не уходит.
  */
 export function viewFor(S, pid) {
-  const v = { ...S }; delete v.rng; delete v.mem; delete v._fallen; delete v.grassSet; delete v._chk; delete v._seeing; delete v._passHidden;
+  const v = { ...S }; v.scans = (S.scans || []).filter(sc => pid && ally(S, sc.owner, pid)); delete v.rng; delete v.mem; delete v._fallen; delete v.grassSet; delete v._chk; delete v._seeing; delete v._passHidden;
   const me = pid && player(S, pid);
   v.players = S.players.map(q => q.id === pid ? q : { ...q, cards: [], cardCount: (q.cards || []).length });
   if (me && me.alive) v.bananas = (S.bananas || []).filter(b => ally(S, b.owner, pid));
@@ -2320,7 +2338,7 @@ export function eventDuration(e) {
     case 'zombie_dead': return 300;
     case 'bear_maul': return 500;
     case 'card_play': return e.r >= 3 ? 1500 : 700;
-    case 'bump': return 520; case 'grass_enter': return 350; case 'grass_exit': return 300; case 'grass_burn': return 120;
+    case 'scan': return 1900; case 'bump': return 520; case 'grass_enter': return 350; case 'grass_exit': return 300; case 'grass_burn': return 120;
     case 'sell': return 450;
     case 'banana': return 300; case 'banana_slip': return 300; case 'knock': return e.why === 'fus' ? 420 : 380; case 'stun': return 60;
     case 'flash': return 900; case 'smoke': return 700; case 'qblock': return 5600; case 'hook': return 900; case 'coinflip': return 1900;

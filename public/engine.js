@@ -2135,6 +2135,7 @@ function resolveStrike(S, st, ev) {
     return { to, hit: false, aa: pick.g.o.id, aaOwner: pick.g.o.owner, aaPos: [pick.g.o.x, pick.g.o.y], at: [+pick.pt[0].toFixed(2), +pick.pt[1].toFixed(2)], t: +pick.pt[2].toFixed(3), crash };
   });
   ev.push({ type: 'strike', id: st.owner, strike: st.id, from: st.from, x: st.x, y: st.y, missiles, rolls });
+  for (const m of missiles) if (!m.hit && m.crash && grassAt(S, m.crash[0], m.crash[1])) burnGrass(S, m.crash[0], m.crash[1], ev);   // обломки сбитой ракеты поджигают куст (фигуры целы)
   const until = S.round + cfg.scorchRounds;
   const burn = (x, y) => { if (!S.cells[y * S.size + x]) return; S.scorch = (S.scorch || []).filter(o => o.x !== x || o.y !== y); S.scorch.push({ x, y, until }); crater(S, x, y); };
   for (const m of missiles) if (!m.hit) burn(...m.crash);

@@ -1262,3 +1262,28 @@ body.replaying #hand,body.replaying .shop,body.replaying #gameNav{opacity:.35;po
 @keyframes bushflame{from{transform:scaleY(.85) translateY(6%);opacity:.75}to{transform:scaleY(1.12) translateY(-4%);opacity:1}}
 .hint.ignite{background:radial-gradient(circle,rgba(255,122,31,.6) 0 22%,rgba(255,122,31,.15) 23% 60%,transparent 61%);cursor:pointer}
 .hint.ignite:hover{background:rgba(255,122,31,.35)}
+
+/* v66: десант */
+.satpop .ti svg{width:22px;height:22px}
+.parapick{display:flex;gap:6px;margin:6px 0}
+.parapick .pbtn{background:#2a2926;border:1px solid #444;border-radius:8px;padding:4px;cursor:pointer;display:flex;flex-direction:column;align-items:center;color:#ffd34d;width:50px}
+.parapick .pbtn:disabled{opacity:.4;cursor:default}
+.parapick .pbtn svg{width:34px;height:34px}
+.paralist{display:flex;gap:6px;min-height:44px;align-items:center;background:#1e1d1b;border-radius:8px;padding:4px 6px;margin-bottom:8px}
+.paralist .pchip{background:none;border:0;cursor:pointer;width:38px;height:38px;padding:0}
+.paralist .pchip svg{width:100%;height:100%}
+.paralist .pempty{color:#888;font-size:12px}
+.satpop .pgo{width:100%}
+.hint.para{background:radial-gradient(circle,rgba(129,182,76,.55) 0 18%,transparent 20%);cursor:pointer}
+.hint.para:hover{background:rgba(129,182,76,.35);box-shadow:0 0 0 calc(var(--s)*1) rgba(129,182,76,.18)}
+.plane{position:absolute;left:0;top:0;width:calc(var(--s)*3.2);height:calc(var(--s)*2.6);pointer-events:none;z-index:97;filter:drop-shadow(0 6px 6px rgba(0,0,0,.35))}
+.plane.shadow{z-index:45;filter:brightness(0) blur(3px);opacity:.28}
+.plane svg{width:100%;height:100%}
+.plane .props circle{animation:propspin .12s linear infinite}
+@keyframes propspin{50%{opacity:.15}}
+.obj.paratroop{position:absolute;left:0;top:0;width:var(--s);height:var(--s);pointer-events:none}
+.obj.paratroop .sway{position:absolute;inset:0;animation:csway 2.6s ease-in-out infinite;transform-origin:50% -90%}
+.obj.paratroop .chute{position:absolute;left:-5%;width:110%;bottom:68%;height:auto;overflow:visible;filter:drop-shadow(0 3px 2px rgba(0,0,0,.35))}
+.obj.paratroop .ppc{position:absolute;inset:8%;opacity:.85;filter:drop-shadow(0 4px 3px rgba(0,0,0,.4))}
+.obj.paratroop .ppc svg{width:100%;height:100%}
+.obj.paratroop .eta{position:absolute;right:-6%;bottom:-4%;min-width:36%;height:36%;border-radius:50%;background:#3a6fb0;color:#fff;font:800 calc(var(--s)*.22)/1 system-ui;display:flex;align-items:center;justify-content:center;box-shadow:0 0 0 2px #fff}

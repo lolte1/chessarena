@@ -21,7 +21,7 @@ export const CFG = {
   mortarCost: 15, maxMortars: 2, mortarCooldown: 1, mortarMiss: 0.2,        // миномёт: 1 снаряд, крест, любая дальность
   aaCost: 20, maxAA: 2, aaRadius: 2, aaTwoChance: 0.8,                           // пушка ПВО
   bagCost: 50, maxBags: 1, bagsPerGame: 2,                              // спальный мешок
-  satCost: 20, maxSats: 1, repairCity: 20, repairQuarry: 15,           // спутник 5G; починка руин                                               // спутник 5G
+  satCost: 20, maxSats: 1, paraCost: 10, paraFall: 2, paraMax: 4, repairCity: 20, repairQuarry: 15,           // спутник 5G; починка руин                                               // спутник 5G
   towerCost: 35, maxTowers: 3, towerRadius: 2,                         // сторожевая башня
   bankCost: 25, maxBanks: 1, depositTurns: 2,                            // банк (больше не строится)
   labCost: 25, maxLabs: 1, artRange: 6, artSalvo: 5, artMortarMiss: 0.05, sapperReward: 10,   // лаборатория
@@ -639,6 +639,39 @@ export function act(S, id, a) {
       san = `🔧 ${c.kind === 'quarry' ? '⛏' : '🏙'} ${sq(c.x, c.y, n)}`; sqs = [[c.x, c.y]];
       break;
     }
+    case 'para': {   // спутник 5G: вызов десанта (до 4 фигур на парашютах в квадрат 3×3)
+      const sat = S.structs.find(o => o.id === a.sat && o.owner === id && o.type === 'sat');
+      if (!sat) return { ok: false, err: 'Нет спутника' };
+      if ((S.paras || []).some(o => o.owner === id)) return { ok: false, err: 'Твой десант ещё в воздухе' };
+      const kinds = (Array.isArray(a.kinds) ? a.kinds : []).map(k => k | 0).filter(k => k >= 1 && k <= 5).slice(0, cfg.paraMax);
+      if (!kinds.length) return { ok: false, err: 'Выбери фигуры для десанта' };
+      if (piecesOf(S, id).length + kinds.length > cfg.maxPieces) return { ok: false, err: `Не больше ${cfg.maxPieces} фигур` };
+      const cost = cfg.paraCost + kinds.reduce((t, k) => t + cfg.buy[k], 0);
+      if (p.blocks < cost) return { ok: false, err: `Нужно ${cost} монет` };
+      const spots = paraSpots(S, a.x | 0, a.y | 0);
+      if (spots.length < kinds.length) return { ok: false, err: 'Мало места для высадки' };
+      p.blocks -= cost; p.stats.bought += kinds.length;
+      // самолёт заходит со стороны спутника; ПВО врагов на пути: одно — 50%, два и больше — 100%
+      const tx = a.x | 0, ty = a.y | 0, dx = tx - sat.x, dy = ty - sat.y, len = Math.hypot(dx, dy) || 1, ux = dx / len, uy = dy / len;
+      let ex = tx, ey = ty; while (inGrid(S, Math.round(ex - ux), Math.round(ey - uy))) { ex -= ux; ey -= uy; }
+      const path = []; for (let t = 0, L = Math.hypot(tx - ex, ty - ey); t <= L; t += 0.5) { const c = [Math.round(ex + ux * t), Math.round(ey + uy * t)]; if (!path.some(q => q[0] === c[0] && q[1] === c[1])) path.push(c); }
+      const aas = (S.structs || []).filter(o => o.type === 'aa' && hostile(S, o.owner, id) && path.some(([x, y]) => aaCovers(S, o, x, y)));
+      const shot = aas.length >= 2 || (aas.length === 1 && rand(S) < 0.5);
+      const from = [ex - ux * 2, ey - uy * 2], to = [tx + ux * (S.size + 2), ty + uy * (S.size + 2)];
+      if (shot) {
+        const aa = aas[0], at = path.find(([x, y]) => aaCovers(S, aa, x, y)), shooter = player(S, aa.owner);
+        const reward = 10 + Math.floor(kinds.reduce((t, k) => t + cfg.buy[k], 0) / 2);
+        if (shooter) { shooter.blocks += reward; shooter.stats.earned += reward; }
+        ev.push({ type: 'para_plane', id, sat: sat.id, from, to, drop: [tx, ty], kinds, cost, blocks: p.blocks, shot: { by: aa.owner, aa: aa.id, at, reward, blocks: shooter ? shooter.blocks : 0 } });
+        S.log.push({ round: S.round, id: aa.owner, san: `✈💥 десант сбит +${reward}`, kind: 'aa', sqs: [at] });
+      } else {
+        const cells = kinds.map((k, i) => [spots[i][0], spots[i][1], k]);
+        (S.paras ||= []).push({ id: S.nid++, owner: id, cells, land: S.round + cfg.paraFall });
+        ev.push({ type: 'para_plane', id, sat: sat.id, from, to, drop: [tx, ty], kinds, cost, blocks: p.blocks, cells, land: S.round + cfg.paraFall });
+      }
+      san = `✈ десант ${sq(tx, ty, n)}`; sqs = [[sat.x, sat.y], [tx, ty]];
+      break;
+    }
     case 'scan': {   // спутник 5G: просвечивает до 3 соседних клеток кустов до своего следующего хода и выжигает одну из них
       const sat = S.structs.find(o => o.id === a.sat && o.owner === id && o.type === 'sat');
       if (!sat) return { ok: false, err: 'Нет спутника' };
@@ -902,6 +935,33 @@ function fireTick(S, ev) {
   }
   afterKills(S, ev);
 }
+/** Свободные клетки суши в квадрате 3×3 вокруг точки высадки (центр первым). */
+export function paraSpots(S, x, y) {
+  const out = [];
+  for (const [dx, dy] of [[0, 0], ...DIR8]) { const cx = x + dx, cy = y + dy; if (cellOn(S, cx, cy) && !isWater(S, cx, cy) && !pieceAt(S, cx, cy) && !wallAt(S, cx, cy) && !structAt(S, cx, cy) && !pawnAt(S, cx, cy) && !(S.paras || []).some(p => p.cells.some(c => c[0] === cx && c[1] === cy))) out.push([cx, cy]); }
+  return out;
+}
+/** Приземление десанта: враг на клетке раздавлен, свой — десантник садится рядом. Под ними могут быть мины. */
+function paraRound(S, ev) {
+  for (const pr of (S.paras || []).filter(o => o.land <= S.round)) {
+    S.paras = S.paras.filter(o => o !== pr);
+    const p = player(S, pr.owner); if (!p || !p.alive) continue;
+    const landed = [];
+    for (let [x, y, kind] of pr.cells) {
+      const o = pieceAt(S, x, y);
+      if (o && !hostile(S, o.owner, p.id)) {   // своя фигура на месте — ищем соседнюю свободную
+        const alt = [[0, 0], ...DIR8].map(([dx, dy]) => [x + dx, y + dy]).find(([cx, cy]) => cellOn(S, cx, cy) && !isWater(S, cx, cy) && !pieceAt(S, cx, cy) && !wallAt(S, cx, cy) && !structAt(S, cx, cy));
+        if (!alt) continue; [x, y] = alt;
+      } else if (o) capture(S, x, y, null, ev, false);   // враг раздавлен
+      if (!cellOn(S, x, y) || pieceAt(S, x, y)) continue;
+      for (let g = 0; g < 4 && (wallAt(S, x, y) || structAt(S, x, y) || pawnAt(S, x, y)); g++) capture(S, x, y, null, ev, false);
+      const np = { id: S.nid++, owner: p.id, kind, x, y }; S.pieces.push(np); landed.push({ ...np });
+    }
+    ev.push({ type: 'para_land', id: p.id, para: pr.id, pieces: landed });
+    for (const np of landed) tripMine(S, np.x, np.y, ev);
+    afterKills(S, ev); if (S.over) return;
+  }
+}
 function processRound(S, ev) {
   const cfg = S.cfg; S._fallen = [];
   S.scorch = (S.scorch || []).filter(o => o.until > S.round);
@@ -929,6 +989,7 @@ function processRound(S, ev) {
   if (S.bird && !S.bird.taken) ev.push({ type: 'coinbird_gone', bird: S.bird.id });
   S.bird = null;
   if ((S.birdRounds || []).includes(S.round)) { S.bird = { id: S.nid++, taken: false }; ev.push({ type: 'coinbird', bird: S.bird.id, a: rand(S), y: rand(S) }); }
+  paraRound(S, ev); if (S.over) return;
   airdropRound(S, ev); if (S.over) return;
   if (S.chaos) { chaosRound(S, ev); if (S.over) return; }
   if (cfg.zombie || S.monsters.some(m => m.kind === 'zombie') || (S.zspawns || []).length || (S.zrise || []).length) { zombieRound(S, ev); if (S.over) return; }
@@ -2397,7 +2458,7 @@ export function eventDuration(e) {
     case 'zombie_dead': return 300;
     case 'bear_maul': return 500;
     case 'card_play': return e.r >= 3 ? 1500 : 700;
-    case 'repair': return 2300; case 'strike_cancel': return 500; case 'scan': return 1900; case 'molotov_throw': return 900; case 'molotov_hit': return 1000; case 'bush_fire': return 450; case 'bump': return 520; case 'grass_enter': return 350; case 'grass_exit': return 300; case 'grass_burn': return 120;
+    case 'repair': return 2300; case 'strike_cancel': return 500; case 'para_plane': return e.shot ? 4200 : 4200; case 'para_land': return 1300; case 'scan': return 1900; case 'molotov_throw': return 900; case 'molotov_hit': return 1000; case 'bush_fire': return 450; case 'bump': return 520; case 'grass_enter': return 350; case 'grass_exit': return 300; case 'grass_burn': return 120;
     case 'sell': return 450;
     case 'banana': return 300; case 'banana_slip': return 300; case 'knock': return e.why === 'fus' ? 420 : 380; case 'stun': return 60;
     case 'flash': return 900; case 'smoke': return 700; case 'qblock': return 5600; case 'hook': return 900; case 'coinflip': return 1900;

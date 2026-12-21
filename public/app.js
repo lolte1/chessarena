@@ -406,6 +406,34 @@ function updCrate(o, d) {
   o.el.classList.toggle('landed', !!d.landed); o.landed = d.landed;
 }
 const pendingDrops = new Set();   // ящик ещё в самолёте
+// ---------- десант ----------
+const PLANE_SVG = `<svg viewBox="0 0 200 160" class="plsvg"><g stroke="#2b3226" stroke-width="3" stroke-linejoin="round">
+  <path d="M8 70 L192 60 L192 78 L8 88 Z" fill="#7d8a66"/>
+  <path d="M100 6 C112 6 116 20 116 40 L116 130 C116 146 108 156 100 156 C92 156 84 146 84 130 L84 40 C84 20 88 6 100 6 Z" fill="#8e9a76"/>
+  <path d="M60 140 L140 136 L140 148 L60 152 Z" fill="#7d8a66"/>
+  <g fill="#5b6649"><rect x="40" y="58" width="12" height="26" rx="5"/><rect x="62" y="57" width="12" height="26" rx="5"/><rect x="126" y="56" width="12" height="26" rx="5"/><rect x="148" y="55" width="12" height="26" rx="5"/></g>
+  <path d="M92 14 Q100 8 108 14 L106 26 L94 26 Z" fill="#2c3a4a"/></g>
+  <g class="props" fill="rgba(30,30,30,.35)"><circle cx="46" cy="56" r="10"/><circle cx="68" cy="55" r="10"/><circle cx="132" cy="54" r="10"/><circle cx="154" cy="53" r="10"/></g></svg>`;
+const PLANE_ICON = '<svg viewBox="0 0 200 160" width="22" height="22"><path d="M8 70 L192 60 L192 78 L8 88 Z M100 6 C112 6 116 20 116 40 L116 130 C116 146 108 156 100 156 C92 156 84 146 84 130 L84 40 C84 20 88 6 100 6 Z M60 140 L140 136 L140 148 L60 152 Z" fill="currentColor"/></svg>';
+const prs = new Map();
+function renderParas() {
+  const L = $('layerObj'); if (!L) return;
+  const want = new Set();
+  for (const pr of S.paras || []) for (const [x, y, k] of pr.cells) {
+    const key = pr.id + ':' + x + ':' + y; want.add(key);
+    let o = prs.get(key);
+    if (!o) { const el = document.createElement('div'); el.className = 'obj paratroop'; el.innerHTML = `<div class="sway">${CHUTE}<div class="ppc">${pieceSVG(PIECE_KEYS[k], colorOf(pr.owner))}</div></div><div class="eta"></div>`; L.appendChild(el); o = { el }; prs.set(key, o); }
+    o.el.style.transform = T(x, y); o.el.style.zIndex = 60 + y * 2; o.el.querySelector('.eta').textContent = Math.max(0, pr.land - S.round);
+  }
+  for (const [k, o] of prs) if (!want.has(k)) { o.el.remove(); prs.delete(k); }
+}
+let vdvAudio = null;
+function vdvMusic(startAt) {
+  try { vdvAudio?.pause(); } catch { }
+  const st = soundState(); if (st.muted) return;
+  const a = new Audio('/music/vdv.mp3'); a.volume = Math.min(1, 0.7 * st.vol); a.currentTime = Math.max(0, startAt); a.play().catch(() => { });
+  vdvAudio = a; setTimeout(() => { if (vdvAudio === a) { const t0 = performance.now(), v0 = a.volume; const f = () => { const k = (performance.now() - t0) / 1500; a.volume = Math.max(0, v0 * (1 - k)); if (k < 1) requestAnimationFrame(f); else a.pause(); }; f(); } }, 9000);
+}
 function renderCrates() {
   const keep = new Set();
   for (const d of S.drops || []) { keep.add(d.id); if (pendingDrops.has(d.id)) continue; updCrate(crs.get(d.id) || makeCrate(d), d); }
@@ -535,6 +563,7 @@ function applyState() {
   renderWrecks();
   renderCrates();
   renderRepairs();
+  renderParas();
   renderChaos();
   renderDecor();
   renderScorch();
@@ -631,6 +660,9 @@ function buildHints(add) {
   } else if (BUILD_MODES.includes(mode)) {
     const t = mode;
     E.targetsFor(S, me, t).forEach(([x, y], i) => add(x, y, canAct() ? 'build' : 'build pre', i).onclick = () => canAct() ? sendAct({ type: t, x, y }) : planBuild(t, x, y));
+  } else if (mode === 'para') {   // десант: точка, вокруг которой 3×3 хватит места
+    const need = PARA.kinds.length;
+    for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) if (S.cells[y * N + x] && E.paraSpots(S, x, y).length >= need) add(x, y, 'para').onclick = () => { sendAct({ type: 'para', sat: sel, x, y, kinds: PARA.kinds }); setMode(null); };
   } else if (mode === 'ignite') {   // админ: поджечь куст
     (S.grass || []).filter(i => S.cells[i]).forEach((i, k) => add(i % N, (i / N) | 0, 'ignite', k).onclick = () => { send({ t: 'admin', op: 'ignite', arg: `${i % N},${(i / N) | 0}` }); setMode(null); });
   } else if (mode === 'scan') {   // спутник: выбор до 3 соседних клеток кустов
@@ -662,7 +694,7 @@ function setMode(m, opt) {
   if (m !== 'move') { sel = null; for (const o of [...pcs.values(), ...pws.values()]) o.el.classList.remove('lift'); }
   void 0;
   aimAt = null;
-  if (m === 'aim' || m === 'boatmove' || m === 'scan') sel = opt;
+  if (m === 'aim' || m === 'boatmove' || m === 'scan' || m === 'para') sel = opt;
   scanSel = [];
   if (m === 'buy') buyKind = opt;
   if (m === 'move') { sel = opt; for (const [id, o] of pcs) o.el.classList.toggle('lift', id === opt.id); }
@@ -762,7 +794,7 @@ function infoFor(x, y) {
     barracks: `Раз в ${c.barracksEvery} хода бесплатно даёт коня или слона`,
     mine: 'Невидима врагам. Встал на неё — взрыв',
     boat: 'Ходит по воде на 1; везёт фигуру. На рыбной точке +' + c.fishIncome,
-    sat: 'Нажми — просветит 3 соседних куста до своего хода и выжжет один (тратит ход)',
+    sat: 'Нажми — просвет 3 кустов или вызов десанта (тратит ход)',
   }[st.type] || '', `Взять — +${Math.floor(c[E.STRUCT[st.type]?.cost] / 2) || 0}`] };
   const bt = (S.boats || []).find(o => o.x === x && o.y === y);
   if (bt) return { t: 'Рыбацкое судно', o: own(bt.owner), l: [`Ходит по воде на 1, везёт фигуру. На рыбной точке 🐟 +${c.fishIncome} за ход`] };
@@ -925,7 +957,7 @@ function onStructPointer(e) {
   if (st.owner !== me || !canAct()) return;
   if (st.type === 'bank') { e.preventDefault(); return showBankPop(st); }
   if (st.type === 'lab') { e.preventDefault(); return showLabPop(st); }
-  if (st.type === 'sat') { e.preventDefault(); return setMode(mode === 'scan' && sel === st.id ? null : 'scan', st.id); }
+  if (st.type === 'sat') { e.preventDefault(); if (mode === 'scan' || mode === 'para') return setMode(null); return showSatPop(st); }
   if (st.type !== 'silo' && st.type !== 'mortar') return;
   e.preventDefault();
   onStructKey(st);
@@ -944,6 +976,31 @@ function showBankPop(bank) {
 }
 const TECH_ICON = Object.fromEntries(['amph', 'art', 'fert', 'acad'].map(k => [k, `<img class="techi" src="/pieces/tech-${k}.png" alt="">`]));
 const TECH_SHORT = { amph: 'Сквозь воду', art: 'Ракеты +6 клеток и 5 шт., миномёт точнее', fert: '+1 монета с каждой фермы', acad: 'Казарма раз в 2 хода, шанс ладьи' };
+// ---------- спутник 5G: меню (просвет кустов / десант) ----------
+const PARA = { kinds: [] };
+function showSatPop(sat, page) {
+  if (!canAct()) return toast('Спутником можно пользоваться в свой ход');
+  const p = myP(); closePop();
+  const pop = document.createElement('div'); pop.className = 'pop labpop satpop';
+  const c = S.cfg, flying = (S.paras || []).some(o => o.owner === me);
+  if (page !== 'para') {
+    pop.innerHTML = `<h5><i>${pieceSVG('sat', p.color)}</i>Спутник 5G</h5><div class="techs">
+      <button class="tech-btn" data-sp="scan"><span class="ti"><img src="/pieces/grass.png" alt="" style="width:22px;height:22px"></span><span class="tt"><b>Просвет кустов</b><small>3 соседних куста видно до твоего хода, один выгорит</small></span><span class="tc">ход</span></button>
+      <button class="tech-btn" data-sp="para" ${flying ? 'disabled' : ''}><span class="ti">${PLANE_ICON}</span><span class="tt"><b>Вызов десанта</b><small>${flying ? 'твой десант ещё в воздухе' : `до ${c.paraMax} фигур на парашютах, ${c.paraFall} круга в воздухе`}</small></span><span class="tc">${c.paraCost}${ic('brick')}+</span></button></div>`;
+  } else {
+    const cost = c.paraCost + PARA.kinds.reduce((t, k) => t + c.buy[k], 0), full = PARA.kinds.length >= c.paraMax;
+    pop.innerHTML = `<h5><i>${PLANE_ICON}</i>Десант</h5>
+      <div class="parapick">${[1, 2, 3, 4, 5].map(k => `<button class="pbtn" data-k="${k}" ${full ? 'disabled' : ''}>${pieceSVG(PIECE_KEYS[k], p.color)}<small>${c.buy[k]}</small></button>`).join('')}</div>
+      <div class="paralist">${PARA.kinds.length ? PARA.kinds.map((k, i) => `<button class="pchip" data-i="${i}" title="Убрать">${pieceSVG(PIECE_KEYS[k], p.color)}</button>`).join('') : '<span class="pempty">выбери до 4 фигур</span>'}</div>
+      <button class="btn green sm pgo" ${!PARA.kinds.length || p.blocks < cost ? 'disabled' : ''}>Выбрать место · ${cost}${ic('brick')}</button>`;
+  }
+  pop.style.left = Math.max(0, Math.min((sat.x + 1 - view.ox) * s * view.k, N * s - 330)) + 'px'; pop.style.top = Math.max(0, Math.min((sat.y - view.oy) * s * view.k - 40, N * s - 330)) + 'px';
+  $('boardWrap').appendChild(pop); popEl = pop;
+  pop.querySelectorAll('[data-sp]').forEach(b => b.onclick = () => { if (b.dataset.sp === 'scan') { closePop(); setMode('scan', sat.id); } else { PARA.kinds = []; showSatPop(sat, 'para'); } });
+  pop.querySelectorAll('[data-k]').forEach(b => b.onclick = () => { if (PARA.kinds.length < c.paraMax) PARA.kinds.push(+b.dataset.k); showSatPop(sat, 'para'); });
+  pop.querySelectorAll('[data-i]').forEach(b => b.onclick = () => { PARA.kinds.splice(+b.dataset.i, 1); showSatPop(sat, 'para'); });
+  const go = pop.querySelector('.pgo'); if (go) go.onclick = () => { closePop(); setMode('para', sat.id); };
+}
 function showLabPop(lab) {
   const p = myP(); closePop();
   const pop = document.createElement('div'); pop.className = 'pop labpop';
@@ -1125,7 +1182,7 @@ document.addEventListener('keydown', e => {
   else if (k === 'v' || k === 'м') toggleStruct('aa');
   else if (k === 'b' || k === 'и') toggleStruct('bag');
   else if (k === 'g' || k === 'п') { const mo = E.structsOf(S, me, 'mortar').find(o => E.siloReady(S, o) && !(S.strikes || []).some(q => q.silo === o.id)); if (mo) onStructKey(mo); else toggleStruct('mortar'); }
-  else if ((k === 'y' || k === 'н') && E.structsOf(S, me, 'sat').length) { const sa = E.structsOf(S, me, 'sat')[0]; setMode(mode === 'scan' ? null : 'scan', sa.id); }
+  else if ((k === 'y' || k === 'н') && E.structsOf(S, me, 'sat').length) { const sa = E.structsOf(S, me, 'sat')[0]; if (mode === 'scan' || mode === 'para' || popEl) { setMode(null); closePop(); } else showSatPop(sa); }
   else if (EXTRA_KEYS[k]) toggleStruct(EXTRA_KEYS[k]);
 });
 const EXTRA_KEYS = { y: 'sat', 'н': 'sat', n: 'tower', 'т': 'tower', m: 'lab', 'ь': 'lab', k: 'barracks', 'л': 'barracks', l: 'mine', 'д': 'mine', j: 'boat', 'о': 'boat', g: 'mortar', 'п': 'mortar' };
@@ -2752,6 +2809,47 @@ const CARD_FX = {
     for (const [x, y] of e.cells) { (S.bfire ||= []).push({ i: y * N + x }); const [cx, cy] = center(x, y); burst(cx, cy, '#ff9a3d', 7, 1.6); burst(cx, cy, '#ffe27a', 4, 1.1, { star: true }); }
     renderGrass();
   },
+  para_plane(e) {   // самолёт с десантом: музыка подогнана так, чтобы пик песни совпал с прыжком
+    const pl = document.createElement('div'); pl.className = 'plane'; pl.innerHTML = PLANE_SVG; $('layerFloat').appendChild(pl);
+    const sh = document.createElement('div'); sh.className = 'plane shadow'; sh.innerHTML = PLANE_SVG; $('layerObj').appendChild(sh);
+    const [fx, fy] = e.from, [tx, ty] = e.to, [dx, dy] = e.drop, ang = Math.atan2(ty - fy, tx - fx) * 180 / Math.PI + 90;
+    const total = Math.hypot(tx - fx, ty - fy), tDrop = Math.hypot(dx - fx, dy - fy) / total, DUR = 4000, dropMs = DUR * tDrop;
+    const PT = (x, y, sd) => `translate(${(x + 0.5) * s + (sd ? s * 1.2 : 0)}px,${(y + 0.5) * s + (sd ? s * 1.8 : 0)}px) translate(-50%,-50%) rotate(${ang}deg)`;
+    vdvMusic(11 - dropMs / 1000);
+    if (!e.shot) {
+      for (const [el, sd] of [[pl, 0], [sh, 1]]) el.animate([{ transform: PT(fx, fy, sd) }, { transform: PT(tx, ty, sd) }], { duration: DUR, easing: 'linear', fill: 'forwards' }).finished.then(() => el.remove());
+      setTimeout(() => {   // прыжок
+        (S.paras ||= []).push({ id: -1, owner: e.id, cells: e.cells, land: e.land }); renderParas();
+        for (const [x, y] of e.cells) { const o = prs.get(`-1:${x}:${y}`); o?.el.animate([{ transform: T(dx, dy) + ' scale(.3)', opacity: 0 }, { transform: T(x, y), opacity: 1 }], { duration: 700, easing: 'ease-out' }); }
+        if (!calm) shake(0.6);
+      }, dropMs);
+      if (e.id === me) bumpBlocks(e.id, e.blocks);
+      return;
+    }
+    // сбит: ракета ПВО, самолёт кувыркается и падает
+    const [ax, ay] = e.shot.at, tHit = Math.hypot(ax - fx, ay - fy) / total * DUR;
+    for (const [el, sd] of [[pl, 0], [sh, 1]]) el.animate([{ transform: PT(fx, fy, sd) }, { transform: PT(ax, ay, sd) }], { duration: tHit, easing: 'linear', fill: 'forwards' });
+    const aa = sts.get(e.shot.aa);
+    setTimeout(() => {
+      play('aa-boom', 0.8); flashScreen('rgba(255,160,60,.25)'); burst(...center(ax, ay), '#ffcf3d', 22, 3.2); puff(...center(ax, ay), 10, 1.2, 1.1);
+      const cx = ax + (tx - fx) / total * 2, cy = ay + (ty - fy) / total * 2 + 1;
+      for (const [el, sd] of [[pl, 0], [sh, 1]]) el.animate([{ transform: PT(ax, ay, sd) }, { transform: PT(cx, cy, sd).replace(/rotate\([^)]*\)/, `rotate(${ang + 540}deg)`) + ' scale(.55)', opacity: 1 }], { duration: 1200, easing: 'ease-in', fill: 'forwards' }).finished.then(() => el.remove());
+      const smoke = setInterval(() => puff(...center(ax, ay), 2, 0.6, 0.5), 120); setTimeout(() => clearInterval(smoke), 1100);
+      setTimeout(() => { play('mortar-boom-1', 0.9); if (!calm) shake(2.2); burst(...center(cx, cy), '#ff7a1f', 30, 3.6); burst(...center(cx, cy), '#3a3a3a', 14, 2, { star: false }); puff(...center(cx, cy), 14, 1.6, 1.4); try { vdvAudio?.pause(); } catch { } }, 1200);
+      bumpBlocks(e.shot.by, e.shot.blocks); if (e.id === me) bumpBlocks(e.id, e.blocks);
+    }, tHit);
+    if (aa) setTimeout(() => aa.el.animate([{ filter: 'brightness(2)' }, { filter: 'none' }], { duration: 400 }), Math.max(0, tHit - 300));
+  },
+  para_land(e) {   // десант коснулся земли
+    S.paras = (S.paras || []).filter(o => o.id !== e.para && !(o.id === -1 && o.owner === e.id)); renderParas();
+    for (const pc of e.pieces) {
+      if (!S.pieces.find(q => q.id === pc.id)) S.pieces.push({ ...pc });
+      const po = pcs.get(pc.id) || makePiece(pc); updPiece(po, pc);
+      po.el.animate([{ transform: T(pc.x, pc.y - 0.6) + ' scale(1.1)' }, { transform: T(pc.x, pc.y) }], { duration: 380, easing: 'cubic-bezier(.5,0,.8,.4)' });
+      setTimeout(() => puff(...center(pc.x, pc.y), 6, 0.9, 0.8), 360);
+    }
+    play('place', 0.8);
+  },
   scan(e) {   // спутник 5G: волны летят к кустам, радар просвечивает их, одна клетка выгорает
     const o = sts.get(e.sat); if (o) o.el.querySelector('.body')?.animate([{ transform: 'none' }, { transform: 'rotate(-12deg) scale(1.1)' }, { transform: 'rotate(8deg)' }, { transform: 'none' }], { duration: 700 });
     play('sat-ping', 0.8);
@@ -3852,7 +3950,7 @@ function renderRules() {
     <h3>Ракетная станция</h3><p>${cfg.siloCost} монет, одна на игрока (клавиша C, или нажми на станцию). Раз в ${cfg.siloCooldown} хода: выбираешь квадрат 3×3 на расстоянии до ${cfg.siloRange} клеток — он краснеет для всех, король в нём получает шах. В начале твоего следующего хода ${cfg.salvo} ракеты взлетают и падают в случайные клетки зоны, уничтожая всё, даже своих. Остаётся гарь на ${cfg.scorchRounds} круга.</p>
     <h3>Пушка ПВО</h3><p>${cfg.aaCost} монет, до ${cfg.maxAA} штук (клавиша V). Если над её зоной 5×5 летят вражеские ракеты, пушка бросает кубик: «1» — сбивает одну ракету, «6» — весь залп, иначе две. Обломки падают под траекторией и ничего не ломают.</p>
     <h3>Спальный мешок</h3><p>${cfg.bagCost} монет (клавиша B). На доске один мешок, за партию — не больше ${cfg.bagsPerGame}. Если короля возьмут, он появится на мешке, но все твои монеты достанутся тому, кто его взял.</p>
-    <h3>Спутник 5G</h3><p>${cfg.satCost} монет, один на игрока (клавиша Y). Нажми на спутник и выбери до 3 соседних клеток кустов в любом месте карты: до конца твоего следующего хода ты видишь всё, что в них спрятано, а одна из клеток выгорает. Фигуры и постройки в выгоревшем кусте остаются целы. Использование тратит ход, перезарядки нет.</p>
+    <h3>Спутник 5G</h3><p>${cfg.satCost} монет, один на игрока (клавиша Y). Нажми на спутник и выбери до 3 соседних клеток кустов в любом месте карты: до конца твоего следующего хода ты видишь всё, что в них спрятано, а одна из клеток выгорает. Фигуры и постройки в выгоревшем кусте остаются целы. Использование тратит ход, перезарядки нет.<br><b>Вызов десанта</b> (тоже тратит ход): ${cfg.paraCost} монет за самолёт плюс цена каждой фигуры (до ${cfg.paraMax}). Выбери точку — фигуры спрыгнут в квадрат 3×3 вокруг неё и ${cfg.paraFall} круга будут спускаться на парашютах: сбить их нельзя, но можно подложить мину. Вражеская фигура на клетке приземления раздавлена. Самолёт, пролетающий через зону вражеского ПВО, сбивают: одно ПВО — 50%, два — 100%; сбивший получает 10 монет и половину цены фигур.</p>
     <h3>Сторожевая башня</h3><p>${cfg.towerCost} монет, до ${cfg.maxTowers} штук (клавиша N). Зона — ромб на 2 клетки по прямой. Вражеская фигура в зоне в начале твоего хода получает метку-мишень; если в начале следующего твоего хода она всё ещё там — её расстреливают стрелами. Каждая башня за ход стреляет только по одной помеченной фигуре — самой ценной. Пройти зону можно, стоять в ней — нет. Башни не ставят ближе ${cfg.towerRadius} клеток друг к другу.</p>
     <h3>Лаборатория</h3><p>${cfg.labCost} монет, одна (клавиша M). Кликни по ней и выбери исследование — оно бесплатное и не тратит ход, но идёт 3 круга, после чего улучшение действует навсегда. Изучать можно по одному за раз, со временем — все. Если лабораторию сломают, текущее исследование пропадёт, и его можно начать заново.<br>${Object.entries(cfg.research).map(([k]) => `${TECH_ICON[k]} <b>${E.TECH_NAMES[k]}</b>: ${E.TECH_TEXT[k]}.`).join('<br>')}</p>
     <h3>Казарма</h3><p>${cfg.barracksCost} монет, одна (клавиша K). Раз в ${cfg.barracksEvery} хода бесплатно выпускает лёгкую фигуру — коня или слона — рядом с собой (если есть место и не превышен лимит фигур).</p>
@@ -3868,7 +3966,7 @@ function renderRules() {
 
 // ======================= ВЕРСИЯ =======================
 // Меняй при каждом обновлении: номер и три слова о главном.
-const VERSION = { n: 65, note: 'лаборатория: всё бесплатно, по 3 круга' };
+const VERSION = { n: 66, note: 'спутник: вызов десанта' };
 $('ver').textContent = `version ${VERSION.n}: ${VERSION.note}`;
 
 // ======================= СТАРТ =======================

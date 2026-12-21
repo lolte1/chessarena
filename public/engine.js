@@ -502,7 +502,7 @@ export function act(S, id, a) {
       pc.x = a.x; pc.y = a.y;
       const mvEv = { type: 'move', id, piece: pc.id, kind: pc.kind, from, to: [a.x, a.y], cap: cap ? cap.info : null, dir: pc.dir };
       ev.splice(ev.length - (cap ? cap.events : 0), 0, mvEv);
-      if (wolf) { ev.push({ type: 'monster_move', monster: wolf.id, kind: 'wolf', from: [a.x, a.y], to: from, swap: true, state: 'guard' }); wolf.x = from[0]; wolf.y = from[1]; }
+      if (wolf) { ev.push({ type: 'monster_move', monster: wolf.id, kind: 'wolf', from: [a.x, a.y], to: from, swap: true, state: 'guard' }); wolf.x = from[0]; wolf.y = from[1]; wolfMine(S, wolf, ev); }
       // «сакрифайс»: ладья/ферзь взяли фигуру слабее и встали под удар фигуры слабее себя — бриллиантовый ход
       if ((pc.kind === 3 || pc.kind === 4) && cap && cap.info.what === 'piece' && VALUE[cap.info.kind] < VALUE[pc.kind]
         && S.pieces.some(q => hostile(S, q.owner, id) && VALUE[q.kind] < VALUE[pc.kind] && legalMoves(S, q).some(([x, y, c]) => c && x === a.x && y === a.y))) { mvEv.brilliant = true; brilliant = true; p.stats.brill = (p.stats.brill || 0) + 1; }
@@ -666,8 +666,8 @@ export function act(S, id, a) {
         S.log.push({ round: S.round, id: aa.owner, san: `✈💥 десант сбит +${reward}`, kind: 'aa', sqs: [at] });
       } else {
         const cells = kinds.map((k, i) => [spots[i][0], spots[i][1], k]);
-        (S.paras ||= []).push({ id: S.nid++, owner: id, cells, land: S.round + cfg.paraFall });
-        ev.push({ type: 'para_plane', id, sat: sat.id, from, to, drop: [tx, ty], kinds, cost, blocks: p.blocks, cells, land: S.round + cfg.paraFall });
+        const pid = S.nid++; (S.paras ||= []).push({ id: pid, owner: id, cells, land: S.round + cfg.paraFall });
+        ev.push({ type: 'para_plane', para: pid, id, sat: sat.id, from, to, drop: [tx, ty], kinds, cost, blocks: p.blocks, cells, land: S.round + cfg.paraFall });
       }
       san = `✈ десант ${sq(tx, ty, n)}`; sqs = [[sat.x, sat.y], [tx, ty]];
       break;
@@ -927,6 +927,7 @@ function fireTick(S, ev) {
     for (const i of lit) S.bfire.push({ i, lit: T });
     if (lit.length) ev.push({ type: 'bush_fire', cells: lit.map(i => [i % n, (i / n) | 0]) });
   }
+  for (const f of S.bfire || []) killWolvesAt(S, f.i % n, (f.i / n) | 0, ev, 'fire');
   for (const m of (S.molotovs || []).filter(o => o.at <= T)) {
     S.molotovs = S.molotovs.filter(o => o !== m);
     ev.push({ type: 'molotov_hit', id: m.owner, x: m.x, y: m.y });
@@ -971,6 +972,7 @@ function processRound(S, ev) {
     const cells = [];
     for (let y = 0; y < S.size; y++) for (let x = 0; x < S.size; x++) if (ringOf(S, x, y) === w.ring && S.cells[y * S.size + x]) { S.cells[y * S.size + x] = 0; cells.push([x, y]); }
     const gone = o => !S.cells[o.y * S.size + o.x];
+    for (const m of (S.monsters || []).filter(o => o.kind === 'wolf' && gone(o))) killWolvesAt(S, m.x, m.y, ev, 'void');
     const lostPieces = S.pieces.filter(gone), lostPawns = S.pawns.filter(o => !cellOn(S, o.x, o.y));
     const lostBoats = (S.boats || []).filter(gone).map(o => o.id); S.boats = (S.boats || []).filter(o => !gone(o)); S.sinking = (S.sinking || []).filter(o => !gone(o));
     S.pieces = S.pieces.filter(o => !gone(o)); S.pawns = S.pawns.filter(o => cellOn(S, o.x, o.y));
@@ -1549,7 +1551,7 @@ function cardRound(S, ev) {
       let to = null;
       if (cheb([k.x, k.y], [m.x, m.y]) > 1) { const st = monsterStep(S, m, k); if (st && !(st[0] === k.x && st[1] === k.y)) to = st; }
       else { const i = ring.findIndex(([a, b]) => a === m.x && b === m.y); for (let j = 1; j < 8 && !to; j++) { const c = ring[(i + j) % 8]; if (openCell(S, c[0], c[1], m.owner) && cheb(c, [m.x, m.y]) === 1) to = c; } }
-      if (to) { ev.push({ type: 'monster_move', monster: m.id, kind: 'wolf', from: [m.x, m.y], to, state: 'guard' }); m.x = to[0]; m.y = to[1]; }
+      if (to) { ev.push({ type: 'monster_move', monster: m.id, kind: 'wolf', from: [m.x, m.y], to, state: 'guard' }); m.x = to[0]; m.y = to[1]; wolfMine(S, m, ev); }
     }
   }
   // чёрные дыры тянут всё к центру
@@ -1586,8 +1588,21 @@ const CHAOS_ONCE = ['snail', 'scp', 'thicket'], CHAOS_REPEAT = ['meteor', 'lava'
 const hasWater = S => S.cells.some(v => v === 2);
 const freeLand = (S, x, y) => cellOn(S, x, y) && !S.cities?.some(c => c.x === x && c.y === y) && !monsterAt(S, x, y) && !pieceAt(S, x, y) && !pawnAt(S, x, y) && !wallAt(S, x, y) && !structAt(S, x, y) && !crateAt(S, x, y);
 const pickR = (S, arr) => arr[Math.floor(rand(S) * arr.length)];
-/** Уничтожить всё на клетке (кроме чудовищ). */
+/** Волки гибнут от огня, ракет, мин и провала. */
+function killWolvesAt(S, x, y, ev, how) {
+  for (const m of (S.monsters || []).filter(o => o.kind === 'wolf' && o.x === x && o.y === y)) { S.monsters = S.monsters.filter(o => o !== m); ev.push({ type: 'zombie_dead', monster: m.id, mkind: 'wolf', x, y, by: null, how }); }
+}
+const enemyMine = (S, x, y, id) => (S.structs || []).find(o => o.type === 'mine' && o.x === x && o.y === y && !ally(S, o.owner, id));
+/** Волк наступил на чужую мину. */
+function wolfMine(S, m, ev) {
+  const mn = enemyMine(S, m.x, m.y, m.owner); if (!mn) return false;
+  S.structs = S.structs.filter(o => o !== mn);
+  ev.push({ type: 'mine_boom', id: mn.owner, x: m.x, y: m.y, mine: mn.id });
+  killWolvesAt(S, m.x, m.y, ev, 'mine'); return true;
+}
+/** Уничтожить всё на клетке (из чудовищ — только волков). */
 function destroyAt(S, x, y, ev) {
+  killWolvesAt(S, x, y, ev, 'fire');
   burnGrass(S, x, y, ev);
   if (zombieAt(S, x, y)) capture(S, x, y, null, ev, false);
   for (let g = 0; g < 6; g++) { if (!(pieceAt(S, x, y) || pawnAt(S, x, y) || wallAt(S, x, y) || structAt(S, x, y) || boatAt(S, x, y))) break; capture(S, x, y, null, ev, false); }
@@ -1606,7 +1621,7 @@ function monsterSpot(S) {
 /** Шаг чудовища к цели (BFS по суше; фигуры, кроме цели, и постройки — препятствия). */
 function monsterStep(S, m, target) {
   const n = S.size, key = (x, y) => y * n + x, prev = new Map([[key(m.x, m.y), null]]), q = [[m.x, m.y]];
-  const pass = (x, y) => cellOn(S, x, y) && !monsterAt(S, x, y) && !pawnAt(S, x, y) && !wallAt(S, x, y) && !structAt(S, x, y) && (!pieceAt(S, x, y) || (x === target.x && y === target.y));
+  const pass = (x, y) => cellOn(S, x, y) && !monsterAt(S, x, y) && !pawnAt(S, x, y) && !wallAt(S, x, y) && (!structAt(S, x, y) || (m.kind === 'wolf' && enemyMine(S, x, y, m.owner))) && (!pieceAt(S, x, y) || (x === target.x && y === target.y));
   let found = null;
   while (q.length && !found) {
     const [x, y] = q.shift();
@@ -2203,7 +2218,7 @@ function resolveMortar(S, st, ev, area) {
 }
 /** Попадание снаряда в клетку: судно/фигура в воде, город/шахта (руины), стена, всё остальное — уничтожается. */
 function hitCell(S, st, x, y, by, ev) {
-  burnGrass(S, x, y, ev);
+  burnGrass(S, x, y, ev); killWolvesAt(S, x, y, ev, 'rocket');
   if (bushAt(S, x, y)) { S.bush = S.bush.filter(i => i !== y * S.size + x); ev.push({ type: 'bush_burn', x, y }); return; }
   if (isWater(S, x, y)) { if (pieceAt(S, x, y) || boatAt(S, x, y)) capture(S, x, y, by, ev, false); return; }
   const site = siteAt(S, x, y);

@@ -409,11 +409,11 @@ const pendingDrops = new Set();   // ящик ещё в самолёте
 // ---------- десант ----------
 let PLANE_SVG = null;   // самолёт аирдропа, перекрашенный в синий (строится после PLANE)
 const PLANE_ICON = '<svg viewBox="0 0 200 160" width="22" height="22"><path d="M8 70 L192 60 L192 78 L8 88 Z M100 6 C112 6 116 20 116 40 L116 130 C116 146 108 156 100 156 C92 156 84 146 84 130 L84 40 C84 20 88 6 100 6 Z M60 140 L140 136 L140 148 L60 152 Z" fill="currentColor"/></svg>';
-const prs = new Map();
+const prs = new Map(), paraHold = new Set(), paraDone = new Set();   // paraHold — десант ещё в самолёте; paraDone — уже приземлился
 function renderParas() {
   const L = $('layerObj'); if (!L) return;
   const want = new Set();
-  for (const pr of S.paras || []) for (const [x, y, k] of pr.cells) {
+  for (const pr of S.paras || []) if (!paraHold.has(pr.id)) for (const [x, y, k] of pr.cells) {
     const key = pr.id + ':' + x + ':' + y; want.add(key);
     let o = prs.get(key);
     if (!o) { const el = document.createElement('div'); el.className = 'obj paratroop'; el.innerHTML = `<div class="sway">${CHUTE}<div class="ppc">${pieceSVG(PIECE_KEYS[k], colorOf(pr.owner))}</div></div><div class="eta"></div>`; L.appendChild(el); o = { el }; prs.set(key, o); }
@@ -422,11 +422,12 @@ function renderParas() {
   for (const [k, o] of prs) if (!want.has(k)) { o.el.remove(); prs.delete(k); }
 }
 let vdvAudio = null;
-function vdvMusic(startAt) {
+const VDV_PEAK = 11;   // секунда пика песни — в этот момент десант прыгает
+function vdvMusic() {   // песня целиком, с начала до конца
   try { vdvAudio?.pause(); } catch { }
   const st = soundState(); if (st.muted) return;
-  const a = new Audio('/music/vdv.mp3'); a.volume = Math.min(1, 0.7 * st.vol); a.currentTime = Math.max(0, startAt); a.play().catch(() => { });
-  vdvAudio = a; setTimeout(() => { if (vdvAudio === a) { const t0 = performance.now(), v0 = a.volume; const f = () => { const k = (performance.now() - t0) / 1500; a.volume = Math.max(0, v0 * (1 - k)); if (k < 1) requestAnimationFrame(f); else a.pause(); }; f(); } }, 9000);
+  const a = new Audio('/music/vdv.mp3'); a.volume = Math.min(1, 0.6 * st.vol); a.play().catch(() => { });
+  vdvAudio = a; a.onended = () => { if (vdvAudio === a) vdvAudio = null; };
 }
 function renderCrates() {
   const keep = new Set();
@@ -1662,6 +1663,7 @@ const FX = {
     const [cx, cy] = center(e.x, e.y); burst(cx, cy, '#5c7a3a', 16, 2.6); puff(cx, cy, 5, 0.6);
     if (e.mkind === 'boar' || e.mkind === 'bear') { playAny([e.mkind + '-dead', e.mkind + '-roar']) || play('hurt', 0.6); floatText(e.x, e.y - 1, e.mkind === 'bear' ? 'Медведь повержен' : 'Кабан пойман', '#e0b07a', 0.7); if (e.by === me) toast(`${e.mkind === 'bear' ? 'Медведь' : 'Кабан'}: +${e.reward} монет`); }
     else if (e.mkind === 'zombie' || !e.mkind) zsound('death', 0.7);
+    else if (e.mkind === 'wolf') { csnd('wolf-growl', 0.7); if (e.how === 'fire') burst(cx, cy, '#ff9a3d', 10, 1.8); }
     else { const o2 = mns.get(e.monster); if (o2) { mns.delete(e.monster); o2.el.animate([{ opacity: 1 }, { opacity: 0, transform: o2.el.style.transform + ' scale(.6)' }], { duration: 350, fill: 'forwards' }).finished.then(() => o2.el.remove()); } }
     if (e.reward) { floatText(e.x, e.y - 0.6, `+${e.reward}${ic('brick')}`, '#ffd34d', 0.7); bumpBlocks(e.by, e.blocks); }
   },
@@ -2208,7 +2210,7 @@ const HELI_SVG = `<svg viewBox="0 0 120 170" class="helisvg"><defs><linearGradie
 function scpState(o, st) { o.el.classList.toggle('rage', st === 'rage'); o.el.classList.toggle('idle', st === 'idle' || st === 'rest'); o.el.classList.toggle('rest', st === 'rest'); }
 function makeMonster(m) {
   const el = document.createElement('div'); el.className = 'obj monster ' + m.kind;
-  el.innerHTML = m.kind === 'pea' || m.kind === 'creeper' || m.kind === 'wolf' ? `<div class="mshadow"></div><div class="mfig"><img src="/cards/${m.kind === 'pea' ? 'peashooter' : m.kind}.png" alt="" draggable="false"></div><i class="mown" style="--c:${colorOf(m.owner)}"></i>` : m.kind === 'boar' || m.kind === 'bear' ? `<div class="mshadow"></div><div class="mfig"><img src="/pieces/${m.kind}.png" alt="" draggable="false"></div>` : m.kind === 'zombie' ? `<div class="mshadow"></div><div class="mfig"><div class="zb">${pieceSVG(PIECE_KEYS[m.z], '#5f8a3a')}</div><i class="eye e1"></i><i class="eye e2"></i></div>` : m.kind === 'scp' ? `<div class="mshadow"></div><div class="mfig">${SCP_SVG}</div>` : `<div class="slime"></div><div class="mfig">${pieceSVG('snail', '#a6d44f')}<i class="eye e1"></i><i class="eye e2"></i></div>`;
+  el.innerHTML = m.kind === 'pea' || m.kind === 'creeper' || m.kind === 'wolf' ? `<div class="mshadow"></div><div class="mfig"><img src="/cards/${m.kind === 'pea' ? 'peashooter' : m.kind}.png" alt="" draggable="false">${m.kind === 'wolf' ? `<i class="wtint" style="--c:${colorOf(m.owner)}"></i>` : ''}</div><i class="mown" style="--c:${colorOf(m.owner)}"></i>` : m.kind === 'boar' || m.kind === 'bear' ? `<div class="mshadow"></div><div class="mfig"><img src="/pieces/${m.kind}.png" alt="" draggable="false"></div>` : m.kind === 'zombie' ? `<div class="mshadow"></div><div class="mfig"><div class="zb">${pieceSVG(PIECE_KEYS[m.z], '#5f8a3a')}</div><i class="eye e1"></i><i class="eye e2"></i></div>` : m.kind === 'scp' ? `<div class="mshadow"></div><div class="mfig">${SCP_SVG}</div>` : `<div class="slime"></div><div class="mfig">${pieceSVG('snail', '#a6d44f')}<i class="eye e1"></i><i class="eye e2"></i></div>`;
   $('layerObj').appendChild(el);
   const o = { el, kind: m.kind }; mns.set(m.id, o); return o;
 }
@@ -2804,22 +2806,28 @@ const CARD_FX = {
     for (const [x, y] of e.cells) { (S.bfire ||= []).push({ i: y * N + x }); const [cx, cy] = center(x, y); burst(cx, cy, '#ff9a3d', 7, 1.6); burst(cx, cy, '#ffe27a', 4, 1.1, { star: true }); }
     renderGrass();
   },
-  para_plane(e) {   // самолёт с десантом: музыка подогнана так, чтобы пик песни совпал с прыжком
+  para_plane(e) {   // самолёт с десантом: песня играет целиком, самолёт вылетает так, чтобы прыжок пришёлся на пик
+    const [fx0, fy0] = e.from, [tx0, ty0] = e.to, [dx0, dy0] = e.drop;
+    const lead = Math.max(0, VDV_PEAK * 1000 - 4000 * Math.hypot(dx0 - fx0, dy0 - fy0) / Math.hypot(tx0 - fx0, ty0 - fy0));
+    vdvMusic(); if (e.para != null) paraHold.add(e.para);
+    if (e.id === me) bumpBlocks(e.id, e.blocks);
+    setTimeout(() => FX.para_fly(e), lead);
+  },
+  para_fly(e) {
     const pl = document.createElement('div'); pl.className = 'plane'; pl.innerHTML = PLANE_SVG; $('layerFloat').appendChild(pl);
     const sh = document.createElement('div'); sh.className = 'plane shadow'; sh.innerHTML = PLANE_SVG; $('layerObj').appendChild(sh);
     for (const el of [pl, sh]) { el.style.width = s * 5.2 + 'px'; el.style.height = s * 4.16 + 'px'; }
     const [fx, fy] = e.from, [tx, ty] = e.to, [dx, dy] = e.drop, ang = Math.atan2(ty - fy, tx - fx) * 180 / Math.PI + 90;
     const total = Math.hypot(tx - fx, ty - fy), tDrop = Math.hypot(dx - fx, dy - fy) / total, DUR = 4000, dropMs = DUR * tDrop;
     const PT = (x, y, sd) => `translate(${(x + 0.5) * s + (sd ? s * 1.2 : 0)}px,${(y + 0.5) * s + (sd ? s * 1.8 : 0)}px) translate(-50%,-50%) rotate(${ang}deg)`;
-    vdvMusic(11 - dropMs / 1000);
     if (!e.shot) {
       for (const [el, sd] of [[pl, 0], [sh, 1]]) el.animate([{ transform: PT(fx, fy, sd) }, { transform: PT(tx, ty, sd) }], { duration: DUR, easing: 'linear', fill: 'forwards' }).finished.then(() => el.remove());
       setTimeout(() => {   // прыжок
-        (S.paras ||= []).push({ id: -1, owner: e.id, cells: e.cells, land: e.land }); renderParas();
-        for (const [x, y] of e.cells) { const o = prs.get(`-1:${x}:${y}`); o?.el.animate([{ transform: T(dx, dy) + ' scale(.3)', opacity: 0 }, { transform: T(x, y), opacity: 1 }], { duration: 700, easing: 'ease-out' }); }
+        paraHold.delete(e.para); if (paraDone.has(e.para)) return;
+        const pid = e.para ?? -1; if (!(S.paras ||= []).some(o => o.id === pid)) S.paras.push({ id: pid, owner: e.id, cells: e.cells, land: e.land }); renderParas();
+        for (const [x, y] of e.cells) { const o = prs.get(`${pid}:${x}:${y}`); o?.el.animate([{ transform: T(dx, dy) + ' scale(.3)', opacity: 0 }, { transform: T(x, y), opacity: 1 }], { duration: 700, easing: 'ease-out' }); }
         if (!calm) shake(0.6);
       }, dropMs);
-      if (e.id === me) bumpBlocks(e.id, e.blocks);
       return;
     }
     // сбит: ракета ПВО, самолёт кувыркается и падает
@@ -2832,11 +2840,12 @@ const CARD_FX = {
       for (const [el, sd] of [[pl, 0], [sh, 1]]) el.animate([{ transform: PT(ax, ay, sd) }, { transform: PT(cx, cy, sd).replace(/rotate\([^)]*\)/, `rotate(${ang + 540}deg)`) + ' scale(.55)', opacity: 1 }], { duration: 1200, easing: 'ease-in', fill: 'forwards' }).finished.then(() => el.remove());
       const smoke = setInterval(() => puff(...center(ax, ay), 2, 0.6, 0.5), 120); setTimeout(() => clearInterval(smoke), 1100);
       setTimeout(() => { play('mortar-boom-1', 0.9); if (!calm) shake(2.2); burst(...center(cx, cy), '#ff7a1f', 30, 3.6); burst(...center(cx, cy), '#3a3a3a', 14, 2, { star: false }); puff(...center(cx, cy), 14, 1.6, 1.4); try { vdvAudio?.pause(); } catch { } }, 1200);
-      bumpBlocks(e.shot.by, e.shot.blocks); if (e.id === me) bumpBlocks(e.id, e.blocks);
+      bumpBlocks(e.shot.by, e.shot.blocks);
     }, tHit);
     if (aa) setTimeout(() => aa.el.animate([{ filter: 'brightness(2)' }, { filter: 'none' }], { duration: 400 }), Math.max(0, tHit - 300));
   },
   para_land(e) {   // десант коснулся земли
+    paraDone.add(e.para); paraHold.delete(e.para);
     S.paras = (S.paras || []).filter(o => o.id !== e.para && !(o.id === -1 && o.owner === e.id)); renderParas();
     for (const pc of e.pieces) {
       if (!S.pieces.find(q => q.id === pc.id)) S.pieces.push({ ...pc });
@@ -3962,7 +3971,7 @@ function renderRules() {
 
 // ======================= ВЕРСИЯ =======================
 // Меняй при каждом обновлении: номер и три слова о главном.
-const VERSION = { n: 67, note: 'десант: самолёт аирдропа' };
+const VERSION = { n: 68, note: 'волки в цвет короля и смертны; песня десанта целиком' };
 $('ver').textContent = `version ${VERSION.n}: ${VERSION.note}`;
 
 // ======================= СТАРТ =======================

@@ -338,7 +338,7 @@ function updWall(o, w) {
 }
 function makeStruct(st) {
   const el = document.createElement('div');
-  el.className = 'obj st ' + st.type; el.dataset.sid = st.id; el.style.setProperty('--c', colorOf(st.owner));
+  el.className = 'obj st ' + st.type + ' t-' + st.type; el.dataset.sid = st.id;   // t-тип: класс «mine» занят под «моя постройка» el.style.setProperty('--c', colorOf(st.owner));
   el.innerHTML = `<div class="plate"></div><div class="body">${pieceSVG(st.type, colorOf(st.owner))}</div>${st.type === 'aa' || st.type === 'tower' ? '<div class="zone"></div>' : ''}${['silo', 'mortar', 'barracks', 'bank', 'lab'].includes(st.type) ? '<div class="cd"></div>' : ''}`;
   el.addEventListener('pointerdown', onStructPointer);
   $('layerObj').appendChild(el);
@@ -3837,7 +3837,7 @@ function renderRules() {
 
 // ======================= ВЕРСИЯ =======================
 // Меняй при каждом обновлении: номер и три слова о главном.
-const VERSION = { n: 59, note: 'починка городов и шахт' };
+const VERSION = { n: 60, note: 'свои постройки больше не полупрозрачные' };
 $('ver').textContent = `version ${VERSION.n}: ${VERSION.note}`;
 
 // ======================= СТАРТ =======================

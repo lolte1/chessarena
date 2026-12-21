@@ -407,13 +407,7 @@ function updCrate(o, d) {
 }
 const pendingDrops = new Set();   // ящик ещё в самолёте
 // ---------- десант ----------
-const PLANE_SVG = `<svg viewBox="0 0 200 160" class="plsvg"><g stroke="#2b3226" stroke-width="3" stroke-linejoin="round">
-  <path d="M8 70 L192 60 L192 78 L8 88 Z" fill="#7d8a66"/>
-  <path d="M100 6 C112 6 116 20 116 40 L116 130 C116 146 108 156 100 156 C92 156 84 146 84 130 L84 40 C84 20 88 6 100 6 Z" fill="#8e9a76"/>
-  <path d="M60 140 L140 136 L140 148 L60 152 Z" fill="#7d8a66"/>
-  <g fill="#5b6649"><rect x="40" y="58" width="12" height="26" rx="5"/><rect x="62" y="57" width="12" height="26" rx="5"/><rect x="126" y="56" width="12" height="26" rx="5"/><rect x="148" y="55" width="12" height="26" rx="5"/></g>
-  <path d="M92 14 Q100 8 108 14 L106 26 L94 26 Z" fill="#2c3a4a"/></g>
-  <g class="props" fill="rgba(30,30,30,.35)"><circle cx="46" cy="56" r="10"/><circle cx="68" cy="55" r="10"/><circle cx="132" cy="54" r="10"/><circle cx="154" cy="53" r="10"/></g></svg>`;
+let PLANE_SVG = null;   // самолёт аирдропа, перекрашенный в синий (строится после PLANE)
 const PLANE_ICON = '<svg viewBox="0 0 200 160" width="22" height="22"><path d="M8 70 L192 60 L192 78 L8 88 Z M100 6 C112 6 116 20 116 40 L116 130 C116 146 108 156 100 156 C92 156 84 146 84 130 L84 40 C84 20 88 6 100 6 Z M60 140 L140 136 L140 148 L60 152 Z" fill="currentColor"/></svg>';
 const prs = new Map();
 function renderParas() {
@@ -447,6 +441,7 @@ const PLANE = `<svg viewBox="0 0 200 160"><g class="pl">
   <g fill="#5d6750" stroke="#2e3326" stroke-width="1.6"><rect x="24" y="44" width="9" height="26" rx="4"/><rect x="56" y="40" width="9" height="28" rx="4"/><rect x="135" y="40" width="9" height="28" rx="4"/><rect x="167" y="44" width="9" height="26" rx="4"/></g>
   <g class="prop"><ellipse cx="28.5" cy="42" rx="13" ry="3" /><ellipse cx="60.5" cy="38" rx="13" ry="3"/><ellipse cx="139.5" cy="38" rx="13" ry="3"/><ellipse cx="171.5" cy="42" rx="13" ry="3"/></g>
   <path d="M100 60 L100 116" stroke="#2e3326" stroke-width="1" opacity=".4"/><circle cx="100" cy="88" r="5" fill="#c94a3a" stroke="#fff" stroke-width="1.5"/></g></svg>`;
+PLANE_SVG = PLANE.replaceAll('#7d8a6a', '#5b7396').replaceAll('#8c9878', '#7088ab').replaceAll('#5d6750', '#445873').replaceAll('#2e3326', '#1f2a3a').replace('#c94a3a', '#e8c33a');
 function flyPlane(e) {
   const [tx, ty] = center(e.x, e.y), a = e.ang, W = N * s, size = s * 5.2;
   const R = Math.hypot(W, W) * 0.75 + size, dx = Math.cos(a), dy = Math.sin(a);
@@ -2812,6 +2807,7 @@ const CARD_FX = {
   para_plane(e) {   // самолёт с десантом: музыка подогнана так, чтобы пик песни совпал с прыжком
     const pl = document.createElement('div'); pl.className = 'plane'; pl.innerHTML = PLANE_SVG; $('layerFloat').appendChild(pl);
     const sh = document.createElement('div'); sh.className = 'plane shadow'; sh.innerHTML = PLANE_SVG; $('layerObj').appendChild(sh);
+    for (const el of [pl, sh]) { el.style.width = s * 5.2 + 'px'; el.style.height = s * 4.16 + 'px'; }
     const [fx, fy] = e.from, [tx, ty] = e.to, [dx, dy] = e.drop, ang = Math.atan2(ty - fy, tx - fx) * 180 / Math.PI + 90;
     const total = Math.hypot(tx - fx, ty - fy), tDrop = Math.hypot(dx - fx, dy - fy) / total, DUR = 4000, dropMs = DUR * tDrop;
     const PT = (x, y, sd) => `translate(${(x + 0.5) * s + (sd ? s * 1.2 : 0)}px,${(y + 0.5) * s + (sd ? s * 1.8 : 0)}px) translate(-50%,-50%) rotate(${ang}deg)`;
@@ -3966,7 +3962,7 @@ function renderRules() {
 
 // ======================= ВЕРСИЯ =======================
 // Меняй при каждом обновлении: номер и три слова о главном.
-const VERSION = { n: 66, note: 'спутник: вызов десанта' };
+const VERSION = { n: 67, note: 'десант: самолёт аирдропа' };
 $('ver').textContent = `version ${VERSION.n}: ${VERSION.note}`;
 
 // ======================= СТАРТ =======================

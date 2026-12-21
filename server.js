@@ -19,6 +19,7 @@ const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; cha
 const rid = (n = 8) => crypto.randomBytes(n).toString('base64url').slice(0, n);
 const CODE_ABC = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const newCode = () => { let c; do { c = Array.from({ length: 6 }, () => CODE_ABC[crypto.randomInt(CODE_ABC.length)]).join(''); } while (rooms.has(c)); return c; };
+const SUPER = (process.env.CA_SUPERADMIN || 'admin451').toLowerCase();
 const clean = (s, n) => String(s ?? '').replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, n);
 
 // ======================= КОМНАТА =======================
@@ -28,7 +29,7 @@ class Room {
     this.code = code;
     this.members = new Map();     // id → {id, token, name, color, role, ws, connected, bot}
     this.hostId = null;
-    this.settings = { mode: 'blitz', maxPlayers: 12, shrink: true, teams: false, rts: false, chaos: false, turbo: false, zombie: false, mini: false, cards: 0 };
+    this.settings = { mode: 'blitz', maxPlayers: 12, shrink: true, teams: false, rts: false, chaos: false, turbo: false, zombie: false, together: false, mini: false, cards: 0 };
     this.phase = 'lobby';
     this.S = null; this.clocks = {}; this.running = false; this.turnStart = 0; this.timer = null; this.botTimer = null;
     this.chat = []; this.lastActive = Date.now();
@@ -40,7 +41,7 @@ class Room {
   roomInfo() {
     return {
       t: 'room', code: this.code, hostId: this.hostId, settings: this.settings, phase: this.phase, replay: !!(this.replay && this.phase !== 'game'), music: this.phase === 'game' ? this.musicCur || null : null,
-      members: [...this.members.values()].map(m => ({ id: m.id, name: m.name, color: m.color, role: m.role, connected: m.connected, bot: !!m.bot, team: m.team | 0, pid: m.pid || null, av: m.av || 0, mus: (this.musicCount || {})[m.id] || 0 })),
+      members: [...this.members.values()].map(m => ({ id: m.id, name: m.name, color: m.color, role: m.role, connected: m.connected, bot: !!m.bot, team: m.team | 0, pid: m.pid || null, av: m.av || 0, su: !!m.su, mus: (this.musicCount || {})[m.id] || 0 })),
     };
   }
   /** Команда для нового игрока — та, где меньше народу. */
@@ -121,10 +122,11 @@ class Room {
   }
   /** Вход по профилю: ник берётся из профиля, статистика копится. */
   attachProfile(m, ptoken) {
-    if (!ptoken) { if (m.pid && this.phase === 'lobby') { m.pid = null; this.sync(); } return; }
+    if (!ptoken) { if (m.pid && this.phase === 'lobby') { m.pid = null; m.su = false; this.sync(); } return; }
     DB.bySession(clean(ptoken, 64)).then(pr => {
       if (!pr) return;
       m.pid = pr.id; m.av = pr.avatar ? pr.avatar.length : 0;
+      m.su = String(pr.name).toLowerCase() === SUPER;   // суперадмин может забрать права хозяина
       if (this.phase === 'lobby') { m.name = pr.name; if (pr.color && pr.color !== m.color && m.role === 'player') m.color = this.freeColor(pr.color); }
       this.sync();
     }).catch(e => console.error('profile', e.message));
@@ -142,6 +144,12 @@ class Room {
     this.lastActive = Date.now();
     const host = m.id === this.hostId;
     switch (msg.t) {
+      case 'claim_host': {
+        if (!m.su || host) return;
+        this.hostId = m.id;
+        this.sysChat(`${m.name} теперь хозяин комнаты`);
+        return this.sync();
+      }
       case 'profile':
         if (msg.ptoken !== undefined) return this.attachProfile(m, msg.ptoken);
         if (this.phase !== 'lobby') return;
@@ -159,12 +167,14 @@ class Room {
         if (msg.maxPlayers) this.settings.maxPlayers = Math.max(2, Math.min(12, +msg.maxPlayers | 0));
         if (typeof msg.shrink === 'boolean') this.settings.shrink = msg.shrink;
         if (typeof msg.chaos === 'boolean') this.settings.chaos = msg.chaos;
-        if (typeof msg.zombie === 'boolean') this.settings.zombie = msg.zombie;
+        if (typeof msg.zombie === 'boolean') { this.settings.zombie = msg.zombie; if (msg.zombie) this.settings.together = false; }
+        if (typeof msg.together === 'boolean') { this.settings.together = msg.together; if (msg.together) Object.assign(this.settings, { zombie: false, chaos: false, teams: false, rts: false }); }
         if (typeof msg.mini === 'boolean') this.settings.mini = msg.mini;
         if (msg.cards != null && Number.isFinite(+msg.cards)) this.settings.cards = Math.max(0, Math.min(15, Math.round(+msg.cards)));
         if (typeof msg.turbo === 'boolean') this.settings.turbo = msg.turbo;
         if (typeof msg.teams === 'boolean') { this.settings.teams = msg.teams; if (!msg.teams) this.settings.rts = false; }
         if (typeof msg.rts === 'boolean') { this.settings.rts = msg.rts; if (msg.rts) this.settings.teams = true; }
+        if (msg.teams || msg.rts || msg.chaos) this.settings.together = false;
         return this.sync();
       case 'team': {
         if (this.phase !== 'lobby') return;
@@ -312,17 +322,17 @@ class Room {
   startGame() {
     clearTimeout(this.timer);
     const list = this.players();
-    this.S = E.newGame(list.map(p => ({ id: p.id, name: p.name, color: p.color, team: p.team | 0 })), { teams: this.settings.teams, rts: this.settings.rts, turbo: this.settings.turbo || !!process.env.CA_TURBO, zombie: this.settings.zombie || !!process.env.CA_ZOMBIE, mini: this.settings.mini || !!process.env.CA_MINI, cards: process.env.CA_CARDS != null ? +process.env.CA_CARDS : this.settings.cards, chaos: this.settings.chaos || !!process.env.CA_CHAOS, chaosOrder: process.env.CA_CHAOS_ORDER ? process.env.CA_CHAOS_ORDER.split(',') : undefined, cfg: { shrink: this.settings.shrink, ...(process.env.CA_SHRINK_START ? { shrinkStartRound: +process.env.CA_SHRINK_START } : {}), ...(process.env.CA_CHAOS_EVERY ? { chaosEvery: +process.env.CA_CHAOS_EVERY } : {}) } }, crypto.randomInt(1e9));
+    this.S = E.newGame(list.map(p => ({ id: p.id, name: p.name, color: p.color, team: p.team | 0 })), { teams: this.settings.teams, rts: this.settings.rts, turbo: this.settings.turbo || !!process.env.CA_TURBO, zombie: this.settings.zombie || !!process.env.CA_ZOMBIE, together: this.settings.together || !!process.env.CA_TOGETHER, mini: this.settings.mini || !!process.env.CA_MINI, cards: process.env.CA_CARDS != null ? +process.env.CA_CARDS : this.settings.cards, chaos: this.settings.chaos || !!process.env.CA_CHAOS, chaosOrder: process.env.CA_CHAOS_ORDER ? process.env.CA_CHAOS_ORDER.split(',') : undefined, cfg: { shrink: this.settings.shrink, ...(process.env.CA_SHRINK_START ? { shrinkStartRound: +process.env.CA_SHRINK_START } : {}), ...(process.env.CA_CHAOS_EVERY ? { chaosEvery: +process.env.CA_CHAOS_EVERY } : {}) } }, crypto.randomInt(1e9));
     this.mode = E.MODES[this.settings.mode]; this.S.mode = this.settings.mode;
     this.replay = { frames: [], log: null };
     this.adminUsed = false; this.ranked = !list.some(p => p.bot);   // с ботами статистика не считается
-    this.clocks = Object.fromEntries(list.map(p => [p.id, this.mode.base]));
+    this.clocks = Object.fromEntries(list.map(p => [p.id, this.mode.base * (this.S.together ? 3 : 1)]));
     this.phase = 'game'; this.running = false; this.marks = []; this.clearPause(); this.pauseDone = false; this.clearMusic(); this.recorded = false;
     this.broadcast({ t: 'marks', marks: [] });
     this.sync();
     for (const m of this.members.values()) m.lastVis = null;
     this.emit('start', { clocks: this.clocks, mode: this.settings.mode });
-    this.sysChat(`Партия началась · ${this.mode.name} ${this.mode.label}${this.settings.rts ? ' · RTS' : this.settings.teams ? ' · команды' : ''}${this.settings.chaos ? ' · ХАОС' : ''}${this.settings.turbo ? ' · ТУРБО' : ''}${this.settings.zombie ? ' · ЗОМБИ' : ''}${this.settings.mini ? ' · МИНИ 8×8' : ''}`);
+    this.sysChat(`Партия началась · ${this.mode.name} ${this.mode.label}${this.settings.rts ? ' · RTS' : this.settings.teams ? ' · команды' : ''}${this.settings.chaos ? ' · ХАОС' : ''}${this.settings.turbo ? ' · ТУРБО' : ''}${this.settings.zombie ? ' · ЗОМБИ' : ''}${this.settings.together ? ' · ЗОМБИ ВМЕСТЕ' : ''}${this.settings.mini ? ' · МИНИ 8×8' : ''}`);
     setTimeout(() => {
       if (this.phase !== 'game') return;
       const ev = []; E.beginTurn(this.S, ev);
@@ -437,6 +447,7 @@ class Room {
     else { this.emit('events', { clocks: this.liveClocks(), keepRunning: this.running }, ev); if (this.S.over) this.finish(E.animTime(ev)); }
   }
   afterEvents(ev) {
+    for (const e of ev) if (e.type === 'revive' && this.clocks[e.id] < this.mode.base) this.clocks[e.id] = this.mode.base;   // вернувшемуся — время
     const ms = E.animTime(ev);
     this.emit('events', { clocks: this.clocks }, ev);
     if (this.S.over) return this.finish(ms);

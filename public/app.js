@@ -341,6 +341,7 @@ function makeStruct(st) {
   el.className = 'obj st ' + st.type + ' t-' + st.type; el.dataset.sid = st.id;   // t-тип: класс «mine» занят под «моя постройка» el.style.setProperty('--c', colorOf(st.owner));
   el.innerHTML = `<div class="plate"></div><div class="body">${pieceSVG(st.type, colorOf(st.owner))}</div>${st.type === 'aa' || st.type === 'tower' ? '<div class="zone"></div>' : ''}${['silo', 'mortar', 'barracks', 'bank', 'lab'].includes(st.type) ? '<div class="cd"></div>' : ''}`;
   el.addEventListener('pointerdown', onStructPointer);
+  if (st.type === 'mg') el.insertAdjacentHTML('beforeend', '<i class="mgarrow"></i>');
   $('layerObj').appendChild(el);
   const o = { el, owner: st.owner, type: st.type, x: st.x, y: st.y };
   sts.set(st.id, o);
@@ -350,6 +351,8 @@ function updStruct(o, st) {
   o.x = st.x; o.y = st.y;
   o.el.style.transform = T(st.x, st.y); o.el.style.zIndex = 9 + st.y * 2;
   o.el.classList.toggle('mine', st.owner === me);
+  if (st.type === 'mg') setMgDir(o, st.dir || 0);
+  o.el.classList.toggle('hurt', !!st.dmg);
   const p = E.player(S, st.owner);
   o.el.classList.toggle('doom1', p?.doom === 1); o.el.classList.toggle('doom2', p?.doom >= 2);
   const cd = o.el.querySelector('.cd');
@@ -362,6 +365,42 @@ function updStruct(o, st) {
     cd.innerHTML = st.dep ? `<span class="dep ${st.dep.kind}"></span>${w || '✓'}` : '';
     cd.classList.toggle('on', !!st.dep && isAlly(st.owner)); o.el.classList.toggle('ready', !st.dep && st.owner === me);
   } else if (cd) { const w = st.ready != null && p && p.turns != null ? (st.type === 'barracks' ? E.barracksWait(S, st) : E.siloWait(S, st)) : 0; cd.textContent = w || ''; cd.classList.toggle('on', w > 0 && isAlly(st.owner)); o.el.classList.toggle('ready', !w && st.owner === me && (st.type === 'silo' || st.type === 'mortar')); }
+}
+const MG_ANG = [-90, -45, 0, 45, 90, 135, 180, 225];   // порядок как DIR8 в движке: с «вверх» по часовой
+function setMgDir(o, dir) {
+  o.el.classList.toggle('aimleft', dir === 5 || dir === 6 || dir === 7);
+  const a = o.el.querySelector('.mgarrow'); if (a) a.style.transform = `rotate(${MG_ANG[dir]}deg)`;
+}
+function showMgPop(g) {
+  closePop();
+  const pop = document.createElement('div'); pop.className = 'pop mgpop';
+  const order = [7, 0, 1, 6, -1, 2, 5, 4, 3], arrows = ['↑', '↗', '→', '↘', '↓', '↙', '←', '↖'];
+  pop.innerHTML = `<h5><i>${pieceSVG('mg', myP().color)}</i>Куда стрелять</h5><div class="mggrid">${order.map(d => d < 0 ? '<span></span>' : `<button class="btn gray sm ${g.dir === d ? 'on' : ''}" data-d="${d}">${arrows[d]}</button>`).join('')}</div><small>Бьёт до ${S.cfg.mgHits} зомби на ${S.cfg.mgRange} клеток. Нужна своя фигура вплотную. Поворот тратит ход.</small>`;
+  $('boardWrap').appendChild(pop); popEl = pop;
+  pop.style.left = Math.max(0, Math.min((g.x + 1 - view.ox) * s * view.k, N * s - 210)) + 'px'; pop.style.top = Math.max(0, Math.min((g.y - view.oy) * s * view.k - 40, N * s - 250)) + 'px';
+  pop.querySelectorAll('[data-d]').forEach(b => b.onclick = () => { closePop(); if (+b.dataset.d !== g.dir) sendAct({ type: 'mgdir', mg: g.id, dir: +b.dataset.d }); });
+}
+// ---------- крепость и зомби вместе ----------
+let fortEl = null;
+function renderFort() {
+  const f = S.together ? S.fort : null;
+  if (fortEl && (!f || !fortEl.isConnected)) { fortEl.remove(); fortEl = null; }
+  if (f) {
+    if (!fortEl) { fortEl = document.createElement('div'); fortEl.className = 'obj fort'; fortEl.title = 'Крепость: потеряете её — проиграете все'; fortEl.innerHTML = `<div class="body">${pieceSVG('city', '#e8b94a')}</div><div class="hp"><i></i><b></b></div>`; $('layerObj').appendChild(fortEl); }
+    fortEl.style.transform = T(f.x, f.y); fortEl.style.zIndex = 9 + f.y * 2;
+    fortEl.querySelector('.hp i').style.width = f.hp / f.max * 100 + '%'; fortEl.querySelector('.hp b').textContent = f.hp;
+  }
+  renderZtHud();
+}
+function renderZtHud() {
+  let h = $('ztHud');
+  if (!S || !S.together || S.over) { h?.remove(); return; }
+  if (!h) { h = document.createElement('div'); h.id = 'ztHud'; $('boardWrap').appendChild(h); }
+  const c = S.cfg, left = (S.monsters || []).filter(m => m.kind === 'zombie').length, p = myP();
+  const next = (S.zombieWave || 0) >= c.ztWaves ? '' : (() => { let r = Math.max(S.round + 1, c.ztFirst); while ((r - c.ztFirst) % c.ztEvery) r++; return ` · следующая на ${r - 1}-м круге`; })();
+  const dead = p && p.alive ? S.players.filter(q => !q.alive && q.cause !== 'left') : [];
+  const html = `<span class="zw">Волна <b>${S.zombieWave || 0}/${c.ztWaves}</b></span><span>🧟 ${left}${next}</span><span>🏰 ${S.fort.hp}/${S.fort.max}</span>${dead.map(q => `<button class="btn green sm" data-rev="${q.id}" ${canAct() && p.blocks >= c.reviveCost ? '' : 'disabled'}>♔ Вернуть ${esc(q.name)} · ${c.reviveCost}</button>`).join('')}`;
+  if (h.dataset.html !== html) { h.dataset.html = html; h.innerHTML = html; h.querySelectorAll('[data-rev]').forEach(b => b.onclick = () => sendAct({ type: 'revive', id: b.dataset.rev })); }
 }
 // ---------- суда ----------
 function makeBoat(b) {
@@ -560,6 +599,7 @@ function applyState() {
   renderCrates();
   renderRepairs();
   renderParas();
+  renderFort();
   renderChaos();
   renderDecor();
   renderScorch();
@@ -776,8 +816,10 @@ function infoFor(x, y) {
   if (m && m.kind === 'pea') return { t: 'Горохострел', o: own(m.owner), l: ['Каждый круг стреляет по горизонтали: первый враг оглушён и отброшен', `Взять — +${c.peaReward}`] };
   if (m && m.kind === 'creeper') return { t: 'Крипер', o: own(m.owner), l: ['Идёт к ближайшему врагу и взрывает его и 3 случайные клетки вокруг. Возьмёшь — взорвётся вместе со взявшим'] };
   if (m && m.kind === 'wolf') return { t: 'Волк', o: own(m.owner), l: ['Охраняет короля, кусает врагов рядом. Король может поменяться с ним местами', `Взять — +${c.wolfReward}`] };
+  if (m && m.kind === 'zombie' && m.zt) return { t: E.ZT_NAMES[m.zt], l: [{ walker: 'Идёт к ближайшей фигуре или крепости, грызёт преграды', brute: 'Нужно 2 удара. Ломает постройки с одного укуса', boom: 'При смерти взрывается крестом. Лучше бить издалека', mute: 'Турели и пулемёты в 2 клетках молчат', boss: 'Огромный. Фигура снимает 1 жизнь, ракета и огонь — 4' }[m.zt], `Жизней: ${m.hp}`] };
   if (m) return { t: { zombie: 'Зомби', boar: 'Дикий кабан', bear: 'Медведь', snail: 'Улитка-убийца', scp: 'SCP-096' }[m.kind] || 'Чудовище', l: [
     { zombie: `Идёт к ближайшей фигуре и кусает; укушенная встаёт зомби. Взять фигурой — +${c.zombieReward}`, boar: `Бродит, от фигур убегает. Взять — +${c.boarReward}`, bear: `Идёт к слабейшей фигуре: 50% задерёт, иначе убежит. Короля не трогает. Взять — +${c.bearReward}`, snail: 'Ползёт к жертве и съедает её. Неуязвима', scp: 'Кто на него «посмотрит» — за тем бежит и разрывает. Неуязвим' }[m.kind] || ''] };
+  if (S.together && S.fort && S.fort.x === x && S.fort.y === y) return { t: 'Крепость', l: [`Прочность ${S.fort.hp}/${S.fort.max}. Пока она стоит и жив хоть один король, вы в игре`] };
   const st = (S.structs || []).find(o => o.x === x && o.y === y);
   if (st) return { t: E.STRUCT[st.type]?.name || st.type, o: own(st.owner), l: [{
     silo: `Залп ${c.salvo} ракет в квадрат 3×3 до ${c.siloRange} клеток; перезарядка ${c.siloCooldown} хода`,
@@ -789,6 +831,8 @@ function infoFor(x, y) {
     lab: 'Исследования: амфибии, артиллерия, удобрения, академия',
     barracks: `Раз в ${c.barracksEvery} хода бесплатно даёт коня или слона`,
     mine: 'Невидима врагам. Встал на неё — взрыв',
+    turret: `Сама стреляет каждый круг по зомби в ${c.turretRadius} клетках`,
+    mg: `Очередь на ${c.mgRange} клеток, до ${c.mgHits} зомби. Нужна своя фигура вплотную. Нажми — повернуть`,
     boat: 'Ходит по воде на 1; везёт фигуру. На рыбной точке +' + c.fishIncome,
     sat: 'Нажми — просвет 3 кустов или вызов десанта (тратит ход)',
   }[st.type] || '', `Взять — +${Math.floor(c[E.STRUCT[st.type]?.cost] / 2) || 0}`] };
@@ -951,6 +995,7 @@ function onStructPointer(e) {
   if (st.owner !== me && clickTarget(st.x, st.y)) return;
   if (st.type === 'aa' || st.type === 'tower') { o.el.classList.add('showzone'); clearTimeout(o.zt); o.zt = setTimeout(() => o.el.classList.remove('showzone'), 1800); return; }
   if (st.owner !== me || !canAct()) return;
+  if (st.type === 'mg') { e.preventDefault(); return showMgPop(st); }
   if (st.type === 'bank') { e.preventDefault(); return showBankPop(st); }
   if (st.type === 'lab') { e.preventDefault(); return showLabPop(st); }
   if (st.type === 'sat') { e.preventDefault(); if (mode === 'scan' || mode === 'para') return setMode(null); return showSatPop(st); }
@@ -1117,9 +1162,9 @@ function canPlanBuild(type) {
   if (type === 'build') return coins >= S.cfg.pawnCost && E.pawnsOf(S, me).length < E.farmCap(S, me);
   return E.canStruct(S, me, type, coins);
 }
-const BUILD_IMG = { build: 'farm', house: 'house', silo: 'silo', mortar: 'mortar', aa: 'aa', bag: 'bag', tower: 'tower', lab: 'lab', barracks: 'barracks', mine: 'mine', boat: 'boat', sat: 'sat' };
-const BUILD_NAME = { build: 'ферму', house: 'дом', silo: 'ракетную станцию', mortar: 'миномёт', aa: 'пушку ПВО', bag: 'спальный мешок', tower: 'башню', lab: 'лабораторию', barracks: 'казарму', mine: 'мину', boat: 'судно', sat: 'спутник 5G' };
-const BUILD_MODES = ['build', 'house', 'silo', 'mortar', 'aa', 'bag', 'tower', 'lab', 'barracks', 'mine', 'boat', 'sat'];
+const BUILD_IMG = { build: 'farm', house: 'house', silo: 'silo', mortar: 'mortar', aa: 'aa', bag: 'bag', tower: 'tower', lab: 'lab', barracks: 'barracks', mine: 'mine', boat: 'boat', sat: 'sat', turret: 'turret', mg: 'mg' };
+const BUILD_NAME = { build: 'ферму', house: 'дом', silo: 'ракетную станцию', mortar: 'миномёт', aa: 'пушку ПВО', bag: 'спальный мешок', tower: 'башню', lab: 'лабораторию', barracks: 'казарму', mine: 'мину', boat: 'судно', sat: 'спутник 5G', turret: 'турель', mg: 'пулемёт' };
+const BUILD_MODES = ['build', 'house', 'silo', 'mortar', 'aa', 'bag', 'tower', 'lab', 'barracks', 'mine', 'boat', 'sat', 'turret', 'mg'];
 function planBuild(type, x, y) {
   if (!canPlanBuild(type)) { play('illegal'); return toast(`К следующему ходу будет ${coinsNextTurn()} монет — не хватит`, 'err'); }
   premove = { t: 'build', type, x, y }; setMode(null); play('move-self', 0.5); renderHl();
@@ -1181,7 +1226,7 @@ document.addEventListener('keydown', e => {
   else if ((k === 'y' || k === 'н') && E.structsOf(S, me, 'sat').length) { const sa = E.structsOf(S, me, 'sat')[0]; if (mode === 'scan' || mode === 'para' || popEl) { setMode(null); closePop(); } else showSatPop(sa); }
   else if (EXTRA_KEYS[k]) toggleStruct(EXTRA_KEYS[k]);
 });
-const EXTRA_KEYS = { y: 'sat', 'н': 'sat', n: 'tower', 'т': 'tower', m: 'lab', 'ь': 'lab', k: 'barracks', 'л': 'barracks', l: 'mine', 'д': 'mine', j: 'boat', 'о': 'boat', g: 'mortar', 'п': 'mortar' };
+const EXTRA_KEYS = { y: 'sat', 'н': 'sat', n: 'tower', 'т': 'tower', m: 'lab', 'ь': 'lab', k: 'barracks', 'л': 'barracks', l: 'mine', 'д': 'mine', j: 'boat', 'о': 'boat', g: 'mortar', 'п': 'mortar', u: 'turret', 'г': 'turret', i: 'mg', 'ш': 'mg' };
 function onStructKey(si) {
   const mo = si.type === 'mortar';
   if (mo && (S.strikes || []).some(o => o.silo === si.id)) { play('illegal'); return toast('Миномёт уже навёл удар — снаряд вылетит в начале твоего хода', 'err'); }
@@ -1246,13 +1291,13 @@ function onOver(m) {
   applyState();
   play('start');
   const w = S.winner ? E.player(S, S.winner) : null;
-  const myWin = S.teams ? (myP() && myP().team === S.winTeam) : (w && w.id === me);
+  const myWin = S.together ? S.winTeam != null : S.teams ? (myP() && myP().team === S.winTeam) : (w && w.id === me);
   if (w && !calm && (!myP() || myWin)) confetti();
   if (w) { const k = S.pieces.find(o => o.owner === w.id && o.kind === 0); if (k) { const d = document.createElement('div'); d.className = 'wbadge'; d.innerHTML = resBadge(true); d.style.left = (k.x + 0.62) * s + 'px'; d.style.top = (k.y - 0.42) * s + 'px'; d.style.width = d.style.height = s * 0.62 + 'px'; $('layerFloat').appendChild(d); setTimeout(() => d.remove(), 15000); } }
   const rows = [...S.players].sort((a, b) => a.place - b.place).map(p => `<div class="rr"><span class="pl">${p.place}</span><span class="sw" style="background:#3a3835">${pieceSVG('king', p.color)}</span><span class="n">${esc(p.name)}${p.id === me ? ' <small>(ты)</small>' : ''} ${S.teams ? teamChip(p.team) : ''}</span><span class="rb">${resBadge(p.place === 1)}</span><small>взятий ${p.stats.captures} · ${p.place === 1 ? 'победитель' : causeText(p.cause)}</small></div>`).join('');
   const my = myP(), isHost = room && room.hostId === me;
-  const head = S.teams ? (S.winTeam == null ? 'Ничья' : my ? (my.team === S.winTeam ? 'Твоя команда победила!' : `Победила команда «${E.TEAM_NAMES[S.winTeam]}»`) : `Победила команда «${E.TEAM_NAMES[S.winTeam]}»`) : w ? (w.id === me ? 'Ты победил!' : esc(w.name) + ' победил') : 'Ничья';
-  const sub = S.teams ? `Партия длилась ${S.round} ${ru(S.round, 'круг', 'круга', 'кругов')}` : my ? (my.place === 1 ? 'Твой король остался последним' : `Твоё место: ${my.place} из ${S.players.length}`) : `Партия длилась ${S.round} ${ru(S.round, 'круг', 'круга', 'кругов')}`;
+  const head = S.together ? (S.winTeam != null ? 'Орда отбита!' : 'Крепость пала') : S.teams ? (S.winTeam == null ? 'Ничья' : my ? (my.team === S.winTeam ? 'Твоя команда победила!' : `Победила команда «${E.TEAM_NAMES[S.winTeam]}»`) : `Победила команда «${E.TEAM_NAMES[S.winTeam]}»`) : w ? (w.id === me ? 'Ты победил!' : esc(w.name) + ' победил') : 'Ничья';
+  const sub = S.together ? `Волна ${S.zombieWave || 0} из ${S.cfg.ztWaves} · ${S.round} ${ru(S.round, 'круг', 'круга', 'кругов')}` : S.teams ? `Партия длилась ${S.round} ${ru(S.round, 'круг', 'круга', 'кругов')}` : my ? (my.place === 1 ? 'Твой король остался последним' : `Твоё место: ${my.place} из ${S.players.length}`) : `Партия длилась ${S.round} ${ru(S.round, 'круг', 'круга', 'кругов')}`;
   overHTML = `<div class="mhead"><div class="winbig"><div class="tw wl">${resBadge(!my || (S.teams ? my.team === S.winTeam : my.place === 1))}</div><h2>${head}</h2>
       <p>${sub}</p></div><div class="otabs"><button class="otab on" data-ot="res">Итог</button><button class="otab" data-ot="stats">Статистика</button></div></div>
     <div class="mbody res" id="oRes">${rows}</div>
@@ -1643,9 +1688,44 @@ const FX = {
   zombie_wave(e) {
     S.zspawns = [...(S.zspawns || []), ...e.marks.map(([x, y]) => ({ x, y, at: S.round + 1 }))]; renderChaos();
     zsound('wave', 0.8);
-    bannerChaos(`Волна зомби ${e.wave}`, `С краёв арены лезут ${e.count} зомби. Бей их фигурами!`, 'ЗОМБИ');
+    S.zombieWave = e.wave; renderZtHud();
+    bannerChaos(e.total ? `Волна ${e.wave} из ${e.total}` : `Волна зомби ${e.wave}`, e.boss ? `${e.count} зомби, и с ними босс!` : `С краёв арены лезут ${e.count} зомби. Бей их фигурами!`, 'ЗОМБИ');
   },
   zombie_rise(e) { zombieAppear(e.monster, true); },
+  zombie_hit(e) {
+    const m = (S.monsters || []).find(q => q.id === e.monster), o = mns.get(e.monster); if (m) { m.hp = e.hp; if (o) updMonster(o, m); }
+    o?.el.querySelector('.mfig').animate([{ filter: 'brightness(3)' }, { filter: 'none' }], { duration: 250 }); burst(...center(e.x, e.y), '#5c7a3a', 8, 1.6); play('hurt', 0.4);
+  },
+  zombie_strike(e) {
+    const po = pcs.get(e.piece); if (po) po.el.animate([{ transform: T(...e.from) }, { transform: T((e.from[0] + e.to[0]) / 2, (e.from[1] + e.to[1]) / 2) }, { transform: T(...e.from) }], { duration: 280 });
+    play('capture', 0.6);
+  },
+  zombie_gnaw(e) {
+    mns.get(e.monster)?.el.querySelector('.mfig').animate([{ transform: 'none' }, { transform: `translate(${(e.at[0] - e.x) * s * 0.3}px,${(e.at[1] - e.y) * s * 0.3}px)` }, { transform: 'none' }], { duration: 220 });
+    puff(...center(...e.at), 3, 0.4, 0.4); zsound('bite', 0.35);
+  },
+  zombie_boom(e) {
+    for (const [x, y] of e.cells) { burst(...center(x, y), '#ff8a2a', 12, 2.2); puff(...center(x, y), 4, 0.8, 0.8); }
+    play('mortar-boom-1', 0.6); if (!calm) shake(1.4);
+  },
+  turret_shot(e) { tracer(e.from, e.to); const o = sts.get(e.st); o?.el.querySelector('.body').animate([{ transform: 'scale(1.15)' }, { transform: 'none' }], { duration: 180 }); play('aa-boom', 0.18); },
+  mg_fire(e) {
+    for (let k = 0; k < 5; k++) setTimeout(() => { tracer(e.from, e.to); play('aa-boom', 0.16); }, k * 90);
+    for (const [x, y] of e.hits) setTimeout(() => burst(...center(x, y), '#ffe27a', 7, 1.5), 300);
+  },
+  mg_turn(e) { const st = S.structs.find(o => o.id === e.st), o = sts.get(e.st); if (st) st.dir = e.dir; if (o) setMgDir(o, e.dir); play('build', 0.5); },
+  fort_hit(e) {
+    if (S.fort) S.fort.hp = e.hp; renderFort();
+    fortEl?.querySelector('.body').animate([{ transform: 'translateX(-8%)', filter: 'brightness(2)' }, { transform: 'translateX(8%)' }, { transform: 'none', filter: 'none' }], { duration: 350 });
+    puff(...center(e.x, e.y), 6, 0.9, 0.8); play('hurt', 0.7); if (!calm) shake(1);
+  },
+  revive(e) {
+    const q = E.player(S, e.id); if (q) { q.alive = true; q.king = true; }
+    if (!S.pieces.find(o => o.id === e.piece.id)) S.pieces.push({ ...e.piece });
+    const po = pcs.get(e.piece.id) || makePiece(e.piece); updPiece(po, e.piece);
+    po.el.animate([{ transform: T(e.piece.x, e.piece.y - 1) + ' scale(.4)', opacity: 0 }, { transform: T(e.piece.x, e.piece.y), opacity: 1 }], { duration: 600 });
+    burst(...center(e.piece.x, e.piece.y), '#ffe27a', 20, 2.6, { star: true }); play('pawn-max', 0.7); bumpBlocks(e.by, e.blocks); renderZtHud();
+  },
   bear_maul(e) {
     const [cx, cy] = center(e.x, e.y); burst(cx, cy, '#8a1a1a', 26, 3.4); burst(cx, cy, '#6b4a2a', 12, 2.4); bloodAt(e.x, e.y, true);
     floatText(e.x, e.y - 0.8, 'РРРАР!', '#e0b07a', 0.9); playAny(['bear-roar', 'bear']) || play('hurt', 0.8); if (!calm) shake(1.6);
@@ -1654,7 +1734,7 @@ const FX = {
   bear_flee(e) { floatText(e.x, e.y - 0.8, e.king ? 'Испугался короля!' : e.boar ? 'Кабан удирает!' : 'Убегает!', '#e0d27a', 0.7); const o = mns.get(e.monster); if (o) o.el.classList.add('fleeing'); },
   zombie_bite(e) {
     const [cx, cy] = center(e.x, e.y); burst(cx, cy, '#8a1a1a', 22, 3); burst(cx, cy, '#7f9e5c', 10, 2);
-    floatText(e.x, e.y - 0.7, 'КУСЬ', '#b5e07a', 0.9); zsound('bite', 0.9); if (!calm) shake(1);
+    if (!S.together) floatText(e.x, e.y - 0.7, 'КУСЬ', '#b5e07a', 0.9); zsound('bite', 0.9); if (!calm) shake(1);
     if (e.victim && e.victim.owner === me) toast(e.victim.kind === 0 ? 'Зомби укусил твоего короля!' : `Зомби укусил твою фигуру (${E.PIECE_NAMES[e.victim.kind]}) — через круг она встанет зомби`, 'err');
   },
   zombie_dead(e) {
@@ -2210,13 +2290,15 @@ const HELI_SVG = `<svg viewBox="0 0 120 170" class="helisvg"><defs><linearGradie
 function scpState(o, st) { o.el.classList.toggle('rage', st === 'rage'); o.el.classList.toggle('idle', st === 'idle' || st === 'rest'); o.el.classList.toggle('rest', st === 'rest'); }
 function makeMonster(m) {
   const el = document.createElement('div'); el.className = 'obj monster ' + m.kind;
-  el.innerHTML = m.kind === 'pea' || m.kind === 'creeper' || m.kind === 'wolf' ? `<div class="mshadow"></div><div class="mfig"><img src="/cards/${m.kind === 'pea' ? 'peashooter' : m.kind}.png" alt="" draggable="false">${m.kind === 'wolf' ? `<i class="wtint" style="--c:${colorOf(m.owner)}"></i>` : ''}</div><i class="mown" style="--c:${colorOf(m.owner)}"></i>` : m.kind === 'boar' || m.kind === 'bear' ? `<div class="mshadow"></div><div class="mfig"><img src="/pieces/${m.kind}.png" alt="" draggable="false"></div>` : m.kind === 'zombie' ? `<div class="mshadow"></div><div class="mfig"><div class="zb">${pieceSVG(PIECE_KEYS[m.z], '#5f8a3a')}</div><i class="eye e1"></i><i class="eye e2"></i></div>` : m.kind === 'scp' ? `<div class="mshadow"></div><div class="mfig">${SCP_SVG}</div>` : `<div class="slime"></div><div class="mfig">${pieceSVG('snail', '#a6d44f')}<i class="eye e1"></i><i class="eye e2"></i></div>`;
+  el.innerHTML = m.kind === 'pea' || m.kind === 'creeper' || m.kind === 'wolf' ? `<div class="mshadow"></div><div class="mfig"><img src="/cards/${m.kind === 'pea' ? 'peashooter' : m.kind}.png" alt="" draggable="false">${m.kind === 'wolf' ? `<i class="wtint" style="--c:${colorOf(m.owner)}"></i>` : ''}</div><i class="mown" style="--c:${colorOf(m.owner)}"></i>` : m.kind === 'boar' || m.kind === 'bear' ? `<div class="mshadow"></div><div class="mfig"><img src="/pieces/${m.kind}.png" alt="" draggable="false"></div>` : m.kind === 'zombie' ? `<div class="mshadow"></div><div class="mfig"><div class="zb">${pieceSVG(PIECE_KEYS[m.z], { brute: '#8a6a3a', boom: '#d0662a', mute: '#8a5ac0', boss: '#b03434' }[m.zt] || '#5f8a3a')}</div><i class="eye e1"></i><i class="eye e2"></i></div>` : m.kind === 'scp' ? `<div class="mshadow"></div><div class="mfig">${SCP_SVG}</div>` : `<div class="slime"></div><div class="mfig">${pieceSVG('snail', '#a6d44f')}<i class="eye e1"></i><i class="eye e2"></i></div>`;
+  if (m.zt) { el.classList.add('z-' + m.zt); el.insertAdjacentHTML('beforeend', '<span class="zhp"></span>'); }
   $('layerObj').appendChild(el);
   const o = { el, kind: m.kind }; mns.set(m.id, o); return o;
 }
 function updMonster(o, m) {
   o.el.style.transform = T(m.x, m.y); o.el.style.zIndex = 9 + m.y * 2; o.x = m.x; o.y = m.y;
   if (m.kind === 'scp') scpState(o, m.state);
+  const hp = o.el.querySelector('.zhp'); if (hp) hp.textContent = m.hp > 1 ? m.hp : '';
   o.el.classList.toggle('flip', !!o.flip);
 }
 function renderChaos() {
@@ -2417,6 +2499,12 @@ function brilliantFx(e) {
   floatText(x, y - 1, 'Бриллиантовый ход!', '#26c6be', 0.9);
 }
 // ---------- зомби ----------
+function tracer(from, to) {
+  const a = center(...from), b = center(...to), len = Math.hypot(b[0] - a[0], b[1] - a[1]), el = document.createElement('div');
+  el.className = 'tracer'; el.style.width = Math.min(len, s * 0.9) + 'px'; $('layerFloat').appendChild(el);
+  const ang = Math.atan2(b[1] - a[1], b[0] - a[0]) * 180 / Math.PI;
+  el.animate([{ transform: `translate(${a[0]}px,${a[1]}px) rotate(${ang}deg)` }, { transform: `translate(${b[0]}px,${b[1]}px) rotate(${ang}deg) translateX(-100%)` }], { duration: 160, easing: 'linear' }).finished.then(() => el.remove());
+}
 const ZSND = { groan: ['zombie-groan-1', 'zombie-groan-2'], bite: ['zombie-bite'], rise: ['zombie-groan-1'], death: ['zombie-death-1'], wave: ['zombie-wave'] };
 let zGroanAt = 0;
 function zsound(k, v = 0.8) { const l = ZSND[k]; play(l[Math.floor(Math.random() * l.length)], v); }
@@ -2426,7 +2514,7 @@ function zombieAppear(m, rise) {
   const o = mns.get(m.id) || makeMonster(m); updMonster(o, m);
   o.el.querySelector('.mfig').animate([{ transform: 'translateY(70%) scaleY(.1)', opacity: 0, filter: 'brightness(.3)' }, { transform: 'translateY(10%) rotate(-12deg)', opacity: 1, offset: 0.6 }, { transform: 'none', filter: 'none' }], { duration: rise ? 700 : 420, easing: 'ease-out' });
   const [cx, cy] = center(m.x, m.y); burst(cx, cy, '#5b4a32', rise ? 18 : 10, 2.2); puff(cx, cy, 4, 0.5);
-  if (rise) { floatText(m.x, m.y - 0.9, 'Восстал!', '#b5e07a', 0.7); zsound('rise', 0.8); }
+  if (rise) { if (!S.together) floatText(m.x, m.y - 0.9, 'Восстал!', '#b5e07a', 0.7); zsound('rise', 0.8); }
   renderChaos();
 }
 // ---------- перерыв ----------
@@ -3480,7 +3568,7 @@ function renderPanel() {
   $('phTitle').textContent = S.over ? 'Партия окончена' : 'Игра';
   const p = myP(), cur = E.current(S), my = canAct();
   let coach;
-  if (S.over) coach = S.teams ? (S.winTeam != null ? `Победила команда <b>${E.TEAM_NAMES[S.winTeam]}</b>. Хозяин может начать реванш.` : 'Ничья.') : S.winner ? `Победил <b>${esc(E.player(S, S.winner).name)}</b>. Хозяин может начать реванш.` : 'Ничья.';
+  if (S.over) coach = S.together ? (S.winTeam != null ? 'Орда отбита! Хозяин может начать реванш.' : 'Крепость пала. Хозяин может начать реванш.') : S.teams ? (S.winTeam != null ? `Победила команда <b>${E.TEAM_NAMES[S.winTeam]}</b>. Хозяин может начать реванш.` : 'Ничья.') : S.winner ? `Победил <b>${esc(E.player(S, S.winner).name)}</b>. Хозяин может начать реванш.` : 'Ничья.';
   else if (!p) coach = `Ты смотришь партию. Ходит <b>${esc(cur.name)}</b>.`;
   else if (!p.alive) coach = `Ты выбыл (${p.place} место). Можно смотреть и писать в чат.`;
   else if (turnCur !== me) {
@@ -3511,7 +3599,7 @@ function renderPanel() {
     const bdis = (type, cantNow) => my ? (cantNow ? 'disabled' : '') : (canPlan() && canPlanBuild(type) ? '' : 'disabled');
     const shopOk = k => my ? E.canBuy(S, me, k) : canPlan() && E.canBuy(S, me, k, coinsNextTurn());
     acts = `<div class="shop">${[5, 1, 2, 3, 4].map(k => `<button class="shopbtn ${mode === 'buy' && buyKind === k ? 'on' : ''} ${!my ? 'plan' : ''}" data-buy="${k}" ${shopOk(k) ? '' : 'disabled'}><span class="si">${pieceSVG(PIECE_KEYS[k], p.color)}</span><b>${E.PIECE_NAMES[k]}</b><small>${S.cfg.buy[k]} ${ic('brick')}</small><kbd>${k}</kbd></button>`).join('')}</div>
-      <div class="acts compact">${ACT_LIST.map(([type, key]) => type === 'silo' ? siloBtn(p, dis) : type === 'mortar' ? mortarBtn(p, dis, bdis) : actBtn(p, type, key, bdis)).join('')}
+      <div class="acts compact">${ACT_LIST.filter(([t]) => S.together ? t !== 'aa' && t !== 'tower' : t !== 'turret' && t !== 'mg').map(([type, key]) => type === 'silo' ? siloBtn(p, dis) : type === 'mortar' ? mortarBtn(p, dis, bdis) : actBtn(p, type, key, bdis)).join('')}
     </div>`;
   }
   const isMe = turnCur === me && !S.over;
@@ -3520,7 +3608,7 @@ function renderPanel() {
     <div class="coach"><div class="ava">${pieceSVG('knight', '#ffffff')}</div><div class="bub">${coach}</div></div>
     ${acts}`;
   $('moveList').innerHTML = moveRows();
-  $('gameNav').innerHTML = `<div class="navbar">${p && p.alive && !S.over ? `<button class="btn gray emobtn" id="emoteBtn" title="Эмоция над твоим королём (раз в 20 с)"><img src="/emotes/e6.png" alt=""></button>` : p ? '' : '<span class="stat">Зритель</span>'}<span class="sp"></span>${p && p.alive && !S.over ? '<button class="btn gray" id="btnResign">' + ICON.flag.replace('<svg', '<svg width="14" height="14"') + ' Сдаться</button>' : ''}${p && p.alive && !S.over ? '<button class="btn gray" id="btnSell" title="Продать фигуру или постройку рядом с королём за 50% цены (до 2 за ход, ход не тратится)"><img class="bico" src="/pieces/sell.png" alt="">Продать</button>' : ''}${p && p.alive && !S.over ? '<button class="btn gray" id="btnPause" title="Попросить перерыв (остальные игроки должны согласиться)">'+'<svg width="14" height="14" viewBox="0 0 14 14" fill="currentColor"><rect x="2.5" y="2" width="3" height="10" rx="1"/><rect x="8.5" y="2" width="3" height="10" rx="1"/></svg> Перерыв</button>' : ''}${p && !S.over ? '<button class="btn gray" id="btnMusic" title="Предложить свою музыку (mp3 до 10 МБ, нужно два одобрения)"><svg width="15" height="15" viewBox="0 0 16 16" fill="currentColor"><path d="M6 2.5 14 1v9.6a2.2 2.2 0 1 1-1.4-2V4.2L7.4 5.2v7.4A2.2 2.2 0 1 1 6 10.6z"/></svg></button>' : ''}${!S.over && room.hostId === me ? '<button class="btn gray" id="btnAdmin">Админ</button>' : ''}${S.over ? '<button class="btn gray" id="btnResults">Итоги</button>' : ''}${S.over && room.hostId === me ? '<button class="btn green sm" id="btnRe">Реванш</button>' : ''}</div>`;
+  $('gameNav').innerHTML = `<div class="navbar">${p && p.alive && !S.over ? `<button class="btn gray emobtn" id="emoteBtn" title="Эмоция над твоим королём (раз в 20 с)"><img src="/emotes/e6.png" alt=""></button>` : p ? '' : '<span class="stat">Зритель</span>'}<span class="sp"></span>${p && p.alive && !S.over ? '<button class="btn gray" id="btnResign">' + ICON.flag.replace('<svg', '<svg width="14" height="14"') + ' Сдаться</button>' : ''}${p && p.alive && !S.over ? '<button class="btn gray" id="btnSell" title="Продать фигуру или постройку рядом с королём за 50% цены (до 2 за ход, ход не тратится)"><img class="bico" src="/pieces/sell.png" alt="">Продать</button>' : ''}${p && p.alive && !S.over ? '<button class="btn gray" id="btnPause" title="Попросить перерыв (остальные игроки должны согласиться)">'+'<svg width="14" height="14" viewBox="0 0 14 14" fill="currentColor"><rect x="2.5" y="2" width="3" height="10" rx="1"/><rect x="8.5" y="2" width="3" height="10" rx="1"/></svg> Перерыв</button>' : ''}${p && !S.over ? '<button class="btn gray" id="btnMusic" title="Предложить свою музыку (mp3 до 10 МБ, нужно два одобрения)"><svg width="15" height="15" viewBox="0 0 16 16" fill="currentColor"><path d="M6 2.5 14 1v9.6a2.2 2.2 0 1 1-1.4-2V4.2L7.4 5.2v7.4A2.2 2.2 0 1 1 6 10.6z"/></svg></button>' : ''}${!S.over && room.hostId === me ? '<button class="btn gray" id="btnAdmin">Админ</button>' : ''}${claimBtn()}${S.over ? '<button class="btn gray" id="btnResults">Итоги</button>' : ''}${S.over && room.hostId === me ? '<button class="btn green sm" id="btnRe">Реванш</button>' : ''}</div>`;
   if ($('btnResults')) $('btnResults').onclick = () => showOverModal();
   if ($('emoteBtn')) { $('emoteBtn').onclick = e => { e.stopPropagation(); openEmotes(); }; $('emoteBtn').onpointerdown = e => e.stopPropagation(); updEmoteBtn(); }
   el.querySelectorAll('[data-buy]').forEach(b => b.onpointerdown = e => shopDrag(e, b, 'buy', +b.dataset.buy, () => toggleBuy(+b.dataset.buy)));
@@ -3541,6 +3629,7 @@ function renderPanel() {
   if ($('btnResign')) $('btnResign').onclick = () => { if (window.confirm('Сдаться и выйти из партии?')) send({ t: 'resign' }); };
   if ($('btnRe')) $('btnRe').onclick = () => send({ t: 'rematch' });
   if ($('btnAdmin')) $('btnAdmin').onclick = openAdmin;
+  if ($('btnClaim')) $('btnClaim').onclick = () => send({ t: 'claim_host' });
   const ml = $('moveList'); if (!ml.classList.contains('hidden')) ml.scrollTop = ml.scrollHeight;
   ml.querySelectorAll('.mrow').forEach(r => r.onclick = () => {
     for (const [x, y] of JSON.parse(r.dataset.sqs)) { const d = document.createElement('div'); d.className = 'hl flash'; d.style.transform = T(x, y); $('layerHl').appendChild(d); setTimeout(() => d.remove(), 1600); }
@@ -3615,11 +3704,11 @@ function showTip() {
   }
 }
 showTip(); setInterval(showTip, 15000);
-const ACT_LIST = [['build', 'Z'], ['house', 'X'], ['silo', 'C'], ['mortar', 'G'], ['aa', 'V'], ['bag', 'B'], ['tower', 'N'], ['lab', 'M'], ['barracks', 'K'], ['mine', 'L'], ['boat', 'J'], ['sat', 'Y']];
-const ACT_NAMES = { mortar: 'Миномёт', build: 'Ферма', house: 'Дом', aa: 'ПВО', bag: 'Спальник', tower: 'Башня', lab: 'Лаборатория', barracks: 'Казарма', mine: 'Мина', boat: 'Судно', sat: 'Спутник 5G' };
+const ACT_LIST = [['build', 'Z'], ['house', 'X'], ['silo', 'C'], ['mortar', 'G'], ['aa', 'V'], ['bag', 'B'], ['tower', 'N'], ['lab', 'M'], ['barracks', 'K'], ['mine', 'L'], ['boat', 'J'], ['sat', 'Y'], ['turret', 'U'], ['mg', 'I']];
+const ACT_NAMES = { mortar: 'Миномёт', build: 'Ферма', house: 'Дом', aa: 'ПВО', bag: 'Спальник', tower: 'Башня', lab: 'Лаборатория', barracks: 'Казарма', mine: 'Мина', boat: 'Судно', sat: 'Спутник 5G', turret: 'Турель', mg: 'Пулемёт' };
 function actBtn(p, type, key, bdis) {
   const cost = type === 'build' ? S.cfg.pawnCost : S.cfg[E.STRUCT[type].cost];
-  const cnt = type === 'build' ? `${E.pawnsOf(S, me).length}/${E.farmCap(S, me)}` : type === 'bag' ? `ост. ${E.bagsLeft(S, me)}` : `${E.countOf(S, me, type)}/${S.cfg[E.STRUCT[type].max]}`;
+  const cnt = type !== 'build' && S.cfg[E.STRUCT[type]?.max] >= 99 ? `${E.countOf(S, me, type)}` : type === 'build' ? `${E.pawnsOf(S, me).length}/${E.farmCap(S, me)}` : type === 'bag' ? `ост. ${E.bagsLeft(S, me)}` : `${E.countOf(S, me, type)}/${S.cfg[E.STRUCT[type].max]}`;
   const can = type === 'build' ? E.canBuild(S, me) : E.canStruct(S, me, type);
   return `<button class="act ${mode === type ? 'on' : ''}" data-a="${type}" ${bdis(type, !can)} title="${ACT_NAMES[type]} · ${key}"><span class="ai">${pieceSVG(BUILD_IMG[type], p.color)}</span><span class="at"><b>${ACT_NAMES[type]}</b><small>${cost} ${ic('brick')} · ${cnt}</small></span><kbd>${key}</kbd></button>`;
 }
@@ -3645,7 +3734,7 @@ const SHOP = {
   mortar: { img: () => pieceSVG('mortar', myP().color), targets: () => E.buildTargets(S, me), act: (k, x, y) => ({ type: 'mortar', x, y }), ok: () => E.canStruct(S, me, 'mortar') },
   aa: { img: () => pieceSVG('aa', myP().color), targets: () => E.buildTargets(S, me), act: (k, x, y) => ({ type: 'aa', x, y }), ok: () => E.canStruct(S, me, 'aa') },
   bag: { img: () => pieceSVG('bag', myP().color), targets: () => E.buildTargets(S, me), act: (k, x, y) => ({ type: 'bag', x, y }), ok: () => E.canStruct(S, me, 'bag') },
-  ...Object.fromEntries(['tower', 'lab', 'barracks', 'mine', 'boat', 'sat'].map(t => [t, { img: () => pieceSVG(t, myP().color), targets: () => E.targetsFor(S, me, t), act: (k, x, y) => ({ type: t, x, y }), ok: () => E.canStruct(S, me, t) }])),
+  ...Object.fromEntries(['tower', 'lab', 'barracks', 'mine', 'boat', 'sat', 'turret', 'mg'].map(t => [t, { img: () => pieceSVG(t, myP().color), targets: () => E.targetsFor(S, me, t), act: (k, x, y) => ({ type: t, x, y }), ok: () => E.canStruct(S, me, t) }])),
 };
 function shopDrag(e, btn, kind, k, click) {
   if (e.button !== 0 || btn.disabled) return;
@@ -3701,6 +3790,8 @@ function moveRows() {
     return `<div class="mrow ${l.kind === 'kill' || l.san.includes('✝') ? 'kill' : ''} ${l.kind === 'strike' ? 'boomrow' : ''} ${l.san.endsWith('!!') ? 'brill' : ''}" data-sqs='${JSON.stringify(l.sqs || [])}'><span class="r">${l.round}.</span><span class="d" style="background:${p.color}"></span><span class="w">${esc(p.name)}</span>${badge}<span class="s">${esc(l.san)}</span></div>`;
   }).join('') || '<div class="waiting">Ходов пока нет</div>';
 }
+/** Кнопка «Стать хозяином» — только тому, кто вошёл под профилем суперадмина и ещё не хозяин. */
+function claimBtn() { return room && room.hostId !== me && room.members.find(m => m.id === me)?.su ? '<button class="btn gray sm" id="btnClaim">👑 Стать хозяином</button>' : ''; }
 function renderLobby(el) {
   $('phTitle').textContent = 'Новая партия'; $('phRound').textContent = '';
   const host = room.hostId === me, mm = room.members.find(m => m.id === me);
@@ -3716,6 +3807,7 @@ function renderLobby(el) {
       <div class="optrow"><span>ХАОС <small>(событие каждые 5 кругов)</small></span><input type="checkbox" id="optChaos" ${room.settings.chaos ? 'checked' : ''} ${host ? '' : 'disabled'} style="accent-color:#e5484d;width:18px;height:18px"></div>
       <div class="optrow"><span>ТУРБО <small>(+30 монет, фермы ×3, карта меньше)</small></span><input type="checkbox" id="optTurbo" ${room.settings.turbo ? 'checked' : ''} ${host ? '' : 'disabled'} style="accent-color:#f5a623;width:18px;height:18px"></div>
       <div class="optrow"><span>ЗОМБИ <small>(волны зомби с краёв карты)</small></span><input type="checkbox" id="optZombie" ${room.settings.zombie ? 'checked' : ''} ${host ? '' : 'disabled'} style="accent-color:#7fbf4d;width:18px;height:18px"></div>
+      <div class="optrow"><span>ЗОМБИ ВМЕСТЕ <small>(все в одной команде: крепость, ${E.CFG.ztWaves} волн, турели)</small></span><input type="checkbox" id="optTogether" ${room.settings.together ? 'checked' : ''} ${host ? '' : 'disabled'} style="accent-color:#b0d94a;width:18px;height:18px"></div>
       <div class="optrow"><span>МИНИ <small>(карта 8×8, сужение до 6×6, до 6 игроков)</small></span><input type="checkbox" id="optMini" ${room.settings.mini ? 'checked' : ''} ${host ? '' : 'disabled'} style="accent-color:#5aa9e6;width:18px;height:18px"></div>
       <div class="optrow"><span>КАРТЫ <small>(сколько карт у каждого на старте)</small></span><select id="optCards" ${host ? '' : 'disabled'}>${Array.from({ length: 16 }, (_, k) => `<option value="${k}" ${(room.settings.cards | 0) === k ? 'selected' : ''}>${k}</option>`).join('')}</select></div>
       <div class="optrow"><span>Командный режим <small>две команды, союзников бить нельзя</small></span><input type="checkbox" id="optTeams" ${room.settings.teams ? 'checked' : ''} ${host ? '' : 'disabled'} style="accent-color:var(--green);width:18px;height:18px"></div>
@@ -3724,6 +3816,7 @@ function renderLobby(el) {
     <div class="sect"><h4>Игроки · ${players.length}/${room.settings.maxPlayers}${room.settings.teams && host ? '<button class="btn gray sm" id="btnShuffle" style="float:right;margin-top:-6px">Перемешать</button>' : ''}</h4>${room.settings.teams ? teamLobby(players, host) : ''}<div class="plist" ${room.settings.teams ? 'style="display:none"' : ''}>${players.map(m => `<div class="pl ${m.connected ? '' : 'off'}"><span class="sw" style="background:#3a3835">${m.pid && m.av ? `<img class="pav" src="/api/p/avatar/${m.pid}?v=${m.av}" alt="">` : pieceSVG('king', m.color)}</span><span class="n${m.pid ? ' plink' : ''}" ${m.pid ? `data-prof="${m.pid}"` : ''}>${esc(m.name)}${m.id === room.hostId ? `<i title="Хозяин">${ICON.crown}</i>` : ''}${m.bot ? '<small>бот</small>' : ''}${m.id === me ? '<small>(ты)</small>' : ''}</span>${host && m.id !== me ? `<button class="x" data-kick="${m.id}" title="Убрать">×</button>` : ''}</div>`).join('')}</div>
       ${host ? `<button class="btn gray sm" id="btnBot" style="margin-top:10px" ${players.length >= room.settings.maxPlayers ? 'disabled' : ''}><span style="width:16px;height:16px;display:inline-block">${ICON.bot}</span>Добавить бота</button>` : ''}
       ${specs.length ? `<p style="color:var(--muted);font-size:13px;margin:10px 0 0">Зрители: ${specs.map(m => esc(m.name)).join(', ')}</p>` : ''}</div>
+    ${claimBtn() ? `<div class="sect">${claimBtn()}</div>` : ''}
     ${mm ? `<div class="sect"><h4>Ты</h4><div class="field" style="margin:0"><input id="myNick" maxlength="16" value="${esc(mm.name)}"></div>
       ${mm.role === 'player' ? `<div class="colors">${COLORS.map(c => `<button style="background:${c}" data-color="${c}" class="${c === mm.color ? 'on' : ''} ${used.has(c) ? 'taken' : ''}" ${used.has(c) ? 'disabled' : ''}></button>`).join('')}</div>` : ''}
       <button class="btn gray sm" id="btnRole" style="margin-top:12px">${mm.role === 'player' ? 'Только смотреть' : 'Играть'}</button></div>` : ''}
@@ -3737,6 +3830,7 @@ function renderLobby(el) {
   if ($('optMini')) $('optMini').onchange = e => send({ t: 'settings', mini: e.target.checked });
   if ($('optCards')) $('optCards').onchange = e => send({ t: 'settings', cards: +e.target.value });
   if ($('optZombie')) $('optZombie').onchange = e => send({ t: 'settings', zombie: e.target.checked });
+  if ($('optTogether')) $('optTogether').onchange = e => send({ t: 'settings', together: e.target.checked });
   if ($('optTeams')) $('optTeams').onchange = e => send({ t: 'settings', teams: e.target.checked });
   if ($('optRts')) $('optRts').onchange = e => send({ t: 'settings', rts: e.target.checked });
   if ($('btnShuffle')) $('btnShuffle').onclick = () => send({ t: 'shuffle_teams' });
@@ -3748,6 +3842,7 @@ function renderLobby(el) {
   if ($('btnStart')) $('btnStart').onclick = () => send({ t: 'start' });
   if ($('myNick')) $('myNick').onchange = e => { const n = e.target.value.trim(); if (n) { localStorage.setItem('ca.name', n); send({ t: 'profile', name: n }); } };
   el.querySelectorAll('[data-color]').forEach(b => b.onclick = () => { localStorage.setItem('ca.color', b.dataset.color); send({ t: 'profile', color: b.dataset.color }); });
+  if ($('btnClaim')) $('btnClaim').onclick = () => send({ t: 'claim_host' });
   if ($('btnRole')) $('btnRole').onclick = () => send({ t: 'role', role: mm.role === 'player' ? 'spectator' : 'player' });
   showLobbyBanner();
 }
@@ -3942,6 +4037,7 @@ function renderRules() {
     <h3>Кусты</h3><p>На каждой карте растут кусты. Фигура в кусте не видна врагам, пока рядом с ней (вплотную) нет их фигуры; король тоже может прятаться. Сквозь спрятанного врага можно пролететь, а встав на его клетку — взять. Враги видят только шорох, когда фигура входит в куст. Ракеты, миномёт, метеориты, пожар и взрывы сжигают куст насовсем.</p>
     <h3>Продажа</h3><p>Кнопка «💰 Продать» внизу: в свой ход можно продать до ${cfg.sellsPerTurn || 2} своих фигур или построек, стоящих вплотную к королю, за 50% их цены. Ход не тратится.</p>
     <h3>Режим МИНИ</h3><p>Карта 8×8 сразу и сужается только до 6×6, дальше пожар. Город в центре с зоной 3×3, две шахты, одно-два маленьких озера. До 6 игроков.</p>
+    <h3>Режим ЗОМБИ ВМЕСТЕ</h3><p>Все игроки (и боты) — одна команда против орды. В центре общая <b>крепость</b> (${cfg.fortHp} прочности). Нужно отбить ${cfg.ztWaves} волн. Проигрыш — крепость пала или не осталось королей. Выбывшего союзника можно вернуть за ${cfg.reviveCost} монет (кнопка над доской, тратит ход). Зомби прогрызают стены и постройки.<br><b>Громила</b> — 2 удара. <b>Взрывун</b> — взрывается крестом, задевая всех. <b>Глушитель</b> — турели и пулемёт в 2 клетках молчат. <b>Босс</b> на 5-й и 10-й волне: ${cfg.ztBossHp} жизней, ракета и огонь снимают по 4.<br><b>Автотурель</b> (${cfg.turretCost} монет, до ${cfg.maxTurrets}, клавиша U): раз в круг стреляет по зомби в ${cfg.turretRadius} клетках. <b>Пулемёт Браунинга</b> (${cfg.mgCost} монет, один, клавиша I): очередь на ${cfg.mgRange} клеток, до ${cfg.mgHits} зомби; нужна фигура вплотную; нажми на него, чтобы повернуть (тратит ход). Башни и ПВО в этом режиме не строятся.</p>
     <h3>Режим ЗОМБИ</h3><p>С ${cfg.zombieFirst || 6}-го круга раз в ${cfg.zombieEvery || 4} круга с краёв арены вылезает волна зомби-пешек — минимум ${cfg.zombieMin || 4}, и каждая следующая больше (места появления помечены за круг). Зомби идут к ближайшей фигуре и кусают её; укушенная фигура через круг встаёт зомби той же фигуры и ходит по 2 клетки. Король от укуса погибает. Зомби, взятый любой фигурой, умирает насовсем (+${cfg.zombieReward || 1} монета); ракеты, миномёт и мины тоже их убивают.</p>
     <h3>Бриллиантовый ход !!</h3><p>Если ладья или ферзь берёт фигуру слабее себя и при этом встаёт под удар фигуры слабее себя — это жертва: ход помечается !! и играет особый звук. Просто для красоты.</p>
     <h3>Птицы с монетами</h3><p>Дважды за игру над экраном пролетает птица с мешочком монет. Кто первым по ней кликнет — получает 5 монет.</p>
@@ -3953,7 +4049,7 @@ function renderRules() {
     <h3>Миномёт</h3><p>${cfg.mortarCost} монет, до ${cfg.maxMortars} штук (клавиша G, или нажми на миномёт). Наводится как ракетная станция, но на любую клетку карты, и стреляет одним снарядом; перезарядка ${cfg.mortarCooldown} ход. Зона — крест из 5 клеток: с шансом ${100 - Math.round(cfg.mortarMiss * 100)}% снаряд падает в центр, иначе в одну из четырёх соседних клеток. Король в кресте получает шах. Вражеская ПВО сбивает снаряд всегда, если он пролетает над её зоной.</p>
     <h3>Где строить</h3><p>Фермы — только рядом с королём, мины — рядом с королём или ладьёй. Все остальные постройки и суда ставятся рядом с королём, ладьёй или ферзём; конь, слон и пешка строить не могут.</p>
     <h3>Ракетная станция</h3><p>${cfg.siloCost} монет, одна на игрока (клавиша C, или нажми на станцию). Раз в ${cfg.siloCooldown} хода: выбираешь квадрат 3×3 на расстоянии до ${cfg.siloRange} клеток — он краснеет для всех, король в нём получает шах. В начале твоего следующего хода ${cfg.salvo} ракеты взлетают и падают в случайные клетки зоны, уничтожая всё, даже своих. Остаётся гарь на ${cfg.scorchRounds} круга.</p>
-    <h3>Пушка ПВО</h3><p>${cfg.aaCost} монет, до ${cfg.maxAA} штук (клавиша V). Если над её зоной 5×5 летят вражеские ракеты, пушка бросает кубик: «1» — сбивает одну ракету, «6» — весь залп, иначе две. Обломки падают под траекторией и ничего не ломают.</p>
+    <h3>Пушка ПВО</h3><p>${cfg.aaCost} монет, без ограничения по числу (клавиша V). Если над её зоной 5×5 летят вражеские ракеты, пушка бросает кубик: «1» — сбивает одну ракету, «6» — весь залп, иначе две. Обломки падают под траекторией и ничего не ломают.</p>
     <h3>Спальный мешок</h3><p>${cfg.bagCost} монет (клавиша B). На доске один мешок, за партию — не больше ${cfg.bagsPerGame}. Если короля возьмут, он появится на мешке, но все твои монеты достанутся тому, кто его взял.</p>
     <h3>Спутник 5G</h3><p>${cfg.satCost} монет, один на игрока (клавиша Y). Нажми на спутник и выбери до 3 соседних клеток кустов в любом месте карты: до конца твоего следующего хода ты видишь всё, что в них спрятано, а одна из клеток выгорает. Фигуры и постройки в выгоревшем кусте остаются целы. Использование тратит ход, перезарядки нет.<br><b>Вызов десанта</b> (тоже тратит ход): ${cfg.paraCost} монет за самолёт плюс цена каждой фигуры (до ${cfg.paraMax}). Выбери точку — фигуры спрыгнут в квадрат 3×3 вокруг неё и ${cfg.paraFall} круга будут спускаться на парашютах: сбить их нельзя, но можно подложить мину. Вражеская фигура на клетке приземления раздавлена. Самолёт, пролетающий через зону вражеского ПВО, сбивают: одно ПВО — 50%, два — 100%; сбивший получает 10 монет и половину цены фигур.</p>
     <h3>Сторожевая башня</h3><p>${cfg.towerCost} монет, до ${cfg.maxTowers} штук (клавиша N). Зона — ромб на 2 клетки по прямой. Вражеская фигура в зоне в начале твоего хода получает метку-мишень; если в начале следующего твоего хода она всё ещё там — её расстреливают стрелами. Каждая башня за ход стреляет только по одной помеченной фигуре — самой ценной. Пройти зону можно, стоять в ней — нет. Башни не ставят ближе ${cfg.towerRadius} клеток друг к другу.</p>
@@ -3971,7 +4067,7 @@ function renderRules() {
 
 // ======================= ВЕРСИЯ =======================
 // Меняй при каждом обновлении: номер и три слова о главном.
-const VERSION = { n: 68, note: 'волки в цвет короля и смертны; песня десанта целиком' };
+const VERSION = { n: 69, note: 'режим «Зомби вместе»; ПВО без лимита' };
 $('ver').textContent = `version ${VERSION.n}: ${VERSION.note}`;
 
 // ======================= СТАРТ =======================

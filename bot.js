@@ -21,6 +21,11 @@ export function botAction(S, id, rnd = Math.random) {
   const consider = (a, s) => { s += rnd() * 3; if (s > bs) { bs = s; best = a; } };
 
   const zs = (S.monsters || []).filter(m => m.kind === 'zombie' || m.kind === 'bear');
+  if (S.together && p.king) {   // вместе против орды: вернуть союзника, ставить турели и пулемёт
+    const dead = S.players.find(q => !q.alive && q.cause !== 'left');
+    if (dead && p.blocks >= cfg.reviveCost) consider({ type: 'revive', id: dead.id }, 80);
+    for (const [type, score] of [['mg', 44], ['turret', 40]]) if (E.canStruct(S, id, type)) { const t = E.targetsFor(S, id, type); const [x, y] = t[Math.floor(rnd() * t.length)]; consider({ type, x, y }, score); }
+  }
   const zombieNear = (x, y) => zs.filter(z => Math.max(Math.abs(z.x - x), Math.abs(z.y - y)) <= (z.kind === 'bear' || z.z === 5 ? 1 : 2) && !(z.x === x && z.y === y)).length;
   for (const pc of mine) {
     const val = E.VALUE[pc.kind];
@@ -33,6 +38,11 @@ export function botAction(S, id, rnd = Math.random) {
         if (t) s += t.kind === 0 ? (E.player(S, t.owner).king ? 1000 : 20) : E.VALUE[t.kind] * 12;
         if (w) s += 8 + w.level * 3;
         { const zm = E.zombieAt(S, x, y); if (zm) s += (zm.kind === 'bear' ? 45 : zm.kind === 'boar' ? 35 : 28) + (pc.kind === 0 ? 10 : 0); }   // зомби бить выгодно и безопасно
+      }
+      if (S.together) {
+        const zm = cap && E.zombieAt(S, x, y); if (zm) s += zm.zt === 'boom' ? -val * 14 - 40 : zm.zt === 'boss' ? 30 : zm.zt === 'mute' ? 15 : 0;
+        const zz = zs.filter(z => z.kind === 'zombie');
+        if (pc.kind !== 0 && zz.length) { const t = zz.reduce((a, b) => (dist(a, S.fort) < dist(b, S.fort) ? a : b)); s += (dist(pc, t) - dist({ x, y }, t)) * 2; }
       }
       // зомби рядом — укусят: особенно бережём короля
       const zr = zombieNear(x, y); if (zr && !(cap && E.zombieAt(S, x, y) && zr === 1)) s -= (pc.kind === 0 ? 60 : val * 6) * zr;

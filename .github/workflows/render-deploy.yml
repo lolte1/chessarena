@@ -1,0 +1,16 @@
+# После каждого пуша в main просит Render выкатить новую версию (ссылка — секрет RENDER_DEPLOY_HOOK).
+name: Deploy to Render
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger Render deploy hook
+        env:
+          HOOK: ${{ secrets.RENDER_DEPLOY_HOOK }}
+        run: |
+          if [ -z "$HOOK" ]; then echo "Секрет RENDER_DEPLOY_HOOK не задан"; exit 1; fi
+          curl -fsS -X POST "$HOOK" > /dev/null && echo "Деплой запрошен"

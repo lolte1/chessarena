@@ -846,7 +846,7 @@ function endTurn(S, ev, actor) {
   // остановка времени: тот же игрок ходит ещё раз, круг не меняется
   if (actor) actor.bonusTurn = false;
   if (actor && actor.extraTurn > 0 && actor.alive && !S.over) {
-    actor.extraTurn--; actor.bonusTurn = true; S.turnNo++;
+    actor.extraTurn--; actor.bonusTurn = true; fireTick(S, ev); S.turnNo++;
     ev.push({ type: 'timestop_turn', id: actor.id });
     beginTurn(S, ev); return;
   }
@@ -860,6 +860,7 @@ function endTurn(S, ev, actor) {
     checkWin(S, ev);
     if (S.over) return;
   }
+  fireTick(S, ev); if (S.over) return;
   S.turnNo++;
   for (let guard = 0; guard < 200 && !S.over; guard++) {
     if (!living(S).length) return;
@@ -872,6 +873,31 @@ function endTurn(S, ev, actor) {
   }
 }
 
+/** Молотов и цепной пожар кустов. Тикает в конце каждого хода любого игрока.
+ *  Клетка падения сгорает целиком (как огонь в конце игры), горящий куст через ход поджигает соседние кусты (8 сторон),
+ *  ещё через ход сам выгорает. Фигуры и постройки в загоревшихся кустах не страдают. */
+function fireTick(S, ev) {
+  const T = S.turnNo, n = S.size;
+  if ((S.bfire || []).length) {
+    const out = S.bfire.filter(f => f.lit <= T - 2), spread = S.bfire.filter(f => f.lit === T - 1);
+    S.bfire = S.bfire.filter(f => f.lit > T - 2);
+    for (const f of out) burnGrass(S, f.i % n, (f.i / n) | 0, ev);
+    const lit = [];
+    for (const f of spread) for (const [dx, dy] of DIR8) {
+      const x = f.i % n + dx, y = ((f.i / n) | 0) + dy, i = y * n + x;
+      if (inGrid(S, x, y) && grassAt(S, x, y) && !S.bfire.some(q => q.i === i) && !lit.includes(i)) lit.push(i);
+    }
+    for (const i of lit) S.bfire.push({ i, lit: T });
+    if (lit.length) ev.push({ type: 'bush_fire', cells: lit.map(i => [i % n, (i / n) | 0]) });
+  }
+  for (const m of (S.molotovs || []).filter(o => o.at <= T)) {
+    S.molotovs = S.molotovs.filter(o => o !== m);
+    ev.push({ type: 'molotov_hit', id: m.owner, x: m.x, y: m.y });
+    destroyAt(S, m.x, m.y, ev);   // всё на клетке сгорает, король тоже
+    (S.bfire ||= []).push({ i: m.y * n + m.x, lit: T });   // от клетки падения огонь пойдёт по соседним кустам
+  }
+  afterKills(S, ev);
+}
 function processRound(S, ev) {
   const cfg = S.cfg; S._fallen = [];
   S.scorch = (S.scorch || []).filter(o => o.until > S.round);
@@ -1127,6 +1153,7 @@ export const CARDS = {
   pacman: { r: 3, name: 'Пакман', img: 'pacman', t: 'row', text: 'Едет по ряду и съедает всё чужое. Ферзь или король отбрасывают его' },
   midas: { r: 3, name: 'Мидас', img: 'midas', t: 'midas', text: 'Вражеский конь или пешка вплотную к твоей ладье или ферзю превращается в золото: фигура исчезает, тебе — её двойная цена' },
   impostor: { r: 3, name: 'Импостор', img: 'impostor', t: 'impostor', text: 'Вражеская фигура (не король и не ферзь) в радиусе 3 от короля становится твоей' },
+  molotov: { r: 2, name: 'Молотов', img: 'molotov', t: 'molotov', text: 'Бросок до 2 клеток от фигуры (ромбом). Через ход клетка вспыхнет, кусты загораются цепочкой' },
   thor: { r: 3, name: 'Молот Тора', img: 'thor', t: 'thor', text: 'Молния по линии от короля на 3 клетки: постройки разрушены, фигуры оглушены' },
   timestop: { r: 4, name: 'Остановка времени', img: 'timestop', t: 'none', text: 'Ещё 2 хода подряд, но только на стройку (фигуры не ходят); круг считается за один' },
   snap: { r: 4, name: 'Щелчок', img: 'snap', t: 'none', text: 'Исчезает половина всех фигур на арене, кроме королей. Твоих тоже' },
@@ -1217,6 +1244,7 @@ export function cardTargets(S, id, key, first) {
       for (const o of mine) for (const [dx, dy] of DIR8) { const r = rayTo(S, o.x, o.y, dx, dy, S.cfg.hookRange); if (r.hit && hostile(S, r.hit.owner, id) && r.hit.kind !== 0 && r.path.length >= 1) res.set(r.hit.id, [r.hit.x, r.hit.y]); }
       return [...res.values()];
     }
+    case 'molotov': { const set = new Map(); for (const pc of piecesOf(S, id)) for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) { const x = pc.x + dx, y = pc.y + dy; if ((dx || dy) && Math.abs(dx) + Math.abs(dy) <= 2 && inGrid(S, x, y) && S.cells[y * S.size + x] && !isWater(S, x, y)) set.set(x + ',' + y, [x, y]); } return [...set.values()]; }
     case 'thor': return k ? DIR8.flatMap(([dx, dy]) => { const o = []; for (let i = 1; i <= S.cfg.thorRange; i++) { const x = k.x + dx * i, y = k.y + dy * i; if (!inGrid(S, x, y)) break; o.push([x, y]); } return o; }) : [];
   }
   return [];
@@ -1385,6 +1413,12 @@ export function playCard(S, id, a) {
     case 'impostor': {
       const t = pieceAt(S, x, y), prev = t.owner; t.owner = id; t.tm = []; ev.push({ type: 'impostor', id, piece: t.id, x, y, prev, kind: t.kind });
       checkWin(S, ev); break;
+    }
+    case 'molotov': {   // бросок: через ход клетка вспыхивает
+      const src = piecesOf(S, id).filter(pc => Math.abs(pc.x - x) + Math.abs(pc.y - y) <= 2).sort((a, b) => (Math.abs(a.x - x) + Math.abs(a.y - y)) - (Math.abs(b.x - x) + Math.abs(b.y - y)))[0];
+      (S.molotovs ||= []).push({ id: S.nid++, owner: id, x, y, at: S.turnNo + 1 });
+      ev.push({ type: 'molotov_throw', id, from: src ? [src.x, src.y] : [x, y], x, y });
+      break;
     }
     case 'thor': {
       const dx = Math.sign(x - k.x), dy = Math.sign(y - k.y), line = [];
@@ -2355,7 +2389,7 @@ export function eventDuration(e) {
     case 'zombie_dead': return 300;
     case 'bear_maul': return 500;
     case 'card_play': return e.r >= 3 ? 1500 : 700;
-    case 'repair': return 2300; case 'scan': return 1900; case 'bump': return 520; case 'grass_enter': return 350; case 'grass_exit': return 300; case 'grass_burn': return 120;
+    case 'repair': return 2300; case 'scan': return 1900; case 'molotov_throw': return 900; case 'molotov_hit': return 1000; case 'bush_fire': return 450; case 'bump': return 520; case 'grass_enter': return 350; case 'grass_exit': return 300; case 'grass_burn': return 120;
     case 'sell': return 450;
     case 'banana': return 300; case 'banana_slip': return 300; case 'knock': return e.why === 'fus' ? 420 : 380; case 'stun': return 60;
     case 'flash': return 900; case 'smoke': return 700; case 'qblock': return 5600; case 'hook': return 900; case 'coinflip': return 1900;

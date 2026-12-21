@@ -1245,3 +1245,18 @@ body.replaying #hand,body.replaying .shop,body.replaying #gameNav{opacity:.35;po
 .wrench{position:absolute;left:0;top:0;width:var(--s);height:var(--s);pointer-events:none;z-index:98;transform-origin:20% 80%}
 .wrench svg{width:70%;height:70%;filter:drop-shadow(0 3px 4px rgba(0,0,0,.5))}
 .scaffold{position:absolute;left:0;top:0;width:var(--s);height:var(--s);pointer-events:none;z-index:96;background:repeating-linear-gradient(90deg,transparent 0 22%,rgba(196,150,90,.9) 22% 26%,transparent 26% 48%),repeating-linear-gradient(0deg,transparent 0 30%,rgba(196,150,90,.8) 30% 34%,transparent 34% 50%);border-radius:4px;mix-blend-mode:normal;opacity:.85}
+
+/* v62: Молотов */
+.cmark.molmark{background:repeating-linear-gradient(45deg,rgba(229,72,77,.42) 0 5px,rgba(229,72,77,.18) 5px 10px);animation:warnblink .6s ease-in-out infinite;pointer-events:none}
+.cmark.molmark::before{content:"";position:absolute;inset:13%;background:url(/pieces/fire-mark.png) center/contain no-repeat;opacity:.45}
+.molfly{position:absolute;left:0;top:0;width:var(--s);height:var(--s);pointer-events:none;z-index:99}
+.molfly img{width:80%;height:80%;margin:10%;filter:drop-shadow(0 4px 4px rgba(0,0,0,.5)) sepia(1) hue-rotate(-15deg) saturate(3) brightness(1.05)}
+.molboom{position:absolute;left:0;top:0;width:var(--s);height:var(--s);pointer-events:none;z-index:98}
+.molboom i{position:absolute;inset:-35%;border-radius:50%;background:radial-gradient(circle,#fff6c2 0 12%,#ffcf3d 25%,#ff7a1f 48%,rgba(229,72,40,.5) 62%,transparent 72%);filter:blur(1px)}
+.molboom i:nth-child(2){inset:-10% -50% 20% -20%;animation:molflick .18s ease-in-out infinite alternate}
+.molboom i:nth-child(3){inset:10% -25% -40% -45%;animation:molflick .23s ease-in-out infinite alternate-reverse}
+@keyframes molflick{from{transform:scale(.9) translateY(4%)}to{transform:scale(1.08) translateY(-6%)}}
+.grass.onfire img{filter:sepia(1) saturate(4) hue-rotate(-30deg) brightness(1.15) drop-shadow(0 0 6px #ff7a1f);animation:bushburn .35s ease-in-out infinite alternate}
+.grass.onfire::after{content:"";position:absolute;left:10%;right:10%;bottom:20%;height:70%;border-radius:50% 50% 40% 40%;background:radial-gradient(ellipse at 50% 80%,rgba(255,230,120,.9),rgba(255,120,30,.75) 40%,rgba(229,60,30,.0) 70%);mix-blend-mode:screen;animation:bushflame .28s ease-in-out infinite alternate;pointer-events:none}
+@keyframes bushburn{from{transform:translateY(0) scale(1)}to{transform:translateY(-2%) scale(1.03)}}
+@keyframes bushflame{from{transform:scaleY(.85) translateY(6%);opacity:.75}to{transform:scaleY(1.12) translateY(-4%);opacity:1}}

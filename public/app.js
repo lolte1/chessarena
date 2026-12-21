@@ -2166,6 +2166,7 @@ function renderChaos() {
   for (const sp of S.spawns || []) mark(sp.x, sp.y, 'spawn ' + sp.kind, sp.at - S.round);
   for (const sp of S.zspawns || []) mark(sp.x, sp.y, 'zspawn');
   if (S.chinook) mark(S.chinook.x, S.chinook.y, 'chinmark');
+  for (const m of S.molotovs || []) mark(m.x, m.y, 'molmark');
   for (const sc of S.scans || []) for (const i of sc.cells) if (S.cells[i]) mark(i % N, (i / N) | 0, 'scanned');
   for (const b of S.bananas || []) mark(b.x, b.y, 'banana').innerHTML = '<img src="/cards/banana.png" alt="">';
   for (const po of S.portals || []) { mark(po.a[0], po.a[1], 'portal pa'); mark(po.b[0], po.b[1], 'portal pb'); }
@@ -2532,6 +2533,7 @@ function renderGrass() {
     if (!el) { el = document.createElement('div'); el.className = 'grass'; el.innerHTML = '<img src="/pieces/grass.png" alt="" draggable="false">'; L.appendChild(el); grassEls.set(i, el); el.style.setProperty('--gr', ((i * 37) % 7 - 3) + 'deg'); el.classList.toggle('gflip', i % 2 === 1); }
     el.style.transform = T(x, y); el.style.zIndex = 11 + y * 2;
     el.classList.toggle('thin', [S.pieces, S.structs || [], S.pawns || []].some(l => l.some(o => o.x === x && o.y === y)));
+    el.classList.toggle('onfire', (S.bfire || []).some(f => f.i === i));
   }
   const D = $('layerDecor'); D.querySelectorAll('.grassburnt').forEach(d => d.remove());
   for (const i of S.grassBurnt || []) { if (!S.cells[i]) continue; const d = document.createElement('div'); d.className = 'grassburnt'; d.style.transform = T(i % N, (i / N) | 0); d.innerHTML = '<img src="/pieces/grass-burnt.png" alt="">'; D.appendChild(d); }
@@ -2722,6 +2724,27 @@ const CARD_FX = {
     for (let i = 0; i < 4; i++) setTimeout(() => { burst(cx + s * 0.25, cy - s * 0.1, '#ffd34d', 7, 1.6, { star: true }); puff(cx, cy + s * 0.3, 3, 0.6, 0.6); }, 280 + i * 440);
     setTimeout(() => { burst(cx, cy, '#a8f08a', 22, 3, { star: true }); play('pawn-max', 0.7); }, 1950);
   },
+  molotov_throw(e) {   // бутылка летит дугой и ложится на клетку, клетка помечается
+    csnd('card-throw', 0.8);
+    const b = document.createElement('div'); b.className = 'molfly'; b.innerHTML = '<img src="/cards/molotov.png" alt="">'; $('layerFloat').appendChild(b);
+    const [ax, ay] = e.from, [bx, by] = [e.x, e.y], h = 1.6;
+    const kf = Array.from({ length: 11 }, (_, i) => { const t = i / 10, x = ax + (bx - ax) * t, y = ay + (by - ay) * t - h * 4 * t * (1 - t); return { transform: T(x, y) + ` rotate(${t * 540}deg) scale(${0.7 + 0.3 * Math.sin(t * Math.PI)})` }; });
+    b.animate(kf, { duration: 700, easing: 'linear', fill: 'forwards' }).finished.then(() => { b.remove(); (S.molotovs ||= []).push({ x: e.x, y: e.y }); renderChaos(); burst(...center(e.x, e.y), '#ff9a3d', 6, 1.2); });
+  },
+  molotov_hit(e) {   // вспышка: стекло, огненный шар, клетка горит
+    S.molotovs = (S.molotovs || []).filter(m => m.x !== e.x || m.y !== e.y); renderChaos();
+    csnd('molotov-hit', 0.95); if (!calm) shake(1.4); flashScreen('rgba(255,140,40,.22)');
+    const [cx, cy] = center(e.x, e.y);
+    const f = document.createElement('div'); f.className = 'molboom'; f.style.transform = T(e.x, e.y); f.innerHTML = '<i></i><i></i><i></i>'; $('layerFloat').appendChild(f);
+    f.animate([{ opacity: 0, scale: '0.3' }, { opacity: 1, scale: '1.3', offset: 0.25 }, { opacity: 1, scale: '1.05', offset: 0.7 }, { opacity: 0, scale: '0.9' }], { duration: 1000, easing: 'ease-out' }).finished.then(() => f.remove());
+    burst(cx, cy, '#ffcf3d', 20, 3.4); burst(cx, cy, '#ff5a1f', 16, 2.6); burst(cx, cy, '#e8f4ff', 10, 2.2, { star: true }); puff(cx, cy, 10, 1.2, 1.1);
+    (S.bfire ||= []).push({ i: e.y * N + e.x }); setTimeout(renderGrass, 200);
+  },
+  bush_fire(e) {   // огонь перекинулся на соседние кусты
+    csnd('bush-fire', 0.55);
+    for (const [x, y] of e.cells) { (S.bfire ||= []).push({ i: y * N + x }); const [cx, cy] = center(x, y); burst(cx, cy, '#ff9a3d', 7, 1.6); burst(cx, cy, '#ffe27a', 4, 1.1, { star: true }); }
+    renderGrass();
+  },
   scan(e) {   // спутник 5G: волны летят к кустам, радар просвечивает их, одна клетка выгорает
     const o = sts.get(e.sat); if (o) o.el.querySelector('.body')?.animate([{ transform: 'none' }, { transform: 'rotate(-12deg) scale(1.1)' }, { transform: 'rotate(8deg)' }, { transform: 'none' }], { duration: 700 });
     play('sat-ping', 0.8);
@@ -2772,7 +2795,7 @@ const CARD_FX = {
   chinook_away(e) { S.chinook = null; renderChaos(); removeChinook(); loopSound('chinook-loop', false); },
   crate_unlock(e) { play('chinook-open', 1); const o = crs.get(e.crate); if (o) { o.el.classList.add('unlocked'); o.el.animate([{ filter: 'brightness(2.5)' }, { filter: 'none' }], { duration: 500 }); } burst(...center(e.x, e.y), '#ffd34d', 14, 2.4, { star: true }); floatText(e.x, e.y - 0.8, 'Открыто!', '#ffd34d', 0.8); },
   grass_enter(e) { const el = grassEls.get(e.y * N + e.x); if (el) el.querySelector('img').animate([{ rotate: '0deg' }, { rotate: '-7deg' }, { rotate: '6deg' }, { rotate: '-3deg' }, { rotate: '0deg' }], { duration: 450, easing: 'ease-out' }); burst(...center(e.x, e.y), '#6fbf4a', 6, 1.6); },
-  grass_burn(e) { S.grass = (S.grass || []).filter(i => i !== e.y * N + e.x); (S.grassBurnt ||= []).push(e.y * N + e.x); burst(...center(e.x, e.y), '#ff9a3d', 10, 2.2); puff(...center(e.x, e.y), 4, 0.6); renderGrass(); },
+  grass_burn(e) { S.bfire = (S.bfire || []).filter(f => f.i !== e.y * N + e.x); S.grass = (S.grass || []).filter(i => i !== e.y * N + e.x); (S.grassBurnt ||= []).push(e.y * N + e.x); burst(...center(e.x, e.y), '#ff9a3d', 10, 2.2); puff(...center(e.x, e.y), 4, 0.6); renderGrass(); },
   sell(e) {
     const MAP = { piece: pcs, struct: sts, pawn: pws, wall: wls, boat: bts }[e.what], o = MAP && MAP.get(e.oid);
     if (o) { MAP.delete(e.oid); o.el.animate([{ opacity: 1, transform: T(e.x, e.y) }, { opacity: 0, transform: T(e.x, e.y) + ' translateY(-30%) scale(.6)' }], { duration: 400, fill: 'forwards' }).finished.then(() => o.el.remove()); }
@@ -3838,7 +3861,7 @@ function renderRules() {
 
 // ======================= ВЕРСИЯ =======================
 // Меняй при каждом обновлении: номер и три слова о главном.
-const VERSION = { n: 61, note: 'звук починки, Молот Тора 3 клетки' };
+const VERSION = { n: 62, note: 'карта Молотов' };
 $('ver').textContent = `version ${VERSION.n}: ${VERSION.note}`;
 
 // ======================= СТАРТ =======================

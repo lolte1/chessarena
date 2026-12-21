@@ -284,6 +284,20 @@ function updPawn(o, w) {
   o.el.classList.toggle('orphan', !p || !p.alive);   // ферма выбывшего союзника
 }
 // ---------- города ----------
+// ---------- починка руин ----------
+const WRENCH_SVG = '<svg viewBox="0 0 64 64"><path d="M44 6a14 14 0 0 0-13 19L8 48a6 6 0 0 0 8 8l23-23a14 14 0 0 0 19-13l-9 3-7-5-1-9z" fill="#d9dde3" stroke="#3a3f47" stroke-width="3" stroke-linejoin="round"/><circle cx="12" cy="52" r="2.6" fill="#3a3f47"/></svg>';
+function renderRepairs() {
+  const L = $('layerFloat'); if (!L) return;
+  L.querySelectorAll('.repbtn').forEach(d => d.remove());
+  if (!S || S.over || !canAct() || RP) return;
+  for (const c of S.cities || []) {
+    if (!E.canRepair(S, me, c)) continue;
+    const d = document.createElement('button'); d.className = 'repbtn'; d.title = `Восстановить ${c.kind === 'quarry' ? 'шахту' : 'город'} за ${E.repairCost(S, c)} монет (тратит ход)`;
+    d.style.transform = T(c.x, c.y); d.innerHTML = `${WRENCH_SVG}<b>${E.repairCost(S, c)}</b>`;
+    d.onclick = ev => { ev.stopPropagation(); sendAct({ type: 'repair', city: c.id }); };
+    L.appendChild(d);
+  }
+}
 function makeCity(c) {
   const el = document.createElement('div');
   el.className = 'obj city'; el.dataset.cid = c.id;
@@ -520,6 +534,7 @@ function applyState() {
   for (const [id, o] of bts) if (!bids.has(id)) { o.el.remove(); bts.delete(id); }
   renderWrecks();
   renderCrates();
+  renderRepairs();
   renderChaos();
   renderDecor();
   renderScorch();
@@ -2690,6 +2705,22 @@ function lineFx(from, to, cls, dur) {
 function boltPath(ax, ay, bx, by) { const n = 10; let p = `M${ax},${ay}`; for (let i = 1; i < n; i++) { const t = i / n, px = ax + (bx - ax) * t, py = ay + (by - ay) * t, nx = -(by - ay), ny = bx - ax, l = Math.hypot(nx, ny) || 1, j = (Math.random() - 0.5) * s * 0.7; p += ` L${px + nx / l * j},${py + ny / l * j}`; } return p + ` L${bx},${by}`; }
 const CARD_FX = {
   card_play(e) { flyCard(e); },
+  repair(e) {   // руины отстраиваются по частям, гаечный ключ стучит
+    const c = S.cities.find(q => q.id === e.city), o = cts.get(e.city);
+    bumpBlocks(e.id, e.blocks); renderRepairs();
+    if (c) c.ruined = false;
+    if (!o || !c) return;
+    o.el.classList.remove('ruined'); o.owner = undefined; updCity(o, c);
+    const body = o.el.querySelector('.body');
+    body.animate([{ clipPath: 'inset(100% 0 0 0)', filter: 'brightness(.4) sepia(.6)' }, { clipPath: 'inset(75% 0 0 0)', filter: 'brightness(.5) sepia(.6)', offset: 0.25 }, { clipPath: 'inset(75% 0 0 0)', offset: 0.3 }, { clipPath: 'inset(50% 0 0 0)', filter: 'brightness(.65) sepia(.4)', offset: 0.5 }, { clipPath: 'inset(50% 0 0 0)', offset: 0.55 }, { clipPath: 'inset(22% 0 0 0)', filter: 'brightness(.8) sepia(.2)', offset: 0.75 }, { clipPath: 'inset(22% 0 0 0)', offset: 0.8 }, { clipPath: 'inset(0 0 0 0)', filter: 'brightness(1.6)', offset: 0.92 }, { clipPath: 'inset(0 0 0 0)', filter: 'none' }], { duration: 2100, easing: 'ease-out' });
+    const sc = document.createElement('div'); sc.className = 'scaffold'; sc.style.transform = T(e.x, e.y); $('layerFloat').appendChild(sc);
+    sc.animate([{ opacity: 0 }, { opacity: 1, offset: 0.1 }, { opacity: 1, offset: 0.85 }, { opacity: 0 }], { duration: 2100, fill: 'forwards' }).finished.then(() => sc.remove());
+    const w = document.createElement('div'); w.className = 'wrench'; w.innerHTML = WRENCH_SVG; w.style.transform = T(e.x + 0.45, e.y - 0.45); $('layerFloat').appendChild(w);
+    w.animate([{ opacity: 0, rotate: '40deg' }, { opacity: 1, rotate: '-30deg', offset: 0.08 }, ...Array.from({ length: 4 }, (_, i) => [{ rotate: '25deg', offset: 0.12 + i * 0.2 }, { rotate: '-35deg', offset: 0.2 + i * 0.2 }]).flat(), { opacity: 1, rotate: '0deg', offset: 0.95 }, { opacity: 0, rotate: '0deg' }], { duration: 2200, fill: 'forwards' }).finished.then(() => w.remove());
+    const [cx, cy] = center(e.x, e.y);
+    for (let i = 0; i < 4; i++) setTimeout(() => { play('build', 0.55); burst(cx + s * 0.25, cy - s * 0.1, '#ffd34d', 7, 1.6, { star: true }); puff(cx, cy + s * 0.3, 3, 0.6, 0.6); }, 280 + i * 440);
+    setTimeout(() => { burst(cx, cy, '#a8f08a', 22, 3, { star: true }); play('pawn-max', 0.7); }, 1950);
+  },
   scan(e) {   // спутник 5G: волны летят к кустам, радар просвечивает их, одна клетка выгорает
     const o = sts.get(e.sat); if (o) o.el.querySelector('.body')?.animate([{ transform: 'none' }, { transform: 'rotate(-12deg) scale(1.1)' }, { transform: 'rotate(8deg)' }, { transform: 'none' }], { duration: 700 });
     play('sat-ping', 0.8);
@@ -3782,7 +3813,7 @@ function renderRules() {
     <h3>Птицы с монетами</h3><p>Дважды за игру над экраном пролетает птица с мешочком монет. Кто первым по ней кликнет — получает 5 монет.</p>
     <h3>Аирдроп</h3><p>Город всегда стоит в центре арены. С ${cfg.dropFirst}-го круга примерно раз в ${cfg.dropEvery} кругов над ареной пролетает грузовой самолёт и сбрасывает ящик в зону города. Ящик спускается на парашюте ${cfg.dropFall} круга — цифра рядом показывает, сколько осталось. Встань на приземлившийся ящик любой фигурой (или стой под ним, когда он падает) — получишь ${cfg.dropCoins} монет и случайную фигуру — её выбор крутится как кейс: конь (серый), слон (розовый), ладья (красная) или очень редко ферзь (жёлтый). Если фигур уже максимум, вместо неё дадут её стоимость монетами. Лежащий ящик закрывает линию: встать на него можно, а бить сквозь него — нет.</p>
     <h3>Пожар</h3><p>Арена сужается до 6×6 и дальше не уменьшается. Вместо этого начинается пожар: каждый второй круг случайная клетка помечается огоньком, а в следующем круге вспыхивает — всё, что на ней стоит (фигуры, фермы, постройки), сгорает. Клетка горит два круга, на неё нельзя встать; когда она догорает, помечается следующая.</p>
-    <h3>Город и шахты</h3><p>На карте один город — далеко от королей. Зона захвата 5×5, как у ПВО. У кого в зоне больше фигур, тот захватывает город и получает +${cfg.cityIncome} монет каждый ход. Ракетная станция может разбомбить город или шахту: если целиться прямо в него, одна ракета точно попадёт. Разбомблённый город или шахта горит и дымится, зоны и дохода у него больше нет; руины можно снести взятием (монет не дают). Шахт минимум ${cfg.quarries}: ближе к центру, не ближе 3 клеток к королям и не вплотную к зоне города; в командном режиме их 4, поровну на половинах обеих команд. Зона шахты 3×3, она даёт +${cfg.quarryIncome} монеты за ход. На клетку города или шахты встать нельзя. Владелец сохраняется, пока кто-то не соберёт в зоне больше фигур.</p>
+    <h3>Город и шахты</h3><p>На карте один город — далеко от королей. Зона захвата 5×5, как у ПВО. У кого в зоне больше фигур, тот захватывает город и получает +${cfg.cityIncome} монет каждый ход. Ракетная станция может разбомбить город или шахту: если целиться прямо в него, одна ракета точно попадёт. Разбомблённый город или шахта горит и дымится, зоны и дохода у него больше нет; руины можно снести взятием (монет не дают) или восстановить: поставь фигуру в зону руин и нажми на гаечный ключ — город за ${cfg.repairCity}, шахта за ${cfg.repairQuarry} монет (тратит ход). Восстановленный город ничей, пока кто-то не займёт зону. Шахт минимум ${cfg.quarries}: ближе к центру, не ближе 3 клеток к королям и не вплотную к зоне города; в командном режиме их 4, поровну на половинах обеих команд. Зона шахты 3×3, она даёт +${cfg.quarryIncome} монеты за ход. На клетку города или шахты встать нельзя. Владелец сохраняется, пока кто-то не соберёт в зоне больше фигур; если фигур поровну — город ничей.</p>
     <h3>Вода</h3><p>Озёра каждый раз разные. На воду нельзя встать, ладья, слон и ферзь через неё не скользят, конь перепрыгивает. В центре доски воды не бывает.</p>
     <h3>Шах</h3><p>Король под ударом подсвечивается красным. Пока король под шахом, премув не сыграется.</p>
     <h3>Миномёт</h3><p>${cfg.mortarCost} монет, до ${cfg.maxMortars} штук (клавиша G, или нажми на миномёт). Наводится как ракетная станция, но на любую клетку карты, и стреляет одним снарядом; перезарядка ${cfg.mortarCooldown} ход. Зона — крест из 5 клеток: с шансом ${100 - Math.round(cfg.mortarMiss * 100)}% снаряд падает в центр, иначе в одну из четырёх соседних клеток. Король в кресте получает шах. Вражеская ПВО сбивает снаряд всегда, если он пролетает над её зоной.</p>
@@ -3806,7 +3837,7 @@ function renderRules() {
 
 // ======================= ВЕРСИЯ =======================
 // Меняй при каждом обновлении: номер и три слова о главном.
-const VERSION = { n: 58, note: 'обломки ракет поджигают кусты' };
+const VERSION = { n: 59, note: 'починка городов и шахт' };
 $('ver').textContent = `version ${VERSION.n}: ${VERSION.note}`;
 
 // ======================= СТАРТ =======================

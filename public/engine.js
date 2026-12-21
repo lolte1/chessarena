@@ -21,7 +21,7 @@ export const CFG = {
   mortarCost: 15, maxMortars: 2, mortarCooldown: 1, mortarMiss: 0.2,        // миномёт: 1 снаряд, крест, любая дальность
   aaCost: 20, maxAA: 2, aaRadius: 2, aaTwoChance: 0.8,                           // пушка ПВО
   bagCost: 50, maxBags: 1, bagsPerGame: 2,                              // спальный мешок
-  satCost: 20, maxSats: 1,                                               // спутник 5G
+  satCost: 20, maxSats: 1, repairCity: 20, repairQuarry: 15,           // спутник 5G; починка руин                                               // спутник 5G
   towerCost: 35, maxTowers: 3, towerRadius: 2,                         // сторожевая башня
   bankCost: 25, maxBanks: 1, depositTurns: 2,                            // банк (больше не строится)
   labCost: 25, maxLabs: 1, artRange: 6, artSalvo: 5, artMortarMiss: 0.05, sapperReward: 10,   // лаборатория
@@ -101,6 +101,13 @@ export const inheritOf = (S, id) => S.teams ? S.players.filter(q => !q.alive && 
 export const boatsIncome = (S, id) => (S.boats || []).filter(b => b.owner === id).reduce((a, b) => a + boatIncome(S, b), 0);
 export const siteIncome = (S, c) => c.kind === 'quarry' ? S.cfg.quarryIncome : S.cfg.cityIncome;
 export const siteRadius = (S, c) => c.kind === 'quarry' ? S.cfg.quarryRadius : S.cfg.cityRadius;
+export const repairCost = (S, c) => c.kind === 'quarry' ? S.cfg.repairQuarry : S.cfg.repairCity;
+/** Руины можно восстановить, если в их зоне стоит твоя фигура и хватает монет. */
+export function canRepair(S, pid, c) {
+  const p = player(S, pid); if (!p || !p.alive || !c || !c.ruined || !S.cells[c.y * S.size + c.x]) return false;
+  const r = siteRadius(S, c);
+  return p.blocks >= repairCost(S, c) && S.pieces.some(o => o.owner === pid && Math.abs(o.x - c.x) <= r && Math.abs(o.y - c.y) <= r);
+}
 export const sitesIncome = (S, id) => citiesOf(S, id).reduce((a, c) => a + siteIncome(S, c), 0);
 export const incomeOf = (S, id) => S.cfg.turnIncome + farmIncome(S, id) + sitesIncome(S, id) + inheritOf(S, id) + boatsIncome(S, id);
 /** Сколько ферм можно поставить: база + 2 за каждый дом. */
@@ -621,6 +628,15 @@ export function act(S, id, a) {
       S.strikes.push(st); p.stats.launched++;
       ev.push({ type: 'launch', id, silo: silo.id, from: [silo.x, silo.y], x: a.x, y: a.y, strike: st.id, n: mortar ? 1 : salvoFor(S, id, a.x, a.y), mortar });
       san = `${mortar ? '💣' : '🚀'} ${sq(a.x, a.y, n)}`; sqs = [[silo.x, silo.y], [a.x, a.y]];
+      break;
+    }
+    case 'repair': {   // восстановить разбомбленный город (20) или шахту (15)
+      const c = (S.cities || []).find(o => o.id === a.city);
+      if (!c || !c.ruined) return { ok: false, err: 'Здесь нечего чинить' };
+      if (!canRepair(S, id, c)) return { ok: false, err: p.blocks < repairCost(S, c) ? 'Не хватает монет' : 'Нужна твоя фигура в зоне руин' };
+      p.blocks -= repairCost(S, c); c.ruined = false; c.owner = null;
+      ev.push({ type: 'repair', id, city: c.id, x: c.x, y: c.y, kind: c.kind, cost: repairCost(S, c), blocks: p.blocks });
+      san = `🔧 ${c.kind === 'quarry' ? '⛏' : '🏙'} ${sq(c.x, c.y, n)}`; sqs = [[c.x, c.y]];
       break;
     }
     case 'scan': {   // спутник 5G: просвечивает до 3 соседних клеток кустов до своего следующего хода и выжигает одну из них
@@ -2339,7 +2355,7 @@ export function eventDuration(e) {
     case 'zombie_dead': return 300;
     case 'bear_maul': return 500;
     case 'card_play': return e.r >= 3 ? 1500 : 700;
-    case 'scan': return 1900; case 'bump': return 520; case 'grass_enter': return 350; case 'grass_exit': return 300; case 'grass_burn': return 120;
+    case 'repair': return 2300; case 'scan': return 1900; case 'bump': return 520; case 'grass_enter': return 350; case 'grass_exit': return 300; case 'grass_burn': return 120;
     case 'sell': return 450;
     case 'banana': return 300; case 'banana_slip': return 300; case 'knock': return e.why === 'fus' ? 420 : 380; case 'stun': return 60;
     case 'flash': return 900; case 'smoke': return 700; case 'qblock': return 5600; case 'hook': return 900; case 'coinflip': return 1900;

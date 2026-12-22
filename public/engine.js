@@ -586,6 +586,7 @@ function act0(S, id, a) {
       pc.x = a.x; pc.y = a.y;
       const killedZ = S.together && cap && cap.info && cap.info.what === 'zombie' && !S.monsters.some(m => m.id === cap.info.id);
       if (cap && cap.info && cap.info.what === 'piece' && grassAt(S, from[0], from[1])) ach(S, id, 'partisan');
+      if (pc.kind === 0 && cap && cap.info && cap.info.what === 'piece' && cap.info.kind === 0 && (p.stats.kingByKing = (p.stats.kingByKing || 0) + 1) >= 2) ach(S, id, 'kingofkings');   // король взял двух королей
       const mvEv = { type: 'move', id, piece: pc.id, kind: pc.kind, from, to: [a.x, a.y], cap: cap ? cap.info : null, dir: pc.dir };
       ev.splice(ev.length - (cap ? cap.events : 0), 0, mvEv);
       if (wolf) { ev.push({ type: 'monster_move', monster: wolf.id, kind: 'wolf', from: [a.x, a.y], to: from, swap: true, state: 'guard' }); wolf.x = from[0]; wolf.y = from[1]; wolfMine(S, wolf, ev); }

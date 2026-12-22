@@ -12,5 +12,6 @@ export const ACH = [
   { key: 'aaheli', name: 'Зенитный воин', text: 'Сбить патрульный вертолёт с помощью ПВО', ic: '🚁' },
   { key: 'miner', name: 'Минёр', text: 'Взорвать вражескую фигуру миной', ic: '💣' },
   { key: 'evac', name: 'Эвакуация', text: 'Пройти «Зомби вместе»', ic: '🚁' },
+  { key: 'kingofkings', name: 'Король королей', text: 'Своим королём взять двух и более королей за одну партию', ic: '👑' },
 ];
 export const ACH_KEYS = new Set(ACH.map(a => a.key));

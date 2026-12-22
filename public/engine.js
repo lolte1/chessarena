@@ -398,6 +398,34 @@ function pawnPieceMoves(S, pc, see) {
 /** Куда «смотрит» пешка после хода (dx, dy). Диагональное взятие до первого хода задаёт направление по вертикали. */
 function pawnDirAfter(dx, dy) { if (dy !== 0) return dy < 0 ? 0 : 2; return dx > 0 ? 1 : 3; }
 /** Вилка конём: бьёт короля соперника и его ладью/слона/ферзя, а взять коня этот соперник не может. Возвращает id соперника. */
+/** Достижение: копится в S.achQ, сервер забирает и записывает в профиль. Одно и то же — один раз за партию. */
+function ach(S, id, key) {
+  if (id == null) return;
+  const g = (S.achGot ||= {}), k = id + ':' + key; if (g[k]) return;
+  g[k] = 1; (S.achQ ||= []).push({ id, key });
+}
+/** Достижения, которые видно по состоянию партии. Вызывается после каждого действия. */
+function achScan(S) {
+  for (const p of S.players) {
+    if (!p.alive) continue;
+    if (p.blocks >= 300) ach(S, p.id, 'tycoon');
+    if (pawnsOf(S, p.id).length >= 10) ach(S, p.id, 'farmer');
+    if ((p.stats.built || 0) >= 15) ach(S, p.id, 'foreman');
+    if ((p.kills || 0) >= 3) ach(S, p.id, 'serial');
+    if ((p.stats.shot || 0) >= 3) ach(S, p.id, 'dome');
+    if ((p.stats.nests || 0) >= 3) ach(S, p.id, 'nests');
+  }
+  if (!S.over) return;
+  if (S.together) {
+    if (S.winTeam === 0) for (const p of S.players) { ach(S, p.id, 'evac'); if (S.fort && S.fort.hp >= S.fort.max && !S.fortHit) ach(S, p.id, 'fortress'); }
+    return;
+  }
+  const winners = S.players.filter(p => S.teams ? S.winTeam != null && p.team === S.winTeam : S.winner === p.id);
+  for (const p of winners) {
+    if (S.players.length >= 2 && !(p.stats.captures || 0)) ach(S, p.id, 'pacifist');
+    if (p.alive && piecesOf(S, p.id).length === 1 && kingOf(S, p.id)) ach(S, p.id, 'lasthero');
+  }
+}
 export function knightFork(S, pc) {
   if (pc.kind !== 1) return null;
   const att = legalMoves(S, pc).filter(m => m[2]).map(([x, y]) => pieceAt(S, x, y)).filter(Boolean);
@@ -501,7 +529,8 @@ export function canBuild(S, pid) {
 }
 
 // ---------- ход ----------
-export function act(S, id, a) {
+export function act(S, id, a) { const r = act0(S, id, a); if (r.ok) achScan(S); return r; }
+function act0(S, id, a) {
   S._fallen = [];
   if (S.over) return { ok: false, err: 'Партия окончена' };
   const p = current(S);
@@ -557,12 +586,13 @@ export function act(S, id, a) {
       const wolf = !m[2] && pc.kind === 0 ? (S.monsters || []).find(o => o.kind === 'wolf' && o.owner === id && o.x === a.x && o.y === a.y) : null;
       pc.x = a.x; pc.y = a.y;
       const killedZ = S.together && cap && cap.info && cap.info.what === 'zombie' && !S.monsters.some(m => m.id === cap.info.id);
+      if (cap && cap.info && cap.info.what === 'piece' && grassAt(S, from[0], from[1])) ach(S, id, 'partisan');
       const mvEv = { type: 'move', id, piece: pc.id, kind: pc.kind, from, to: [a.x, a.y], cap: cap ? cap.info : null, dir: pc.dir };
       ev.splice(ev.length - (cap ? cap.events : 0), 0, mvEv);
       if (wolf) { ev.push({ type: 'monster_move', monster: wolf.id, kind: 'wolf', from: [a.x, a.y], to: from, swap: true, state: 'guard' }); wolf.x = from[0]; wolf.y = from[1]; wolfMine(S, wolf, ev); }
       // «сакрифайс»: ладья/ферзь взяли фигуру слабее и встали под удар фигуры слабее себя — бриллиантовый ход
       if ((pc.kind === 3 || pc.kind === 4) && cap && cap.info.what === 'piece' && VALUE[cap.info.kind] < VALUE[pc.kind]
-        && S.pieces.some(q => hostile(S, q.owner, id) && VALUE[q.kind] < VALUE[pc.kind] && legalMoves(S, q).some(([x, y, c]) => c && x === a.x && y === a.y))) { mvEv.brilliant = true; brilliant = true; p.stats.brill = (p.stats.brill || 0) + 1; }
+        && S.pieces.some(q => hostile(S, q.owner, id) && VALUE[q.kind] < VALUE[pc.kind] && legalMoves(S, q).some(([x, y, c]) => c && x === a.x && y === a.y))) { mvEv.brilliant = true; brilliant = true; p.stats.brill = (p.stats.brill || 0) + 1; ach(S, id, 'brilliant'); }
       // судно везёт фигуру: по воде — вместе с ней; сошла на берег — судно остаётся у берега
       if (carrier) {
         let to = null;
@@ -580,10 +610,12 @@ export function act(S, id, a) {
       if (killedZ && S.pieces.includes(pc)) vetKill(S, pc, ev);
       san = `${PIECE_SAN[pc.kind]} ${cap ? '× ' : ''}${sq(a.x, a.y, n)}${brilliant ? ' !!' : ''}`; sqs = [from, [a.x, a.y]];
       if (cap && cap.info.what === 'piece' && cap.info.kind === 0) san += ' ✝';
-      pc.brilliant = false;
+      pc.brilliant = brilliant;   // жертва тоже остаётся бриллиантовой до следующего хода фигуры
       if (!S.over && pc.kind === 1) {
         const victim = knightFork(S, pc);
-        if (victim) { pc.brilliant = true; san += ' !!'; p.stats.brill = (p.stats.brill || 0) + 1; ev.push({ type: 'brilliant', id, piece: pc.id, x: pc.x, y: pc.y, victim }); }
+        if (victim) { pc.brilliant = true; san += ' !!'; p.stats.brill = (p.stats.brill || 0) + 1; ev.push({ type: 'brilliant', id, piece: pc.id, x: pc.x, y: pc.y, victim }); ach(S, id, 'brilliant'); }
+        const kings = new Set(legalMoves(S, pc).filter(m => m[2]).map(([x, y]) => pieceAt(S, x, y)).filter(o => o && o.kind === 0 && hostile(S, o.owner, id)).map(o => o.owner));
+        if (kings.size >= 2) ach(S, id, 'germanfork');
       }
       checkWin(S, ev);
       break;
@@ -871,6 +903,7 @@ function capture(S, x, y, by, ev, fromMove) {
   if (bt) {
     S.boats = S.boats.filter(o => o !== bt);
     const reward = by && !ally(S, by.id, bt.owner) ? Math.floor(S.cfg.boatCost / 2) : 0;
+    if (by && !ally(S, by.id, bt.owner)) ach(S, by.id, 'pirate');
     if (reward) { by.blocks += reward; by.stats.earned += reward; }
     info = { what: 'boat', id: bt.id, owner: bt.owner, x, y, reward, by: by ? by.id : null, blocks: by ? by.blocks : 0 };
     ev.push({ type: 'captured', ...info });
@@ -906,6 +939,7 @@ function capture(S, x, y, by, ev, fromMove) {
     let reward = pc.kind === 0 ? (bag ? victim.blocks : Math.floor(victim.blocks * S.cfg.kingLootShare)) : Math.floor(S.cfg.buy[pc.kind] / 2);
     if (pc.kind === 0 && (by || bag)) victim.blocks -= reward;
     if (by) { by.blocks += reward; by.stats.earned += reward; by.stats.captures++; } else reward = 0;
+    if (by && !ally(S, by.id, pc.owner)) { if (!S.firstBlood) { S.firstBlood = 1; ach(S, by.id, 'firstblood'); } if (pc.kind === 0) ach(S, by.id, 'regicide'); }
     info = { what: 'piece', id: pc.id, kind: pc.kind, owner: pc.owner, x, y, reward, by: by ? by.id : null, blocks: by ? by.blocks : 0 };
     ev.push({ type: 'captured', ...info });
     if (pc.kind === 0) kingDown(S, victim, by, ev, 'captured');
@@ -1091,7 +1125,7 @@ function paraRound(S, ev) {
       if (o && !hostile(S, o.owner, p.id)) {   // своя фигура на месте — ищем соседнюю свободную
         const alt = [[0, 0], ...DIR8].map(([dx, dy]) => [x + dx, y + dy]).find(([cx, cy]) => cellOn(S, cx, cy) && !isWater(S, cx, cy) && !pieceAt(S, cx, cy) && !wallAt(S, cx, cy) && !structAt(S, cx, cy));
         if (!alt) continue; [x, y] = alt;
-      } else if (o) capture(S, x, y, null, ev, false);   // враг раздавлен
+      } else if (o) { capture(S, x, y, null, ev, false); ach(S, p.id, 'para'); }   // враг раздавлен
       if (!cellOn(S, x, y) || pieceAt(S, x, y)) continue;
       for (let g = 0; g < 4 && (wallAt(S, x, y) || structAt(S, x, y) || pawnAt(S, x, y)); g++) capture(S, x, y, null, ev, false);
       const np = { id: S.nid++, owner: p.id, kind, x, y }; S.pieces.push(np); landed.push({ ...np });
@@ -1226,7 +1260,7 @@ function openCrate(S, x, y, ev) {
   if (d.chinook) {   // ящик Чинука: 2 фигуры и 2 карты
     const cfg = S.cfg, got = [], kinds = []; let extra = 0;
     for (let i = 0; i < 2; i++) {
-      const kind = (r => r < 0.45 ? 1 : r < 0.80 ? 2 : r < 0.97 ? 3 : 4)(rand(S)); kinds.push(kind);
+      const kind = (r => r < 0.45 ? 1 : r < 0.80 ? 2 : r < 0.97 ? 3 : 4)(rand(S)); kinds.push(kind); if (kind === 4) ach(S, p.id, 'ludoman');
       const spots = DIR8.map(([dx, dy]) => [x + dx, y + dy]).filter(([cx, cy]) => empty(S, cx, cy, p.id) && !crateAt(S, cx, cy));
       if (p.king && piecesOf(S, p.id).length < cfg.maxPieces && spots.length) { const [cx, cy] = spots[Math.floor(rand(S) * spots.length)]; const np = { id: S.nid++, owner: p.id, kind, x: cx, y: cy }; S.pieces.push(np); got.push({ ...np }); }
       else { extra += cfg.buy[kind]; got.push(null); }
@@ -1240,6 +1274,7 @@ function openCrate(S, x, y, ev) {
   }
   if (S.together) { S.parts = (S.parts || 0) + 2; ev.push({ type: 'loot_pick', id: p.id, x, y, n: 2, parts: S.parts, crate: true }); }
   const cfg = S.cfg, kind = (r => r < 0.45 ? 1 : r < 0.80 ? 2 : r < 0.97 ? 3 : 4)(rand(S));   // конь / слон / ладья / ферзь (редко)
+  if (kind === 4) ach(S, p.id, 'ludoman');
   const coins = d.half ? Math.ceil(cfg.dropCoins / 2) : cfg.dropCoins, givePiece = !d.half || rand(S) < 0.5;
   p.blocks += coins; p.stats.earned += coins;
   let np = null, extra = 0;
@@ -1533,6 +1568,7 @@ function coopCard(S, p, key, x, y, ev) {
       const pool = zs().filter(z => !isBoss(z)), cnt = Math.ceil(pool.length / 2);
       ev.push({ type: 'snap', id, pieces: [] });
       for (let i = 0; i < cnt; i++) { const [z] = pool.splice(Math.floor(rand(S) * pool.length), 1); S.monsters = S.monsters.filter(o => o !== z); ev.push({ type: 'zombie_dead', monster: z.id, mkind: 'zombie', zt: z.zt, x: z.x, y: z.y, by: null }); }
+      if (cnt >= 5) ach(S, id, 'thanos');
       break;
     }
     case 'timestop': ev.push({ type: 'timestop', id }); ev.push({ type: 'zombie_stun', ids: freeze(zs(), 2) }); break;
@@ -1566,6 +1602,7 @@ function coopCard(S, p, key, x, y, ev) {
     case 'pacman': {
       const n = S.size, ltr = x >= n / 2, eaten = zs().filter(z => z.y === y).sort((a, b) => ltr ? a.x - b.x : b.x - a.x);
       ev.push({ type: 'pacman', id, y, ltr, eaten: eaten.map(z => [z.x, y, 'zombie']), stop: null });
+      if (eaten.length >= 5) ach(S, id, 'pacman');
       for (const z of eaten) kill(z);
       break;
     }
@@ -1575,7 +1612,8 @@ function coopCard(S, p, key, x, y, ev) {
   return true;
 }
 /** Сыграть карту: a = { idx, x, y, x2, y2 }. Ход не тратится, не больше cardsPerTurn за ход. */
-export function playCard(S, id, a) {
+export function playCard(S, id, a) { const r = playCard0(S, id, a); if (r.ok) achScan(S); return r; }
+function playCard0(S, id, a) {
   const p = player(S, id), ev = [];
   if (!p || !p.alive) return { ok: false, err: 'Ты не в игре' };
   if (S.over || current(S).id !== id) return { ok: false, err: 'Карты играют только в свой ход' };
@@ -1676,6 +1714,7 @@ export function playCard(S, id, a) {
         if (site && !(site.owner && ally(S, site.owner, id))) eaten.push([X, y, 'site', site.id]);
       }
       ev.push({ type: 'pacman', id, y, ltr, eaten, stop });
+      if (eaten.filter(e => e[2] === 'piece').length >= 3) ach(S, id, 'pacman');
       for (const [X, Y, what, oid] of eaten) {
         if (what === 'crate') { S.drops = S.drops.filter(o => o.id !== oid); ev.push({ type: 'crate_lost', crate: oid, x: X, y: Y }); continue; }
         if (what === 'site') {
@@ -1726,6 +1765,7 @@ export function playCard(S, id, a) {
       for (let i = 0; i < cnt; i++) { const j = Math.floor(rand(S) * pool.length); gone.push(pool.splice(j, 1)[0]); }
       ev.push({ type: 'snap', id, pieces: gone.map(o => ({ id: o.id, x: o.x, y: o.y, owner: o.owner, kind: o.kind })) });
       for (const o of gone) { S.pieces = S.pieces.filter(q => q !== o); const pl = player(S, o.owner); if (pl) pl.stats.lost++; }
+      if (gone.length >= 5) ach(S, id, 'thanos');
       break;
     }
   }
@@ -2252,6 +2292,7 @@ function hurtZ(S, z, dmg, by, ev, fromMove, split = fromMove) {
   if ((z.hp || 1) > dmg) { z.hp -= dmg; ev.push({ type: 'zombie_hit', monster: z.id, x: z.x, y: z.y, hp: z.hp }); return false; }
   S.monsters = S.monsters.filter(o => o !== z);
   const reward = by ? zReward(S, z) : 0; if (reward) { by.blocks += reward; by.stats.earned += reward; }
+  if (by && z.zt === 'nest') by.stats.nests = (by.stats.nests || 0) + 1;
   ev.push({ type: 'zombie_dead', monster: z.id, mkind: z.kind, zt: z.zt, x: z.x, y: z.y, by: by ? by.id : null, reward, blocks: by ? by.blocks : 0 });
   if (S.together) dropLoot(S, z, ev);
   if (z.zt === 'boom') { if (fromMove) S._zboom = [z.x, z.y]; else zombieBoom(S, z.x, z.y, ev); }   // взятый фигурой рвётся, когда она уже на клетке
@@ -2282,10 +2323,11 @@ function vetKill(S, pc, ev) {
   pc.zk = (pc.zk || 0) + 1;
   const cfg = S.cfg;
   if (pc.zk === cfg.vetStar && !pc.star) { pc.star = 1; pc.armor = 1; ev.push({ type: 'veteran', piece: pc.id, x: pc.x, y: pc.y, owner: pc.owner }); }
-  if (pc.zk % cfg.vetPromote === 0 && PROMOTE[pc.kind] != null) { const from = pc.kind; pc.kind = PROMOTE[pc.kind]; ev.push({ type: 'promote', piece: pc.id, x: pc.x, y: pc.y, from, to: pc.kind, owner: pc.owner }); }
+  if (pc.zk % cfg.vetPromote === 0 && PROMOTE[pc.kind] != null) { const from = pc.kind; pc.kind = PROMOTE[pc.kind]; if (pc.kind === 3) ach(S, pc.owner, 'general'); ev.push({ type: 'promote', piece: pc.id, x: pc.x, y: pc.y, from, to: pc.kind, owner: pc.owner }); }
 }
 function hitFort(S, dmg, ev) {
   if (!S.fort || S.fort.hp <= 0) return;
+  S.fortHit = true;
   S.fort.hp = Math.max(0, S.fort.hp - dmg);
   ev.push({ type: 'fort_hit', x: S.fort.x, y: S.fort.y, hp: S.fort.hp, dmg });
 }
@@ -2535,7 +2577,9 @@ function carAct(S, p, a, ev) {
       const owner = player(S, id);
       const mow = c.car === 'combine' ? path.flatMap(([x, y]) => [[x, y], [x - dy, y + dx], [x + dy, y - dx]]) : [];
       ev.push({ type: 'drive', id, st: c.id, from, to: [a.x, a.y], dir: c.dir, fuel: c.fuel, mow });
-      for (const [x, y] of mow) { const z = monsterAt(S, x, y); if (z && z.kind === 'zombie') hurtZ(S, z, isBoss(z) ? 4 : z.hp || 1, owner, ev, false, false); }
+      let mowed = 0;
+      for (const [x, y] of mow) { const z = monsterAt(S, x, y); if (z && z.kind === 'zombie' && hurtZ(S, z, isBoss(z) ? 4 : z.hp || 1, owner, ev, false, false)) mowed++; }
+      if (mowed >= 5) ach(S, id, 'reaper');
       c.x = a.x; c.y = a.y;
       for (const [x, y] of c.car === 'pickup' ? path : [[a.x, a.y]]) {
         const l = (S.loot || []).find(o => o.x === x && o.y === y);
@@ -3001,6 +3045,9 @@ function resolveStrike(S, st, ev) {
     return { to, hit: false, aa: pick.g.o.id, aaOwner: pick.g.o.owner, aaPos: [pick.g.o.x, pick.g.o.y], at: [+pick.pt[0].toFixed(2), +pick.pt[1].toFixed(2)], t: +pick.pt[2].toFixed(3), crash };
   });
   ev.push({ type: 'strike', id: st.owner, strike: st.id, from: st.from, x: st.x, y: st.y, missiles, rolls });
+  const inArea = pc => pc && area0.some(([x, y]) => x === pc.x && y === pc.y);
+  const brave = S.players.filter(q => q.alive && !ally(S, q.id, st.owner) && inArea(kingOf(S, q.id)) && !guns.some(g => ally(S, g.o.owner, q.id)));
+  const evAt = ev.length;
   for (const m of missiles) if (!m.hit && m.crash && grassAt(S, m.crash[0], m.crash[1])) burnGrass(S, m.crash[0], m.crash[1], ev);   // обломки сбитой ракеты поджигают куст (фигуры целы)
   const until = S.round + cfg.scorchRounds;
   const burn = (x, y) => { if (!S.cells[y * S.size + x]) return; S.scorch = (S.scorch || []).filter(o => o.x !== x || o.y !== y); S.scorch.push({ x, y, until }); crater(S, x, y); };
@@ -3013,6 +3060,8 @@ function resolveStrike(S, st, ev) {
     hitCell(S, st, x, y, owner && owner.alive ? owner : null, ev);
   }
   const lines = missiles.filter(m => m.hit).length;
+  if (lines) for (const q of brave) if (q.alive && kingOf(S, q.id)) ach(S, q.id, 'ukraine');
+  if (ev.slice(evAt).filter(e => e.type === 'captured' && e.what === 'piece' && !ally(S, e.owner, st.owner)).length >= 3) ach(S, st.owner, 'rain');
   S.log.push({ round: S.round, id: st.owner, san: `💥 ${sq(st.x, st.y, S.size)} · ${lines}/${missiles.length}`, kind: 'strike', sqs: [[st.x, st.y]] });
 }
 
@@ -3088,7 +3137,7 @@ export function teamVision(S, pid) {
  * Выбывшим и зрителям (pid не живой игрок) показывается всё. Состояние ГСЧ никому не уходит.
  */
 export function viewFor(S, pid) {
-  const v = { ...S }; if (S.together) v.zplans = zombiePlans(S); v.scans = (S.scans || []).filter(sc => pid && ally(S, sc.owner, pid)); delete v.rng; delete v.mem; delete v._fallen; delete v.grassSet; delete v._chk; delete v._seeing; delete v._passHidden;
+  const v = { ...S }; if (S.together) v.zplans = zombiePlans(S); v.scans = (S.scans || []).filter(sc => pid && ally(S, sc.owner, pid)); delete v.rng; delete v.mem; delete v.achQ; delete v.achGot; delete v._fallen; delete v.grassSet; delete v._chk; delete v._seeing; delete v._passHidden;
   const me = pid && player(S, pid);
   v.players = S.players.map(q => q.id === pid ? q : { ...q, cards: [], cardCount: (q.cards || []).length });
   if (me && me.alive) v.bananas = (S.bananas || []).filter(b => ally(S, b.owner, pid));

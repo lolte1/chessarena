@@ -1,3 +1,4 @@
+import { ACH } from './achievements.js';
 import { zombieSVG } from './zombies.js';
 import * as E from './engine.js';
 import { pieceSVG, pieceURL, loadPieces, badgeSVG, ICON, PIECE_KEYS, BADGES } from './pieces.js';
@@ -150,6 +151,7 @@ function onMsg(m) {
     if (m.t === 'start' || m.t === 'lobby') stopReplay(); else { RP.held.push(m); return; }
   }
   switch (m.t) {
+    case 'ach': achToast(m.key); break;
     case 'replay': startReplay(m); break;
     case 'welcome': me = m.you; break;
     case 'room': room = m; playTrack(m.phase === 'game' && m.music ? m.music.url : null); topPanel(m.phase === 'lobby'); lobbyStory(m.phase === 'lobby'); if (room.phase === 'lobby') { menuMusic(true); if (!S) showLobbyBanner(); } renderPanel(); renderCards(); renderPlayersTab(); break;
@@ -789,8 +791,9 @@ function renderHl() {
   const add = (x, y, cls) => { const d = document.createElement('div'); d.className = 'hl ' + cls; d.style.transform = T(x, y); L.appendChild(d); return d; };
   const last = S && S.log.length ? S.log.filter(l => l.kind !== 'kill').slice(-1)[0] : null;
   lastSqs = last ? last.sqs : [];
-  for (const [x, y] of lastSqs) add(x, y, 'last');
-  if (S) for (const o of S.pieces) if (o.brilliant) add(o.x, o.y, 'brill');
+  const lastBrill = !!last && /!!/.test(last.san);
+  for (const [x, y] of lastSqs) add(x, y, lastBrill ? 'brill' : 'last');
+  if (S) for (const o of S.pieces) if (o.brilliant && !(lastBrill && lastSqs.some(([x, y]) => x === o.x && y === o.y))) add(o.x, o.y, 'brill');
   if (S) for (const st of S.strikes || []) for (const [x, y] of E.strikeArea(S, st.x, st.y, st.mortar)) add(x, y, 'strike' + (x === st.x && y === st.y ? ' tgt' : '') + (st.owner === me ? ' own' : ''));
   if (S && !S.over) for (const k of E.kingsInCheck(S)) add(k.x, k.y, 'check');
   const sp = selObj();
@@ -1667,6 +1670,7 @@ const FX = {
   },
   brilliant(e) {
     const o = pcs.get(e.piece);
+    brillLast(); { const pc = S.pieces.find(q => q.id === e.piece); if (pc) pc.brilliant = true; }
     play('pawn-max');
     if (o) {
       let bd = o.el.querySelector('.badge');
@@ -2724,7 +2728,10 @@ function caseOpenRun(e, done) {
     setTimeout(() => ov.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 300, fill: 'forwards' }).finished.then(() => ov.remove()), 900);
   }).catch(() => { ov.remove(); done(); });
 }
+const brillLast = () => document.querySelectorAll('#layerHl .hl.last').forEach(d => { d.classList.remove('last'); d.classList.add('brill'); });
 function brilliantFx(e) {
+  brillLast();
+  { const o = pcs.get(e.piece); if (o) { let bd = o.el.querySelector('.badge'); if (!bd) { bd = document.createElement('div'); bd.className = 'badge'; bd.innerHTML = badgeSVG(4); o.el.appendChild(bd); } bd.animate([{ transform: 'scale(0) rotate(-140deg)' }, { transform: 'scale(1.7) rotate(12deg)', offset: 0.6 }, { transform: 'none' }], { duration: 450, easing: 'ease-out' }); } const pc = S.pieces.find(q => q.id === e.piece); if (pc) pc.brilliant = true; }
   play(e.kind === 4 ? 'sacrifice-queen' : 'sacrifice-rook', 1);
   const [x, y] = e.to, d = document.createElement('div'); d.className = 'brillfx'; d.innerHTML = '<b>!!</b>';
   d.style.transform = T(x, y); d.style.width = d.style.height = s + 'px'; d.style.fontSize = s * 0.3 + 'px'; $('layerFloat').appendChild(d);
@@ -4212,6 +4219,29 @@ function openLogin(tab = 'login') {
     setSession(r.token, r.profile); localStorage.setItem('ca.name', r.profile.name); closeModal(); toast(`Привет, ${r.profile.name}!`);
   };
 }
+// ---------- достижения ----------
+const MEDALS = {};   // ключ → файл картинки, если медаль уже нарисована
+fetch('/api/medals').then(r => r.json()).then(l => { for (const f of l) MEDALS[f.replace(/\.\w+$/, '')] = '/medals/' + f; }).catch(() => {});
+const medalHTML = (a, cls = '') => `<div class="medal ${cls} ${MEDALS[a.key] ? 'img' : ''}">${MEDALS[a.key] ? `<img src="${MEDALS[a.key]}" alt="">` : `<span class="ph">${a.ic}</span>`}</div>`;
+function achToast(key) {
+  const a = ACH.find(q => q.key === key); if (!a) return;
+  let box = $('achBox'); if (!box) { box = document.createElement('div'); box.id = 'achBox'; document.body.appendChild(box); }
+  const el = document.createElement('div'); el.className = 'achpop';
+  el.innerHTML = `${medalHTML(a)}<div><small>Достижение получено!</small><b>${esc(a.name)}</b><span>${esc(a.text)}</span></div>`;
+  box.appendChild(el);
+  play('achievement', 0.9);
+  el.animate([{ transform: 'translateY(120%)', opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: 450, easing: 'cubic-bezier(.2,.8,.2,1)' });
+  setTimeout(() => el.animate([{ transform: 'none', opacity: 1 }, { transform: 'translateY(120%)', opacity: 0 }], { duration: 450, easing: 'ease-in' }).finished.then(() => el.remove()), 5500);
+  if (PROF.me && PROF.me.stats) PROF.me.stats.ach = { ...(PROF.me.stats.ach || {}), [key]: Date.now() };
+}
+function openAch(p) {
+  const got = (p.stats && p.stats.ach) || {}, n = ACH.filter(a => got[a.key]).length;
+  const list = [...ACH].sort((a, b) => (got[b.key] ? 1 : 0) - (got[a.key] ? 1 : 0) || (got[a.key] || 0) - (got[b.key] || 0));
+  modal(`<div class="mhead"><h2>Достижения</h2><p>${esc(p.name)} · ${n} из ${ACH.length}</p><div class="achbar"><i style="width:${n / ACH.length * 100}%"></i></div></div>
+    <div class="mbody achlist">${list.map(a => `<div class="achrow ${got[a.key] ? 'got' : 'lock'}">${medalHTML(a)}<div><b>${esc(a.name)}</b><span>${esc(a.text)}</span></div><small>${got[a.key] ? new Date(got[a.key]).toLocaleDateString('ru-RU') : '🔒'}</small></div>`).join('')}</div>
+    <div class="mfoot"><button class="btn gray" id="achBack">Назад</button></div>`);
+  $('achBack').onclick = () => openProfile(p.id);
+}
 const STAT_ROWS = ['games', 'wins', 'podiums', 'captures', 'kingKills', 'lost', 'earned', 'bought', 'built', 'cards', 'launched', 'brill', 'mvp', 'rounds'];
 async function openProfile(id) {
   const r = id === PROF.me?.id ? { profile: (await papi('me')).profile } : await papi('user/' + id);
@@ -4221,9 +4251,11 @@ async function openProfile(id) {
   modal(`<div class="mhead prof"><div class="pbig">${avatarHTML(p, 'pavb')}</div><h2>${esc(p.name)}</h2><p>${st.games ? `${st.wins} ${ru(st.wins, 'победа', 'победы', 'побед')} из ${st.games} · ${wr}%` : 'Ещё нет сыгранных партий'}</p></div>
     <div class="mbody"><div class="pstats">${STAT_ROWS.map(k => `<div title="${STAT_META[k][2]}">${STAT_META[k][0]()}<b>${st[k] || 0}</b><span>${STAT_META[k][1]}</span></div>`).join('')}</div>
     <p class="stnote">Считаются партии без ботов и без админ-панели.</p>
+    <button class="btn green achbtn" id="pfAch">🏅 Достижения · ${ACH.filter(a => st.ach && st.ach[a.key]).length}/${ACH.length}</button>
     ${mine ? `<div class="pedit"><label class="btn gray sm">Сменить аватар<input type="file" id="pfAv" accept="image/*" hidden></label>${p.avatar ? '<button class="btn gray sm" id="pfAvDel">Убрать аватар</button>' : ''}<button class="btn gray sm" id="pfOut">Выйти</button></div>` : ''}</div>
     <div class="mfoot"><button class="btn gray" id="pfClose">Закрыть</button></div>`);
   $('pfClose').onclick = closeModal;
+  $('pfAch').onclick = () => openAch(p);
   if (!mine) return;
   $('pfOut').onclick = async () => { await papi('logout', {}); setSession(null, null); closeModal(); toast('Ты вышел из профиля'); };
   if ($('pfAvDel')) $('pfAvDel').onclick = async () => { const r2 = await papi('update', { avatar: null }); if (r2.profile) { setSession(PROF.token, r2.profile); openProfile(p.id); } };
@@ -4313,7 +4345,7 @@ function renderRules() {
 
 // ======================= ВЕРСИЯ =======================
 // Меняй при каждом обновлении: номер и три слова о главном.
-const VERSION = { n: 73, note: 'орда: гнёзда без глаз' };
+const VERSION = { n: 74, note: 'достижения; бриллиант не пропадает' };
 $('ver').textContent = `version ${VERSION.n}: ${VERSION.note}`;
 
 // ======================= СТАРТ =======================
@@ -4322,4 +4354,4 @@ initProfile();
 fillIcons(document.body);
 Promise.all([loadPieces(), initSound()]).then(() => { initHome(); renderRules(); route(); });
 requestAnimationFrame(fxLoop);
-window.__ca = { send: o => send(o), animateEvents: ev => animateEvents(ev), canAct: () => canAct(), S: () => S, E, act: a => sendAct(a), me: () => me };   // для отладки из консоли
+window.__ca = { achToast, openAch, send: o => send(o), animateEvents: ev => animateEvents(ev), canAct: () => canAct(), S: () => S, E, act: a => sendAct(a), me: () => me };   // для отладки из консоли

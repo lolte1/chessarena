@@ -104,8 +104,23 @@ export async function updateProfile(token, f) {
   return { profile: pub({ ...p, ...up }) };
 }
 export async function top(n = 10) { return (await store.top(n)).map(pub); }
+// Записи в профиль идут по очереди: итоги партии и достижения не затирают друг друга.
+let chain = Promise.resolve();
+const serial = fn => { const r = chain.then(fn, fn); chain = r.catch(() => {}); return r; };
+/** Открыть достижение. true — открыто впервые. Хранится в stats.ach = { ключ: время }. */
+export function unlockAch(pid, key) {
+  return serial(async () => {
+    const p = await store.byId(String(pid)); if (!p) return false;
+    const s = { ...emptyStats(), ...p.stats }; s.ach = { ...(s.ach || {}) };
+    if (s.ach[key]) return false;
+    s.ach[key] = Date.now();
+    await store.update(p.id, { stats: s });
+    return true;
+  });
+}
 /** Итоги партии: [{ pid, win, place, stats, mvp, kingKills, rounds }] */
-export async function recordGame(list) {
+export function recordGame(list) { return serial(() => recordGame0(list)); }
+async function recordGame0(list) {
   for (const r of list) {
     const p = await store.byId(r.pid); if (!p) continue;
     const s = { ...emptyStats(), ...p.stats };

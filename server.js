@@ -1,4 +1,5 @@
 // Сервер «Шахматной арены»: статика + WebSocket-комнаты. Запуск: node server.js
+import { ACH_KEYS } from './public/achievements.js';
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -47,7 +48,18 @@ class Room {
   /** Команда для нового игрока — та, где меньше народу. */
   smallTeam() { const c = [0, 0]; for (const m of this.players()) c[m.team | 0]++; return c[0] <= c[1] ? 0 : 1; }
   /** Рассылка состояния: каждый получает свою версию (в тумане войны — без невидимого). */
+  /** Достижения из партии: записать в профиль и показать игроку. В партиях с админкой не выдаются. */
+  drainAch() {
+    const q = this.S && this.S.achQ; if (!q || !q.length) return;
+    this.S.achQ = [];
+    if (this.adminUsed) return;
+    for (const { id, key } of q) {
+      const m = this.members.get(id); if (!m || m.bot || !m.pid || !ACH_KEYS.has(key)) continue;
+      DB.unlockAch(m.pid, key).then(ok => { if (ok) this.send(m, { t: 'ach', key }); }).catch(e => console.error('ach', e.message));
+    }
+  }
   emit(type, extra = {}, events = null) {
+    this.drainAch();
     this.record(type, events);
     for (const m of this.members.values()) {
       if (!m.ws || m.ws.readyState !== 1) continue;
@@ -480,6 +492,11 @@ class Room {
     if (list.length) DB.recordGame(list).catch(e => console.error('stats', e.message));
   }
   finish(ms) {
+    if (this.S && !this.S.together) for (const p of this.S.players) {   // «На волоске»: победа, когда на часах меньше 10 секунд
+      const win = this.S.teams ? (this.S.winTeam != null && p.team === this.S.winTeam) : this.S.winner === p.id;
+      if (win && this.clocks && this.clocks[p.id] != null && this.clocks[p.id] < 10000) (this.S.achQ ||= []).push({ id: p.id, key: 'clutch' });
+    }
+    this.drainAch();
     this.stopClock(); this.clearPause();
     this.phase = 'over'; this.clearMusic();
     if (this.replay) this.replay.log = this.S.log;
@@ -506,6 +523,10 @@ const server = http.createServer((req, res) => {
   if (url.pathname.startsWith('/api/p/')) return profileApi(req, res, url);
   if (url.pathname.startsWith('/api/music/')) return musicApi(req, res, url);
   if (url.pathname === '/api/new') { const code = newCode(); rooms.set(code, new Room(code)); return json(res, { code }); }
+  if (url.pathname === '/api/medals') {   // какие медали уже нарисованы: public/medals/<ключ>.png
+    let list = []; try { list = fs.readdirSync(path.join(PUB, 'medals')).filter(f => /\.(png|webp|jpg)$/i.test(f)); } catch { /* */ }
+    return json(res, list);
+  }
   if (url.pathname === '/api/sounds') {
     let list = []; try { list = fs.readdirSync(path.join(PUB, 'sounds')).filter(f => /\.(mp3|wav|ogg)$/i.test(f)); } catch { /* */ }
     try { list = list.concat(fs.readdirSync(path.join(PUB, 'sounds', 'cards')).filter(f => /\.(mp3|wav|ogg)$/i.test(f)).map(f => 'cards/' + f)); } catch { /* */ }

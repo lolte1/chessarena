@@ -14,20 +14,20 @@ say() { printf '\n\033[1;32m==> %s\033[0m\n' "$*"; }
 export DEBIAN_FRONTEND=noninteractive
 
 say "Пакеты системы"
-apt-get update -qq
-apt-get install -y -qq curl git ca-certificates gnupg debian-keyring debian-archive-keyring apt-transport-https >/dev/null
+apt-get -o DPkg::Lock::Timeout=600 update -qq
+apt-get -o DPkg::Lock::Timeout=600 install -y -qq curl git ca-certificates gnupg debian-keyring debian-archive-keyring apt-transport-https >/dev/null
 
 if ! command -v node >/dev/null || [ "$(node -p 'process.versions.node.split(".")[0]')" -lt 22 ]; then
   say "Node.js 22"
   curl -fsSL https://deb.nodesource.com/setup_22.x | bash - >/dev/null
-  apt-get install -y -qq nodejs >/dev/null
+  apt-get -o DPkg::Lock::Timeout=600 install -y -qq nodejs >/dev/null
 fi
 
 if ! command -v caddy >/dev/null; then
   say "Caddy (HTTPS)"
   curl -1sLf https://dl.cloudsmith.io/public/caddy/stable/gpg.key | gpg --dearmor --yes -o /usr/share/keyrings/caddy-stable-archive-keyring.gpg
   curl -1sLf https://dl.cloudsmith.io/public/caddy/stable/debian.deb.txt > /etc/apt/sources.list.d/caddy-stable.list
-  apt-get update -qq && apt-get install -y -qq caddy >/dev/null
+  apt-get -o DPkg::Lock::Timeout=600 update -qq && apt-get -o DPkg::Lock::Timeout=600 install -y -qq caddy >/dev/null
 fi
 
 id chessarena >/dev/null 2>&1 || useradd --system --home "$DIR" --shell /usr/sbin/nologin chessarena

@@ -408,9 +408,8 @@ function ach(S, id, key) {
 function achScan(S) {
   for (const p of S.players) {
     if (!p.alive) continue;
-    if (p.blocks >= 300) ach(S, p.id, 'tycoon');
+    if (p.blocks >= 300) ach(S, p.id, 'foreman');
     if (pawnsOf(S, p.id).length >= 10) ach(S, p.id, 'farmer');
-    if ((p.stats.built || 0) >= 15) ach(S, p.id, 'foreman');
     if ((p.kills || 0) >= 3) ach(S, p.id, 'serial');
     if ((p.stats.shot || 0) >= 3) ach(S, p.id, 'dome');
     if ((p.stats.nests || 0) >= 3) ach(S, p.id, 'nests');
@@ -2192,6 +2191,7 @@ function heliShoot(S, ev, h) {
   for (let k = 0; k < 4 && spots.length; k++) { const [x, y] = spots.splice(Math.floor(rand(S) * spots.length), 1)[0]; const d = { id: S.nid++, x, y, land: S.round, landed: true, half: true }; S.drops.push(d); crates.push({ ...d }); }
   if (S.cells[h.y * S.size + h.x] === 1) destroyAt(S, h.x, h.y, ev);
   ev.push({ type: 'heli_down', heli: h.id, x: h.x, y: h.y, by: aa.owner, crates });
+  for (const o of new Set(aas.map(g => g.owner))) ach(S, o, 'aaheli');   // все, чьи ПВО стреляли по вертолёту
   const pl = player(S, aa.owner); if (pl) pl.stats.shot++;
   S.log.push({ round: S.round, id: aa.owner, san: '🚁 вертолёт сбит', kind: 'chaos', sqs: [[h.x, h.y]] });
   afterKills(S, ev);
@@ -2906,6 +2906,7 @@ function tripMine(S, x, y, ev) {
   const victim = pieceAt(S, x, y) || pawnAt(S, x, y) || (S.structs || []).find(o => o !== m && o.x === x && o.y === y);
   if (!victim || ally(S, victim.owner, m.owner)) return false;
   S.structs = S.structs.filter(o => o !== m);
+  if (victim === pieceAt(S, x, y)) ach(S, m.owner, 'miner');
   ev.push({ type: 'mine_boom', id: m.owner, x, y, mine: m.id });
   const owner = player(S, m.owner);
   capture(S, x, y, owner && owner.alive ? owner : null, ev, false);

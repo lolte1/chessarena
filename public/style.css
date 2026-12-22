@@ -1390,3 +1390,6 @@ body.replaying #hand,body.replaying .shop,body.replaying #gameNav{opacity:.35;po
 .cmark.evacpad .pz{position:absolute;inset:-10%;width:120%;height:120%;opacity:.95}
 .chinook.evacch{z-index:96}
 .chinook.evacch{opacity:.8}
+.monster.z-nest .eye{display:none}
+.monster.z-nest .zb{animation:nestpulse 2.2s ease-in-out infinite alternate}
+@keyframes nestpulse{from{transform:scale(1)}to{transform:scale(1.06,.96)}}

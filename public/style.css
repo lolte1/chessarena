@@ -14,7 +14,11 @@ svg{display:block}
 #top{height:48px;display:flex;align-items:center;justify-content:space-between;padding:0 16px;background:var(--panel2)}
 .logo{display:flex;align-items:center;gap:8px;color:#fff;text-decoration:none;font-weight:700;font-size:19px}
 .logo b{color:var(--green);margin-left:4px}
-.logo-ic{width:28px;height:28px;border-radius:6px;background:var(--green)}
+.logo-ic{position:relative;width:46px;height:36px;flex:none}
+.logo-ic img{position:absolute;bottom:0;object-fit:contain;pointer-events:none;-webkit-user-drag:none}
+.logo-ic .lg-b{left:-2px;bottom:3px;width:28px;height:28px;opacity:.6;transform:rotate(-12deg);filter:drop-shadow(0 1px 1px rgba(0,0,0,.4))}
+.logo-ic .lg-c{right:-2px;bottom:3px;width:28px;height:28px;opacity:.6;transform:rotate(12deg);filter:drop-shadow(0 1px 1px rgba(0,0,0,.4))}
+.logo-ic .lg-a{left:50%;width:32px;height:32px;transform:translateX(-50%);filter:drop-shadow(0 2px 2px rgba(0,0,0,.55)) drop-shadow(0 0 6px rgba(129,182,76,.55))}
 .top-right{display:flex;align-items:center;gap:14px;color:var(--muted);font-size:13px}
 .ibtn{width:32px;height:32px;border:0;background:transparent;color:var(--muted);border-radius:6px;padding:5px}
 .ibtn:hover{background:#3a3835;color:#fff}

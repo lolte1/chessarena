@@ -21,7 +21,7 @@ for (let k = 0; k < N; k++) {
     for (const o of [...S.pieces, ...S.pawns, ...S.walls, ...S.structs]) {
       const key = o.x + ',' + o.y; if (S.minePend && o.x === S.minePend.x && o.y === S.minePend.y) continue;   // фигура стоит на мине и ждёт решения
       const onWater = E.isWater(S, o.x, o.y) && ((S.sinking || []).some(k => k.x === o.x && k.y === o.y) || (S.pieces.includes(o) && E.carrierOf(S, o)));
-      if (seen.has(key) || (!E.cellOn(S, o.x, o.y) && !onWater) || (!E.player(S, o.owner).alive && !(S.teams && S.pawns.includes(o)))) { bad++; console.log('INV', k, key, o); }
+      if (seen.has(key) || (!E.cellOn(S, o.x, o.y) && !onWater) || (!E.player(S, o.owner).alive && o.type !== 'mine' && !(S.teams && S.pawns.includes(o)))) { bad++; console.log('INV', k, key, o); }
       seen.add(key);
     }
     for (const q of S.players) { if (q.blocks < 0) { bad++; console.log('NEG', q); } if (q.alive && !E.piecesOf(S, q.id).length) { bad++; console.log('ALIVE NO PIECES', k); } if (q.king !== !!E.kingOf(S, q.id)) { bad++; console.log('KING FLAG', k, q); } }

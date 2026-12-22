@@ -4,7 +4,7 @@
 export const CFG = {
   size: 20, startBlocks: 20, turnIncome: 3,
   buy: [0, 10, 20, 30, 50, 5],       // цена: -, конь, слон, ладья, ферзь, пешка
-  maxPieces: 6,                      // вместе с королём
+  maxPieces: 999,                    // армия без ограничений (было 6 вместе с королём)
   pawnCost: 10, pawnUp: [10, 16, 24], pawnIncome: [2, 3, 4, 5], maxPawns: 4,   // «pawns» в состоянии — это фермы
   houseCost: 25, maxHouses: 3, housePawns: 2,                                    // дом: +2 к лимиту ферм
   cityIncome: 5, cityRadius: 2, cityKingDist: 6,                                 // город (один на карте), зона 5×5
@@ -20,7 +20,7 @@ export const CFG = {
   siloCost: 30, maxSilos: 1, siloRange: 12, siloCooldown: 3, salvo: 4,   // ракетная станция
   mortarCost: 15, maxMortars: 2, mortarCooldown: 1, mortarMiss: 0.2,        // гранатомёт (ключ mortar): 1 снаряд, крест, любая дальность
   layerCost: 35, maxLayers: 1, layerCooldown: 2, layerMines: 4, layerArea: 2,   // миномёт: 4 мины в квадрат 5×5, одна сразу с флажком
-  aaCost: 20, maxAA: 999, aaRadius: 2, aaTwoChance: 0.8,                           // пушка ПВО
+  aaCost: 20, maxAA: 999, aaRadius: 2, aaTwoChance: 0.85,                           // пушка ПВО
   bagCost: 50, maxBags: 1, bagsPerGame: 2,                              // спальный мешок
   satCost: 20, maxSats: 1, paraCost: 10, paraFall: 2, paraMax: 4, repairCity: 20, repairQuarry: 15,           // спутник 5G; починка руин                                               // спутник 5G
   towerCost: 35, maxTowers: 3, towerRadius: 2,                         // сторожевая башня
@@ -1057,13 +1057,13 @@ function eliminate(S, id, cause, ev, delay = 0) {
   p.alive = false;
   const keepFarms = !!S.teams;
   const pieces = piecesOf(S, id).map(o => ({ id: o.id, x: o.x, y: o.y, kind: o.kind })), pawns = keepFarms ? [] : pawnsOf(S, id).map(w => ({ id: w.id, x: w.x, y: w.y }));
-  const walls = wallsOf(S, id).map(w => ({ id: w.id, x: w.x, y: w.y })), structs = structsOf(S, id).map(w => ({ id: w.id, x: w.x, y: w.y }));
+  const walls = wallsOf(S, id).map(w => ({ id: w.id, x: w.x, y: w.y })), structs = structsOf(S, id).filter(w => w.type !== 'mine').map(w => ({ id: w.id, x: w.x, y: w.y }));   // мины переживают хозяина
   S.pieces = S.pieces.filter(o => o.owner !== id); if (!keepFarms) S.pawns = S.pawns.filter(w => w.owner !== id); S.walls = S.walls.filter(w => w.owner !== id);
   for (const c of S.cities || []) if (c.owner === id) c.owner = null;
   if (keepFarms) pickHeirs(S);
   const boats = boatsOf(S, id).map(w => ({ id: w.id, x: w.x, y: w.y }));
   for (const c of S.structs.filter(w => w.type === 'car' && w.owner === id)) { const heir = living(S).find(q => q.id !== id); if (heir) c.owner = heir.id; if (c.crew && c.crew.owner === id) c.crew = null; }
-  S.structs = S.structs.filter(w => w.owner !== id || w.type === 'car'); S.strikes = S.strikes.filter(w => w.owner !== id); delete S.mem[id];
+  S.structs = S.structs.filter(w => w.owner !== id || w.type === 'car' || w.type === 'mine'); S.strikes = S.strikes.filter(w => w.owner !== id); delete S.mem[id];
   S.boats = (S.boats || []).filter(b => b.owner !== id); S.sinking = (S.sinking || []).filter(o => o.owner !== id);
   ev.push({ type: 'dissolve', id, pieces, pawns, walls, structs, boats, delay, cause });
 }
@@ -3128,12 +3128,12 @@ function resolveStrike(S, st, ev) {
   const tgt = siteAt(S, st.x, st.y); if (tgt && !tgt.ruined) { cells.push([st.x, st.y]); pool.splice(pool.findIndex(([x, y]) => x === st.x && y === st.y), 1); }   // прицел по городу/шахте — одна ракета точно в него
   const salvo = salvoFor(S, st.owner, st.x, st.y);
   for (let i = cells.length; i < salvo; i++) { if (!pool.length) pool.push(...area); cells.push(pool.splice(Math.floor(rand(S) * pool.length), 1)[0]); }
-  // ПВО врагов: пушка, над зоной которой летят ракеты, бросает кубик: «1» — собьёт одну ракету, «6» — все, иначе две
+  // ПВО врагов: пушка, над зоной которой летят ракеты, бросает кубик: «1» — собьёт одну ракету, «2»–«4» — три, «5»–«6» — все
   const inZone = (g, x, y) => Math.abs(x - g.x) <= cfg.aaRadius + 0.5 && Math.abs(y - g.y) <= cfg.aaRadius + 0.5 && Math.hypot(x - st.from[0], y - st.from[1]) > 0.6;
   const rolls = [];
   const guns = (S.structs || []).filter(o => o.type === 'aa' && !ally(S, o.owner, st.owner))
     .filter(o => cells.some(to => pathPoints(st.from, to).some(([x, y]) => inZone(o, x, y))))
-    .map(o => { const two = rand(S) < cfg.aaTwoChance, face = two ? 2 + Math.floor(rand(S) * 5) : 1, cap = face === 6 ? cfg.salvo : two ? 2 : 1; rolls.push({ aa: o.id, aaPos: [o.x, o.y], owner: o.owner, face, cap }); return { o, left: cap }; });
+    .map(o => { const two = rand(S) < cfg.aaTwoChance, face = two ? 2 + Math.floor(rand(S) * 5) : 1, cap = face >= 5 ? 99 : two ? 3 : 1; rolls.push({ aa: o.id, aaPos: [o.x, o.y], owner: o.owner, face, cap }); return { o, left: cap }; });
   const missiles = cells.map(to => {
     const pts = pathPoints(st.from, to);
     let pick = null;

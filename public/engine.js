@@ -18,7 +18,8 @@ export const CFG = {
   doomTurns: 2,                      // сколько ходов живут фигуры после гибели короля
   shrink: true, shrinkStartRound: 8, shrinkEvery: 2, warnRounds: 3, minSize: 6,   // доска сужается до 6×6, дальше — пожар
   siloCost: 30, maxSilos: 1, siloRange: 12, siloCooldown: 3, salvo: 4,   // ракетная станция
-  mortarCost: 15, maxMortars: 2, mortarCooldown: 1, mortarMiss: 0.2,        // миномёт: 1 снаряд, крест, любая дальность
+  mortarCost: 15, maxMortars: 2, mortarCooldown: 1, mortarMiss: 0.2,        // гранатомёт (ключ mortar): 1 снаряд, крест, любая дальность
+  layerCost: 35, maxLayers: 1, layerCooldown: 2, layerMines: 4, layerArea: 2,   // миномёт: 4 мины в квадрат 5×5, одна сразу с флажком
   aaCost: 20, maxAA: 999, aaRadius: 2, aaTwoChance: 0.8,                           // пушка ПВО
   bagCost: 50, maxBags: 1, bagsPerGame: 2,                              // спальный мешок
   satCost: 20, maxSats: 1, paraCost: 10, paraFall: 2, paraMax: 4, repairCity: 20, repairQuarry: 15,           // спутник 5G; починка руин                                               // спутник 5G
@@ -40,7 +41,7 @@ export const CFG = {
   scorchRounds: 3, maxRounds: 150,   // без сужения партия не может длиться бесконечно
   fogLiftRound: 10, rtsMaxPawns: 10, rtsIncomeMul: 1,                  // режим RTS
 };
-export const STRUCT = { silo: { name: 'Ракетная станция', cost: 'siloCost', max: 'maxSilos' }, mortar: { name: 'Миномёт', cost: 'mortarCost', max: 'maxMortars' }, aa: { name: 'Пушка ПВО', cost: 'aaCost', max: 'maxAA' }, bag: { name: 'Спальный мешок', cost: 'bagCost', max: 'maxBags' }, house: { name: 'Дом', cost: 'houseCost', max: 'maxHouses' },
+export const STRUCT = { silo: { name: 'Ракетная станция', cost: 'siloCost', max: 'maxSilos' }, mortar: { name: 'Гранатомёт', cost: 'mortarCost', max: 'maxMortars' }, layer: { name: 'Миномёт', cost: 'layerCost', max: 'maxLayers' }, aa: { name: 'Пушка ПВО', cost: 'aaCost', max: 'maxAA' }, bag: { name: 'Спальный мешок', cost: 'bagCost', max: 'maxBags' }, house: { name: 'Дом', cost: 'houseCost', max: 'maxHouses' },
   tower: { name: 'Сторожевая башня', cost: 'towerCost', max: 'maxTowers' }, lab: { name: 'Лаборатория', cost: 'labCost', max: 'maxLabs' },
   barracks: { name: 'Казарма', cost: 'barracksCost', max: 'maxBarracks' }, mine: { name: 'Мина', cost: 'mineCost', max: 'maxMines' }, turret: { name: 'Автотурель', cost: 'turretCost', max: 'maxTurrets' }, mg: { name: 'Пулемёт Браунинга', cost: 'mgCost', max: 'maxMGs' },
   wire: { name: 'Колючая проволока', cost: 'wireCost', max: 'maxWire' }, flamer: { name: 'Огнемёт', cost: 'flamerCost', max: 'maxFlamers' }, depot: { name: 'Склад патронов', cost: 'depotCost', max: 'maxDepots' }, forge: { name: 'Кузница', cost: 'forgeCost', max: 'maxForges' },
@@ -54,7 +55,7 @@ export const UPGRADES = {
 };
 export const GUNS = ['turret', 'mg', 'flamer'];
 export const TECH_NAMES = { amph: 'Амфибии', art: 'Точная артиллерия', fert: 'Удобрения', acad: 'Военная академия' };
-export const TECH_TEXT = { amph: 'Фигуры проходят сквозь воду (останавливаться на воде нельзя)', art: 'Станция: дальность +6 и 5 ракет; миномёт мажет в 5% вместо 20%', fert: 'Каждая твоя ферма приносит на 1 монету больше', acad: 'Казарма выпускает фигуру раз в 2 хода, и с шансом 20% это ладья' };
+export const TECH_TEXT = { amph: 'Фигуры проходят сквозь воду (останавливаться на воде нельзя)', art: 'Станция: дальность +6 и 5 ракет; гранатомёт мажет в 5% вместо 20%', fert: 'Каждая твоя ферма приносит на 1 монету больше', acad: 'Казарма выпускает фигуру раз в 2 хода, и с шансом 20% это ладья' };
 export const hasTech = (S, id, t) => !!(player(S, id)?.tech || {})[t];
 export const DEPOSIT_NAMES = { wood: 'Дерево', metal: 'Металл', sulfur: 'Сера' };
 export const TEAM_NAMES = ['Синие', 'Красные'];
@@ -134,7 +135,7 @@ export const isWater = (S, x, y) => inGrid(S, x, y) && S.cells[y * S.size + x] =
 export const structAt = (S, x, y) => (S.structs || []).find(o => o.x === x && o.y === y);
 export const structsOf = (S, id, type) => (S.structs || []).filter(o => o.owner === id && (!type || o.type === type));
 /** Постройка на клетке, которую видит игрок me: чужие мины ему не видны. */
-const structSeen = (S, x, y, me) => { const o = structAt(S, x, y); return o && o.type === 'mine' && me != null && !ally(S, o.owner, me) ? null : o; };
+const structSeen = (S, x, y, me) => { const o = structAt(S, x, y); return o && o.type === 'mine' && !o.pub && me != null && !ally(S, o.owner, me) ? null : o; };
 const empty = (S, x, y, me) => cellOn(S, x, y) && !monsterAt(S, x, y) && !pieceAt(S, x, y) && !pawnAt(S, x, y) && !wallAt(S, x, y) && !structSeen(S, x, y, me);
 const ownerAt = (S, x, y, me) => (pieceAt(S, x, y) || pawnAt(S, x, y) || wallAt(S, x, y) || structSeen(S, x, y, me))?.owner;
 export const boatAt = (S, x, y) => (S.boats || []).find(b => b.x === x && b.y === y);
@@ -343,6 +344,7 @@ export function legalMoves(S, pc, see) {
         else if (t && t.owner === me && !pieceAt(S, x, y) && pc.kind !== 5) out.push([x, y, false]);   // запрыгнуть на своё пустое судно
       }
       else if (ruinAt(S, x, y)) out.push([x, y, true]);   // разбомбленный город/шахту можно снести взятием
+      else if (bushAt(S, x, y) && !burningAt(S, x, y)) out.push([x, y, true]);   // таинственный куст можно съесть
       return 'stop';
     }
     { const cr = crateAt(S, x, y); if (cr && cr.landed && !pieceAt(S, x, y)) { out.push([x, y, false]); return 'stop'; } }   // ящик аирдропа: встать на него можно, бить сквозь — нет
@@ -388,6 +390,7 @@ function pawnPieceMoves(S, pc, see) {
     }
     for (const [dx, dy] of fx === 0 ? [[-1, fy], [1, fy]] : [[fx, -1], [fx, 1]]) {
       const x = pc.x + dx, y = pc.y + dy, k = x + ',' + y;
+      if (!seen.has(k) && bushAt(S, x, y) && !burningAt(S, x, y)) { seen.add(k); out.push([x, y, true]); continue; }   // куст — съесть
       if (seen.has(k) || !cellOn(S, x, y)) continue; seen.add(k);
       if (monsterAt(S, x, y)) { if (see || preyFor(S, x, y, pc.owner)) out.push([x, y, true]); continue; }
       const o = ownerAt(S, x, y, pc.owner); if (hostile(S, o, pc.owner) || ruinAt(S, x, y)) out.push([x, y, true]);
@@ -541,24 +544,34 @@ function act0(S, id, a) {
   if (!p || p.id !== id) return { ok: false, err: 'Сейчас не ваш ход' };
   const cfg = S.cfg, ev = [], n = S.size;
   let san = '', sqs = [], movedPc = null;
-  if (p.bonusTurn && a && !['build', 'upgrade_pawn', 'silo', 'mortar', 'aa', 'bag', 'house', 'tower', 'lab', 'barracks', 'mine', 'boat', 'turret', 'mg', 'wire', 'flamer', 'depot', 'forge', 'pass'].includes(a.type)) return { ok: false, err: 'Время остановлено: сейчас можно только строить' };
+  if (p.bonusTurn && a && !['build', 'upgrade_pawn', 'silo', 'mortar', 'layer', 'aa', 'bag', 'house', 'tower', 'lab', 'barracks', 'mine', 'boat', 'turret', 'mg', 'wire', 'flamer', 'depot', 'forge', 'pass'].includes(a.type)) return { ok: false, err: 'Время остановлено: сейчас можно только строить' };
+  if (S.minePend && S.minePend.pid === id && a && a.type !== 'mineswap') {   // фигура стоит на мине — сначала решить, кто взорвётся
+    if (a.type === 'pass') a = { type: 'mineswap' }; else return { ok: false, err: 'Сначала реши, кто подорвётся на мине' };
+  }
   if (S.rts && a && a.type !== 'pass') S.mem[id] = [...visionOf(S, id)];   // что фигуры видели до хода — видно ещё ход
   switch (a && a.type) {
     case 'move': {
       let brilliant = false;
       const pc = S.pieces.find(o => o.id === a.piece && o.owner === id);
       if (!pc) return { ok: false, err: 'Это не твоя фигура' };
-      const m = legalMoves(S, pc).find(([x, y]) => x === a.x && y === a.y);
+      let m = legalMoves(S, pc).find(([x, y]) => x === a.x && y === a.y);
+      if (m) {   // чужая мина на пути: фигура не пролетает, а встаёт на неё
+        const path = slidePath([pc.x, pc.y], [a.x, a.y]), k = path.findIndex(([x, y]) => enemyMine(S, x, y, id));
+        if (k >= 0 && k < path.length - 1) { a = { ...a, x: path[k][0], y: path[k][1] }; m = [a.x, a.y, false]; }
+        markOpen(S, id, k >= 0 ? path.slice(0, k + 1) : path);
+      }
       if (!m) {
         // ход сквозь куст, где прячется враг: фигура упирается в него и встаёт перед ним
         const b = bumpMove(S, pc, a.x, a.y);
         if (!b) return { ok: false, err: 'Так эта фигура не ходит' };
         const from = [pc.x, pc.y]; movedPc = pc;
-        const blk = pieceAt(S, ...b.at) || structAt(S, ...b.at) || pawnAt(S, ...b.at); if (blk) blk.reveal = S.round + 1;
+        const bp = slidePath(from, b.stop), bm = bp.findIndex(([x, y]) => enemyMine(S, x, y, id));
+        if (bm >= 0) { b.stop = bp[bm]; b.at = bp[bm]; } else { const blk = pieceAt(S, ...b.at) || structAt(S, ...b.at) || pawnAt(S, ...b.at); if (blk) blk.reveal = S.round + 1; }
+        markOpen(S, id, bm >= 0 ? bp.slice(0, bm + 1) : bp);
         pc.x = b.stop[0]; pc.y = b.stop[1];
         ev.push({ type: 'bump', id, piece: pc.id, kind: pc.kind, from, to: b.stop, at: b.at });
         if (pc.kind === 5 && (pc.x !== from[0] || pc.y !== from[1])) pc.moved = true;
-        if (pc.x !== from[0] || pc.y !== from[1]) { if (!tripMine(S, pc.x, pc.y, ev)) openCrate(S, pc.x, pc.y, ev); }
+        if (pc.x !== from[0] || pc.y !== from[1]) { if (!stepMine(S, pc, ev) && !tripMine(S, pc.x, pc.y, ev)) openCrate(S, pc.x, pc.y, ev); }
         san = `${PIECE_SAN[pc.kind]} ⟂ ${sq(b.at[0], b.at[1], n)}`; sqs = [from, b.stop];
         checkWin(S, ev);
         break;
@@ -611,7 +624,7 @@ function act0(S, id, a) {
       if (S._boom) { const [bx, by] = S._boom; S._boom = null; creeperBoom(S, bx, by, ev); }
       if (S._zboom) { const [bx, by] = S._zboom; S._zboom = null; zombieBoom(S, bx, by, ev); }
       if (S.pieces.includes(pc)) { bananaSlip(S, pc, from, ev); if (S.pieces.includes(pc)) portalJump(S, pc, ev); }
-      if (S.pieces.includes(pc) && !tripMine(S, pc.x, pc.y, ev)) openCrate(S, pc.x, pc.y, ev);
+      if (S.pieces.includes(pc) && !stepMine(S, pc, ev) && !tripMine(S, pc.x, pc.y, ev)) openCrate(S, pc.x, pc.y, ev);
       if (killedZ && S.pieces.includes(pc)) vetKill(S, pc, ev);
       san = `${PIECE_SAN[pc.kind]} ${cap ? '× ' : ''}${sq(a.x, a.y, n)}${brilliant ? ' !!' : ''}`; sqs = [from, [a.x, a.y]];
       if (cap && cap.info.what === 'piece' && cap.info.kind === 0) san += ' ✝';
@@ -664,7 +677,7 @@ function act0(S, id, a) {
       san = `ферма ${sq(w.x, w.y, n)} ↑${w.level}`; sqs = [[w.x, w.y]];
       break;
     }
-    case 'silo': case 'mortar': case 'aa': case 'bag': case 'house': case 'tower': case 'lab': case 'barracks': case 'mine': case 'boat': case 'sat': case 'turret': case 'mg': case 'wire': case 'flamer': case 'depot': case 'forge': {
+    case 'silo': case 'mortar': case 'layer': case 'aa': case 'bag': case 'house': case 'tower': case 'lab': case 'barracks': case 'mine': case 'boat': case 'sat': case 'turret': case 'mg': case 'wire': case 'flamer': case 'depot': case 'forge': {
       const d = STRUCT[a.type];
       if (a.type === 'bag' && bagsLeft(S, id) <= 0) return { ok: false, err: `За партию можно поставить только ${cfg.bagsPerGame} мешка` };
       if (!p.king) return { ok: false, err: 'Без короля строить нельзя' };
@@ -687,7 +700,7 @@ function act0(S, id, a) {
       if (a.type === 'wire') st.hp = cfg.wireHp;
       S.structs.push(st);
       ev.push({ type: 'struct', id, struct: { ...st }, blocks: p.blocks });
-      san = `${{ silo: '🚀', mortar: 'миномёт', aa: 'ПВО', bag: 'мешок', house: 'дом', tower: 'башня', lab: 'лаборатория', barracks: 'казарма', mine: 'мина', sat: '📡', turret: 'турель', mg: 'пулемёт', wire: 'проволока', flamer: 'огнемёт', depot: 'склад', forge: 'кузница' }[a.type]} ${sq(a.x, a.y, n)}`; sqs = [[a.x, a.y]];
+      san = `${{ silo: '🚀', mortar: 'гранатомёт', layer: 'миномёт', aa: 'ПВО', bag: 'мешок', house: 'дом', tower: 'башня', lab: 'лаборатория', barracks: 'казарма', mine: 'мина', sat: '📡', turret: 'турель', mg: 'пулемёт', wire: 'проволока', flamer: 'огнемёт', depot: 'склад', forge: 'кузница' }[a.type]} ${sq(a.x, a.y, n)}`; sqs = [[a.x, a.y]];
       tripMine(S, a.x, a.y, ev);
       break;
     }
@@ -773,12 +786,30 @@ function act0(S, id, a) {
       break;
     }
     case 'launch': {
-      const silo = S.structs.find(o => o.id === a.silo && o.owner === id && (o.type === 'silo' || o.type === 'mortar'));
+      const silo = S.structs.find(o => o.id === a.silo && o.owner === id && (o.type === 'silo' || o.type === 'mortar' || o.type === 'layer'));
       if (!silo) return { ok: false, err: 'Нет ракетной станции' };
+      if (silo.type === 'layer') {   // миномёт: сразу 4 мины в квадрат 5×5, одна — с флажком, видна всем
+        if (!siloReady(S, silo)) return { ok: false, err: `Миномёт перезаряжается: ещё ${siloWait(S, silo)} ${siloWait(S, silo) === 1 ? 'ход' : 'хода'}` };
+        if (!inRange(S, silo, a.x, a.y)) return { ok: false, err: `Миномёт бьёт не дальше ${siloRangeOf(S, id)} клеток` };
+        if (inEnemySmoke(S, a.x, a.y, id)) return { ok: false, err: 'В дыму не прицелиться' };
+        const R = cfg.layerArea, free = [];
+        for (let dy = -R; dy <= R; dy++) for (let dx = -R; dx <= R; dx++) {
+          const x = a.x + dx, y = a.y + dy;
+          if (cellOn(S, x, y) && !isWater(S, x, y) && !monsterAt(S, x, y) && !pieceAt(S, x, y) && !pawnAt(S, x, y) && !wallAt(S, x, y) && !structAt(S, x, y) && !crateAt(S, x, y) && !(S.cities || []).some(c => c.x === x && c.y === y)) free.push([x, y]);
+        }
+        if (!free.length) return { ok: false, err: 'Мины некуда положить: всё занято' };
+        for (let i = free.length - 1; i > 0; i--) { const j = Math.floor(rand(S) * (i + 1)); [free[i], free[j]] = [free[j], free[i]]; }
+        const cells = free.slice(0, cfg.layerMines), pubI = Math.floor(rand(S) * cells.length);
+        silo.ready = p.turns + cfg.layerCooldown;
+        cells.forEach(([x, y], i) => S.structs.push({ id: S.nid++, owner: id, type: 'mine', x, y, laid: true, ...(i === pubI ? { pub: true } : {}) }));
+        ev.push({ type: 'minelay', id, silo: silo.id, from: [silo.x, silo.y], x: a.x, y: a.y, cells, pub: cells[pubI] });
+        san = `миномёт ${sq(a.x, a.y, n)}`; sqs = [[silo.x, silo.y], [a.x, a.y]];
+        break;
+      }
       const mortar = silo.type === 'mortar';
-      if (!siloReady(S, silo)) return { ok: false, err: `${mortar ? 'Миномёт' : 'Станция'} перезаряжается: ещё ${siloWait(S, silo)} ${siloWait(S, silo) === 1 ? 'ход' : 'хода'}` };
+      if (!siloReady(S, silo)) return { ok: false, err: `${mortar ? 'Гранатомёт' : 'Станция'} перезаряжается: ещё ${siloWait(S, silo)} ${siloWait(S, silo) === 1 ? 'ход' : 'хода'}` };
       if (!inRange(S, silo, a.x, a.y)) return { ok: false, err: `Ракеты летят не дальше ${siloRangeOf(S, id)} клеток` };
-      if (mortar && S.strikes.some(o => o.owner === id && o.silo === silo.id)) return { ok: false, err: 'Миномёт уже навёл удар' };
+      if (mortar && S.strikes.some(o => o.owner === id && o.silo === silo.id)) return { ok: false, err: 'Гранатомёт уже навёл удар' };
       if (inEnemySmoke(S, a.x, a.y, id)) return { ok: false, err: 'В дыму не прицелиться' };
       silo.ready = p.turns + (mortar ? cfg.mortarCooldown : cfg.siloCooldown);
       const st = { id: S.nid++, owner: id, from: [silo.x, silo.y], x: a.x, y: a.y, round: S.round, silo: silo.id, ...(mortar ? { mortar: true } : {}) };
@@ -844,6 +875,21 @@ function act0(S, id, a) {
       san = `📡 ${sq(cells[0][0], cells[0][1], n)}`; sqs = [[sat.x, sat.y], ...cells];
       break;
     }
+    case 'mineswap': {   // фигура встала на мину: подставить соседнюю свою фигуру или принять взрыв
+      const mp = S.minePend;
+      if (!mp || mp.pid !== id) return { ok: false, err: 'Нечего решать' };
+      S.minePend = null;
+      const pc = S.pieces.find(o => o.id === mp.piece);
+      const fr = a.with != null && mp.opts.includes(a.with) ? S.pieces.find(o => o.id === a.with && o.owner === id) : null;
+      if (fr && pc) {
+        const back = [fr.x, fr.y];
+        fr.x = pc.x; fr.y = pc.y; pc.x = back[0]; pc.y = back[1];
+        ev.push({ type: 'mine_swap', id, piece: pc.id, with: fr.id, a: [fr.x, fr.y], b: back });
+      }
+      tripMine(S, mp.x, mp.y, ev);
+      san = fr ? `${PIECE_SAN[fr.kind]} ⇄ 💥 ${sq(mp.x, mp.y, n)}` : `💥 ${sq(mp.x, mp.y, n)}`; sqs = [[mp.x, mp.y]];
+      break;
+    }
     case 'pass': { const k = kingOf(S, id) || piecesOf(S, id)[0]; ev.push({ type: 'pass', id, x: k ? k.x : 0, y: k ? k.y : 0 }); san = 'пропуск'; break; }
     default: return { ok: false, err: 'Неизвестное действие' };
   }
@@ -856,6 +902,8 @@ function act0(S, id, a) {
   // ход в кусте: тем, кто фигуру не видит, — ни текста, ни жёлтых клеток последнего хода
   if (movedPc && (S.grass || []).length && S.pieces.includes(movedPc)) { const hid = S.players.filter(q => q.alive && !ally(S, q.id, id) && hiddenFrom(S, movedPc, q.id)).map(q => q.id); if (hid.length) entry.hid = hid; }
   S.log.push(entry);
+  if (!S.together) for (const o of S.pieces) markOpen(S, o.owner, [[o.x, o.y]]);   // сапёр: клетки под фигурами открыты
+  if (S.minePend && S.minePend.pid === id && !S.over) return { ok: true, events: ev };   // ждём решения по мине, ход не кончается
   if (!S.over) updateCities(S, ev);
   if (!S.over && (S.monsters || []).length) scpWatch(S, ev);
   if (S.together && !S.over && p.alive && a.type !== 'pass') {   // в орде у каждого два действия за ход
@@ -894,6 +942,12 @@ function capture(S, x, y, by, ev, fromMove) {
     ev.push({ type: 'zombie_dead', monster: zb.id, mkind: zb.kind, x, y, by: info.by, reward, blocks: info.blocks });
     if (by && (zb.kind === 'bear' || zb.kind === 'boar')) S.log.push({ round: S.round, id: by.id, san: `${zb.kind === 'bear' ? '🐻 медведь' : '🐗 кабан'} +${reward}`, kind: 'chaos', sqs: [[x, y]] });
     if (zb.kind === 'creeper' && fromMove) S._boom = [x, y];   // крипера взяли — взорвётся вместе со взявшим
+    return { info, events: ev.length - before };
+  }
+  if (bushAt(S, x, y)) {   // таинственный куст съеден фигурой
+    S.bush = S.bush.filter(i => i !== y * S.size + x);
+    const info = { what: 'bush', owner: null, x, y, reward: 0, by: by ? by.id : null };
+    ev.push({ type: 'bush_eat', x, y, by: by ? by.id : null });
     return { info, events: ev.length - before };
   }
   const ru = ruinAt(S, x, y);
@@ -1046,6 +1100,7 @@ function checkWin(S, ev) {
 export function resign(S, id, cause = 'time') {
   const ev = [], p = player(S, id);
   if (!p || !p.alive || S.over) return ev;
+  if (S.minePend && S.minePend.pid === id) S.minePend = null;
   const wasCurrent = currentId(S) === id;
   eliminate(S, id, cause, ev);
   checkWin(S, ev);
@@ -2906,6 +2961,42 @@ export function beginTurn(S, ev) {
 }
 
 // ---------- мины, башни, казармы ----------
+/** Клетки пути фигуры от from (не включая) до to. Конь и прочие прыжки — только клетка назначения. */
+export function slidePath(from, to) {
+  const ax = Math.abs(to[0] - from[0]), ay = Math.abs(to[1] - from[1]);
+  if (!(ax === 0 || ay === 0 || ax === ay)) return [to];
+  const dx = Math.sign(to[0] - from[0]), dy = Math.sign(to[1] - from[1]), out = [];
+  for (let x = from[0], y = from[1]; x !== to[0] || y !== to[1];) { x += dx; y += dy; out.push([x, y]); }
+  return out;
+}
+/** Сапёр: клетки, где побывали фигуры игрока, открыты для него до конца партии. */
+function markOpen(S, pid, cells) {
+  if (S.together || pid == null) return;
+  const o = (S.opened ||= {}), arr = (o[pid] ||= []), n = S.size;
+  for (const [x, y] of cells) { const k = y * n + x; if (inGrid(S, x, y) && !arr.includes(k)) arr.push(k); }
+}
+/** Цифры сапёра для игрока: [индекс клетки, сколько чужих мин в 8 соседних]. */
+export function sweepFor(S, pid, vis) {
+  if (S.together || !S.opened || !S.opened[pid]) return null;
+  const n = S.size, hm = new Set((S.structs || []).filter(o => o.type === 'mine' && !ally(S, o.owner, pid)).map(o => o.y * n + o.x)), out = [];
+  for (const k of S.opened[pid]) {
+    if (vis && !vis.has(k)) continue;
+    const x = k % n, y = (k - x) / n; let c = 0;
+    for (const [dx, dy] of DIR8) if (hm.has((y + dy) * n + x + dx) && inGrid(S, x + dx, y + dy)) c++;
+    out.push(c ? [k, c] : k);
+  }
+  return out;
+}
+/** Фигура встала на чужую мину. Если рядом есть своя фигура (не король) — ждём решения, кого подставить; иначе щелчок и взрыв. */
+function stepMine(S, pc, ev) {
+  const m = enemyMine(S, pc.x, pc.y, pc.owner);
+  if (!m) return false;
+  const opts = S.pieces.filter(o => o !== pc && o.owner === pc.owner && o.kind !== 0 && cheb([o.x, o.y], [pc.x, pc.y]) === 1 && !isWater(S, o.x, o.y)).map(o => o.id);
+  ev.push({ type: 'mine_click', id: pc.owner, x: pc.x, y: pc.y, piece: pc.id, ...(opts.length ? { opts } : {}) });
+  if (opts.length) { S.minePend = { pid: pc.owner, piece: pc.id, mine: m.id, x: pc.x, y: pc.y, opts }; return true; }
+  tripMine(S, pc.x, pc.y, ev);
+  return true;
+}
 /** На клетке (x, y) только что оказалось что-то: если там чужая мина — взрыв, всё на клетке погибает. */
 function tripMine(S, x, y, ev) {
   const m = (S.structs || []).find(o => o.type === 'mine' && o.x === x && o.y === y);
@@ -3145,7 +3236,7 @@ export function teamVision(S, pid) {
  * Выбывшим и зрителям (pid не живой игрок) показывается всё. Состояние ГСЧ никому не уходит.
  */
 export function viewFor(S, pid) {
-  const v = { ...S }; if (S.together) v.zplans = zombiePlans(S); v.scans = (S.scans || []).filter(sc => pid && ally(S, sc.owner, pid)); delete v.rng; delete v.mem; delete v.achQ; delete v.achGot; delete v._fallen; delete v.grassSet; delete v._chk; delete v._seeing; delete v._passHidden;
+  const v = { ...S }; if (S.together) v.zplans = zombiePlans(S); v.scans = (S.scans || []).filter(sc => pid && ally(S, sc.owner, pid)); delete v.rng; delete v.mem; delete v.achQ; delete v.achGot; delete v.opened; delete v._fallen; delete v.grassSet; delete v._chk; delete v._seeing; delete v._passHidden;
   const me = pid && player(S, pid);
   v.players = S.players.map(q => q.id === pid ? q : { ...q, cards: [], cardCount: (q.cards || []).length });
   if (me && me.alive) v.bananas = (S.bananas || []).filter(b => ally(S, b.owner, pid));
@@ -3162,11 +3253,13 @@ export function viewFor(S, pid) {
     v.pieces = (v.pieces || S.pieces).filter(o => !hid(o)); v.pawns = (v.pawns || S.pawns).filter(o => !hid(o)); v.structs = (v.structs || S.structs || []).filter(o => !hid(o));
   }
   if (me && me.alive) {
-    v.structs = (v.structs || S.structs || []).filter(o => o.type !== 'mine' || ally(S, o.owner, pid));
+    v.structs = (v.structs || S.structs || []).filter(o => o.type !== 'mine' || o.pub || ally(S, o.owner, pid));
     v.log = S.log.map(l => (l.kind === 'mine' && !ally(S, l.id, pid)) || (l.hid && l.hid.includes(pid)) ? { ...l, san: '?', sqs: [], hid: undefined } : l);
   }
-  if (!fogActive(S) || !me || !me.alive) return v;
+  v.opened = undefined;
+  if (!fogActive(S) || !me || !me.alive) { if (me) v.sweep = sweepFor(S, pid, null); return v; }
   const vis = teamVision(S, pid), n = S.size, see = o => ally(S, o.owner, pid) || vis.has(o.y * n + o.x);
+  v.sweep = sweepFor(S, pid, vis);
   v.fog = true; v.vis = [...vis];
   v.pieces = v.pieces.filter(see); v.pawns = v.pawns.filter(see); v.walls = S.walls.filter(see); v.structs = v.structs.filter(see); v.boats = (S.boats || []).filter(see);
   v.strikes = S.strikes.map(st => ally(S, st.owner, pid) || vis.has(st.from[1] * n + st.from[0]) ? st : { ...st, from: null });
@@ -3177,7 +3270,7 @@ export function viewFor(S, pid) {
 /** События глазами игрока в тумане: прячем то, что происходило в невидимых клетках. vis — клетки, видимые до или после хода. */
 export function eventsFor(S, pid, ev, vis) {
   const me = pid && player(S, pid);
-  if (me && me.alive) ev = ev.filter(e => !(e.type === 'struct' && e.struct.type === 'mine' && !ally(S, e.id, pid)));
+  if (me && me.alive) ev = ev.filter(e => !(e.type === 'struct' && e.struct.type === 'mine' && !ally(S, e.id, pid))).map(e => e.type === 'minelay' && !ally(S, e.id, pid) ? { ...e, cells: undefined } : e);
   if (me && me.alive && (S.grass || []).length) ev = ev.filter(e => !((e.type === 'struct' && cellHiddenFrom(S, e.struct.x, e.struct.y, e.id, pid)) || (e.type === 'build' && cellHiddenFrom(S, e.pawn.x, e.pawn.y, e.id, pid)) || (e.type === 'pawn_up' && cellHiddenFrom(S, e.x, e.y, e.id, pid))));
   // кусты: ход внутри куста не виден, вход — только «шорох», выход — фигура появляется
   if (me && me.alive && (S.grass || []).length) ev = ev.flatMap(e => {
@@ -3303,6 +3396,9 @@ export function eventDuration(e) {
     case 'struct': return 450;
     case 'launch': return 550;
     case 'strike': return e.mortar ? 1700 : (e.rolls && e.rolls.length ? 1100 : 0) + 2400;
+    case 'minelay': return 1300;
+    case 'mine_click': return 700;
+    case 'mine_swap': return 450;
     case 'give': return 700;
     case 'respawn': return 950;
     case 'mine_boom': return 700;

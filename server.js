@@ -1,6 +1,6 @@
 // Сервер «Шахматной арены»: статика + WebSocket-комнаты. Запуск: node server.js
 import zlib from 'zlib';
-import { ACH_KEYS } from './public/achievements.js';
+import { ACH, ACH_KEYS } from './public/achievements.js';
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -57,7 +57,12 @@ class Room {
     if (this.adminUsed) return;
     for (const { id, key } of q) {
       const m = this.members.get(id); if (!m || m.bot || !m.pid || !ACH_KEYS.has(key)) continue;
-      DB.unlockAch(m.pid, key).then(ok => { if (ok) this.send(m, { t: 'ach', key }); }).catch(e => console.error('ach', e.message));
+      DB.unlockAch(m.pid, key).then(ok => {
+        if (!ok) return;
+        this.send(m, { t: 'ach', key });
+        const a = ACH.find(o => o.key === key);   // в чат: «X получил обычное/легендарное достижение»
+        if (a) { const item = { sys: true, ach: a.legend ? 'legend' : 'normal', text: `${m.name} получил ${a.legend ? 'легендарное' : 'обычное'} достижение «${a.name}»`, ts: Date.now() }; this.chat.push(item); if (this.chat.length > 80) this.chat.shift(); this.broadcast({ t: 'chat', item }); }
+      }).catch(e => console.error('ach', e.message));
     }
   }
   emit(type, extra = {}, events = null) {

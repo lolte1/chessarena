@@ -3,6 +3,10 @@ import * as E from './public/engine.js';
 
 export function botAction(S, id, rnd = Math.random) {
   const p = E.player(S, id), cfg = S.cfg;
+  if (S.minePend && S.minePend.pid === id) {   // стоим на мине: подставить самую дешёвую соседнюю фигуру, если она дешевле
+    const on = S.pieces.find(o => o.id === S.minePend.piece), opts = S.minePend.opts.map(i => S.pieces.find(o => o.id === i)).filter(Boolean).sort((a, b) => E.VALUE[a.kind] - E.VALUE[b.kind]);
+    return { type: 'mineswap', with: on && opts[0] && E.VALUE[opts[0].kind] < E.VALUE[on.kind] ? opts[0].id : null };
+  }
   const mine = E.piecesOf(S, id);
   const warned = S.warn.map(w => w.ring);
   const foe = o => !E.ally(S, o, id);

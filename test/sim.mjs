@@ -19,7 +19,7 @@ for (let k = 0; k < N; k++) {
     acts[a.type] = (acts[a.type] || 0) + 1;
     const seen = new Set(); for (const c of S.cities || []) if (c.owner) acts.cityOwned = (acts.cityOwned || 0) + 1;
     for (const o of [...S.pieces, ...S.pawns, ...S.walls, ...S.structs]) {
-      const key = o.x + ',' + o.y;
+      const key = o.x + ',' + o.y; if (S.minePend && o.x === S.minePend.x && o.y === S.minePend.y) continue;   // фигура стоит на мине и ждёт решения
       const onWater = E.isWater(S, o.x, o.y) && ((S.sinking || []).some(k => k.x === o.x && k.y === o.y) || (S.pieces.includes(o) && E.carrierOf(S, o)));
       if (seen.has(key) || (!E.cellOn(S, o.x, o.y) && !onWater) || (!E.player(S, o.owner).alive && !(S.teams && S.pawns.includes(o)))) { bad++; console.log('INV', k, key, o); }
       seen.add(key);

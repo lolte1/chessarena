@@ -347,6 +347,7 @@ function makeStruct(st) {
   el.className = 'obj st ' + st.type + ' t-' + st.type; el.dataset.sid = st.id;   // t-тип: класс «mine» занят под «моя постройка» el.style.setProperty('--c', colorOf(st.owner));
   el.innerHTML = `<div class="plate"></div><div class="body">${pieceSVG(st.type === 'car' ? st.car : st.type, st.type === 'car' ? '#d8d8d8' : colorOf(st.owner))}</div>${st.type === 'aa' || st.type === 'tower' ? '<div class="zone"></div>' : ''}${['silo', 'mortar', 'barracks', 'bank', 'lab'].includes(st.type) ? '<div class="cd"></div>' : ''}`;
   el.addEventListener('pointerdown', onStructPointer);
+  if (st.type === 'mine' && st.pub) el.insertAdjacentHTML('beforeend', `<i class="mflag">${FLAG_SVG}</i>`);
   if (st.type === 'mg' || st.type === 'flamer') el.insertAdjacentHTML('beforeend', '<i class="mgarrow"></i>');
   $('layerObj').appendChild(el);
   const o = { el, owner: st.owner, type: st.type, x: st.x, y: st.y };
@@ -421,7 +422,7 @@ function showGunPop(g) {
 function showMortarPop(g) {
   closePop();
   const pop = document.createElement('div'); pop.className = 'pop mgpop';
-  pop.innerHTML = `<h5><i>${pieceSVG('mortar', myP().color)}</i>Миномёт</h5><button class="btn green sm fire">Огонь!</button>` + upgradeHTML(g);
+  pop.innerHTML = `<h5><i>${pieceSVG('mortar', myP().color)}</i>Гранатомёт</h5><button class="btn green sm fire">Огонь!</button>` + upgradeHTML(g);
   popAt(pop, g, 260);
   pop.querySelector('.fire').onclick = () => { closePop(); onStructKey(g); };
 }
@@ -695,7 +696,7 @@ function applyState() {
   if ((S.size || 20) !== N) syncSize();
   const warnRing = new Map(S.warn.map(w => [w.ring, w.dropRound - S.round]));
   const zgr = !!(S.together || S.cfg.zombie); $('board').classList.toggle('zmode', zgr);
-  setTimeout(renderLoot, 0); setTimeout(renderEvac, 0);
+  setTimeout(renderLoot, 0); setTimeout(renderEvac, 0); setTimeout(renderSweep, 0); setTimeout(checkMinePend, 0);
   const zs = (S.decorSeed || 1) % 1000, f = S.fort, zdirt = (x, y) => (f && Math.max(Math.abs(x - f.x), Math.abs(y - f.y)) <= 1) || Math.sin(x * 0.55 + zs) + Math.sin(y * 0.62 + zs * 1.7) + Math.sin((x - y) * 0.41 + zs * 0.3) + Math.sin(((x * 7 + y * 13 + zs) % 17) * 0.9) * 0.5 > 1.35;
   setTimeout(renderPlans, 0);
   const vis = S.fog ? new Set(S.vis) : null;
@@ -811,7 +812,7 @@ function renderHl() {
   if (mode === 'boatmove') { const b = (S.boats || []).find(q => q.id === sel); if (b) add(b.x, b.y, 'sel'); }
   if (mode === 'drive' || mode === 'carout') { const c = S.structs.find(q => q.id === sel); if (c) add(c.x, c.y, 'sel'); }
   if (mode === 'scan') { const si = S.structs.find(o => o.id === sel); if (si) add(si.x, si.y, 'sel'); for (const [x, y] of scanSel) add(x, y, 'scansel'); }
-  if (mode === 'aim') { const si = S.structs.find(o => o.id === sel); if (si) add(si.x, si.y, 'sel'); if (aimAt) for (const [x, y] of E.strikeArea(S, aimAt[0], aimAt[1], si && si.type === 'mortar')) add(x, y, 'aimprev' + (x === aimAt[0] && y === aimAt[1] ? ' tgt' : '')); }
+  if (mode === 'aim') { const si = S.structs.find(o => o.id === sel); if (si) add(si.x, si.y, 'sel'); if (aimAt) { const R = si && si.type === 'layer' ? S.cfg.layerArea : 0; const area = R ? [] : E.strikeArea(S, aimAt[0], aimAt[1], si && si.type === 'mortar'); for (let dy = -R; dy <= R && R; dy++) for (let dx = -R; dx <= R; dx++) if (aimAt[0] + dx >= 0 && aimAt[1] + dy >= 0 && aimAt[0] + dx < N && aimAt[1] + dy < N) area.push([aimAt[0] + dx, aimAt[1] + dy]); for (const [x, y] of area) add(x, y, 'aimprev' + (R ? ' layerprev' : '') + (x === aimAt[0] && y === aimAt[1] ? ' tgt' : '')); } }
 }
 function enemyAttackSet() {
   const set = new Set();
@@ -984,7 +985,8 @@ function infoFor(x, y) {
   if (st) return { t: E.STRUCT[st.type]?.name || st.type, o: own(st.owner), l: [{
     silo: `Залп ${c.salvo} ракет в квадрат 3×3 до ${c.siloRange} клеток; перезарядка ${c.siloCooldown} хода`,
     mortar: `1 снаряд в любую клетку, крест из 5; перезарядка ${c.mortarCooldown} ход`,
-    aa: 'Зона 5×5: сбивает ракеты (кубик), снаряды миномёта и вертолёт',
+    layer: `Сразу 4 мины в квадрат 5×5 до ${c.siloRange} клеток, одна — с флажком; перезарядка ${c.layerCooldown} хода`,
+    aa: 'Зона 5×5: сбивает ракеты (кубик), снаряды гранатомёта и вертолёт',
     bag: 'Король погиб — воскреснет тут, но монеты уйдут убийце',
     house: `+${c.housePawns} к лимиту ферм`,
     tower: 'Зона-ромб на 2 клетки: метка врагу, через ход — 3 стрелы. Одна цель за ход',
@@ -1025,8 +1027,9 @@ function shopInfoFor(key) {
     farm: ['Ферма', `Ставится рядом с королём. +${c.pawnIncome[0]}…+${c.pawnIncome[c.pawnIncome.length - 1]} монет за ход, улучшается кликом`],
     house: ['Дом', `+${c.housePawns} к лимиту ферм`],
     silo: ['Ракетная станция', `Залп ${c.salvo} ракет в квадрат 3×3 до ${c.siloRange} клеток; перезарядка ${c.siloCooldown} хода`],
-    mortar: ['Миномёт', `1 снаряд в любую клетку, крест из 5; перезарядка ${c.mortarCooldown} ход`],
-    aa: ['Пушка ПВО', 'Зона 5×5: сбивает ракеты (кубик), снаряды миномёта и вертолёт'],
+    mortar: ['Гранатомёт', `1 снаряд в любую клетку, крест из 5; перезарядка ${c.mortarCooldown} ход`],
+    layer: ['Миномёт', `Сразу 4 мины в квадрат 5×5 до ${c.siloRange} клеток, одна — с флажком (её видят все); перезарядка ${c.layerCooldown} хода`],
+    aa: ['Пушка ПВО', 'Зона 5×5: сбивает ракеты (кубик), снаряды гранатомёта и вертолёт'],
     bag: ['Спальный мешок', 'Король погиб — воскреснет тут, но монеты уйдут убийце'],
     tower: ['Сторожевая башня', 'Зона-ромб на 2 клетки: метка врагу, через ход — 3 стрелы. Одна цель за ход'],
     lab: ['Лаборатория', 'Исследования: амфибии, артиллерия, удобрения, академия'],
@@ -1087,6 +1090,7 @@ $('board').addEventListener('contextmenu', e => {
   if (!S || !myP()?.alive) return;
   const { gx, gy } = toGrid(e, $('board').getBoundingClientRect());
   if (gx < 0 || gy < 0 || gx >= N || gy >= N) return;
+  if ((e.shiftKey || e.altKey) && !S.together) { const k = gy * N + gx; if (myFlags.has(k)) myFlags.delete(k); else myFlags.add(k); play('move-self', 0.35); return renderSweep(); }
   send({ t: 'mark', x: gx, y: gy });
 });
 $('board').addEventListener('mousemove', e => {
@@ -1174,7 +1178,7 @@ function onStructPointer(e) {
   if (st.type === 'bank') { e.preventDefault(); return showBankPop(st); }
   if (st.type === 'lab') { e.preventDefault(); return showLabPop(st); }
   if (st.type === 'sat') { e.preventDefault(); if (mode === 'scan' || mode === 'para') return setMode(null); return showSatPop(st); }
-  if (st.type !== 'silo' && st.type !== 'mortar') return;
+  if (st.type !== 'silo' && st.type !== 'mortar' && st.type !== 'layer') return;
   e.preventDefault();
   onStructKey(st);
 }
@@ -1191,7 +1195,7 @@ function showBankPop(bank) {
   pop.querySelectorAll('[data-k]').forEach(b => b.onclick = () => sendAct({ type: 'deposit', bank: bank.id, kind: b.dataset.k }));
 }
 const TECH_ICON = Object.fromEntries(['amph', 'art', 'fert', 'acad'].map(k => [k, `<img class="techi" src="/pieces/tech-${k}.png" alt="">`]));
-const TECH_SHORT = { amph: 'Сквозь воду', art: 'Ракеты +6 клеток и 5 шт., миномёт точнее', fert: '+1 монета с каждой фермы', acad: 'Казарма раз в 2 хода, шанс ладьи' };
+const TECH_SHORT = { amph: 'Сквозь воду', art: 'Ракеты +6 клеток и 5 шт., гранатомёт точнее', fert: '+1 монета с каждой фермы', acad: 'Казарма раз в 2 хода, шанс ладьи' };
 // ---------- спутник 5G: меню (просвет кустов / десант) ----------
 const PARA = { kinds: [] };
 function showSatPop(sat, page) {
@@ -1337,9 +1341,9 @@ function canPlanBuild(type) {
   if (type === 'build') return coins >= S.cfg.pawnCost && E.pawnsOf(S, me).length < E.farmCap(S, me);
   return E.canStruct(S, me, type, coins);
 }
-const BUILD_IMG = { build: 'farm', house: 'house', silo: 'silo', mortar: 'mortar', aa: 'aa', bag: 'bag', tower: 'tower', lab: 'lab', barracks: 'barracks', mine: 'mine', boat: 'boat', sat: 'sat', turret: 'turret', mg: 'mg', wire: 'wire', flamer: 'flamer', depot: 'depot', forge: 'forge' };
-const BUILD_NAME = { build: 'ферму', house: 'дом', silo: 'ракетную станцию', mortar: 'миномёт', aa: 'пушку ПВО', bag: 'спальный мешок', tower: 'башню', lab: 'лабораторию', barracks: 'казарму', mine: 'мину', boat: 'судно', sat: 'спутник 5G', turret: 'турель', mg: 'пулемёт', wire: 'колючую проволоку', flamer: 'огнемёт', depot: 'склад патронов', forge: 'кузницу' };
-const BUILD_MODES = ['build', 'house', 'silo', 'mortar', 'aa', 'bag', 'tower', 'lab', 'barracks', 'mine', 'boat', 'sat', 'turret', 'mg', 'wire', 'flamer', 'depot', 'forge'];
+const BUILD_IMG = { build: 'farm', house: 'house', silo: 'silo', mortar: 'mortar', layer: 'layer', aa: 'aa', bag: 'bag', tower: 'tower', lab: 'lab', barracks: 'barracks', mine: 'mine', boat: 'boat', sat: 'sat', turret: 'turret', mg: 'mg', wire: 'wire', flamer: 'flamer', depot: 'depot', forge: 'forge' };
+const BUILD_NAME = { build: 'ферму', house: 'дом', silo: 'ракетную станцию', mortar: 'гранатомёт', layer: 'миномёт', aa: 'пушку ПВО', bag: 'спальный мешок', tower: 'башню', lab: 'лабораторию', barracks: 'казарму', mine: 'мину', boat: 'судно', sat: 'спутник 5G', turret: 'турель', mg: 'пулемёт', wire: 'колючую проволоку', flamer: 'огнемёт', depot: 'склад патронов', forge: 'кузницу' };
+const BUILD_MODES = ['build', 'house', 'silo', 'mortar', 'layer', 'aa', 'bag', 'tower', 'lab', 'barracks', 'mine', 'boat', 'sat', 'turret', 'mg', 'wire', 'flamer', 'depot', 'forge'];
 function planBuild(type, x, y) {
   if (!canPlanBuild(type)) { play('illegal'); return toast(`К следующему ходу будет ${coinsNextTurn()} монет — не хватит`, 'err'); }
   premove = { t: 'build', type, x, y }; setMode(null); play('move-self', 0.5); renderHl();
@@ -1398,14 +1402,15 @@ document.addEventListener('keydown', e => {
   else if (k === 'v' || k === 'м') toggleStruct('aa');
   else if (k === 'b' || k === 'и') toggleStruct('bag');
   else if (k === 'g' || k === 'п') { const mo = E.structsOf(S, me, 'mortar').find(o => E.siloReady(S, o) && !(S.strikes || []).some(q => q.silo === o.id)); if (mo) onStructKey(mo); else toggleStruct('mortar'); }
+  else if (k === 'q' || k === 'й') { const lo = E.structsOf(S, me, 'layer').find(o => E.siloReady(S, o)); if (lo) onStructKey(lo); else toggleStruct('layer'); }
   else if ((k === 'y' || k === 'н') && E.structsOf(S, me, 'sat').length) { const sa = E.structsOf(S, me, 'sat')[0]; if (mode === 'scan' || mode === 'para' || popEl) { setMode(null); closePop(); } else showSatPop(sa); }
   else if (EXTRA_KEYS[k]) toggleStruct(EXTRA_KEYS[k]);
 });
 const EXTRA_KEYS = { y: 'sat', 'н': 'sat', n: 'tower', 'т': 'tower', m: 'lab', 'ь': 'lab', k: 'barracks', 'л': 'barracks', l: 'mine', 'д': 'mine', j: 'boat', 'о': 'boat', g: 'mortar', 'п': 'mortar', u: 'turret', 'г': 'turret', i: 'mg', 'ш': 'mg', o: 'wire', 'щ': 'wire', p: 'flamer', 'з': 'flamer', h: 'depot', 'р': 'depot', f: 'forge', 'а': 'forge' };
 function onStructKey(si) {
   const mo = si.type === 'mortar';
-  if (mo && (S.strikes || []).some(o => o.silo === si.id)) { play('illegal'); return toast('Миномёт уже навёл удар — снаряд вылетит в начале твоего хода', 'err'); }
-  if (!E.siloReady(S, si)) { play('illegal'); const w = E.siloWait(S, si); return toast(`${mo ? 'Миномёт' : 'Станция'} перезаряжается: ещё ${w} ${ru(w, 'ход', 'хода', 'ходов')}`, 'err'); }
+  if (mo && (S.strikes || []).some(o => o.silo === si.id)) { play('illegal'); return toast('Гранатомёт уже навёл удар — снаряд вылетит в начале твоего хода', 'err'); }
+  if (!E.siloReady(S, si)) { play('illegal'); const w = E.siloWait(S, si); return toast(`${mo ? 'Гранатомёт' : si.type === 'layer' ? 'Миномёт' : 'Станция'} перезаряжается: ещё ${w} ${ru(w, 'ход', 'хода', 'ходов')}`, 'err'); }
   setMode(mode === 'aim' && sel === si.id ? null : 'aim', si.id);
 }
 function toggleStruct(type) {
@@ -1630,6 +1635,39 @@ async function animateEvents(ev) {
     if (d && !document.hidden) await sleep(d / animSpeed);
   }
 }
+// ---------- сапёр: цифры на открытых клетках, флажки ----------
+const FLAG_SVG = '<svg viewBox="0 0 24 24"><rect x="11" y="3.5" width="2.2" height="14" fill="#111"/><path d="M13.2 3.5 L4.5 7.6 L13.2 11.6 Z" fill="#e3231b"/><path d="M9 16.2h6.4v1.8H9zM6.4 18h11.6v2.4H6.4z" fill="#111"/></svg>';
+const SWEEP_COL = ['', '#1d3bff', '#0b8a0b', '#e31b1b', '#0b1a80', '#7d0b0b', '#078080', '#111', '#808080'];
+let myFlags = new Set(), flagsGame = null;
+function renderSweep() {
+  const L = $('layerSweep'); if (!L) return; L.innerHTML = '';
+  if (!S || S.together) return;
+  const gid = S.decorSeed + ':' + S.size; if (flagsGame !== gid) { myFlags = new Set(); flagsGame = gid; }
+  const frag = document.createDocumentFragment();
+  for (const c of S.sweep || []) {
+    const k = Array.isArray(c) ? c[0] : c, n = Array.isArray(c) ? c[1] : 0;
+    const d = document.createElement('div'); d.className = 'swc' + (n ? ' n' : ''); d.style.transform = T(k % N, (k / N) | 0);
+    if (n) d.innerHTML = `<b style="color:${SWEEP_COL[n]}">${n}</b>`;
+    frag.appendChild(d);
+  }
+  for (const k of myFlags) { const d = document.createElement('div'); d.className = 'swflag'; d.style.transform = T(k % N, (k / N) | 0); d.innerHTML = FLAG_SVG; frag.appendChild(d); }
+  L.appendChild(frag);
+}
+/** Фигура стоит на мине: выбрать, кого подставить. */
+function checkMinePend() {
+  const mp = S && S.minePend, open = popEl && popEl.classList.contains('minepop');
+  if (!mp || mp.pid !== me || !canAct()) { if (open) closePop(); return; }
+  if (open) return;
+  closePop();
+  const opts = mp.opts.map(id => S.pieces.find(o => o.id === id)).filter(Boolean), on = S.pieces.find(o => o.id === mp.piece);
+  const pop = document.createElement('div'); pop.className = 'pop minepop';
+  pop.innerHTML = `<h5><i>${pieceSVG('mine', '#d94a3a')}</i>Щёлк! Мина</h5><small>${on ? E.PIECE_NAMES[on.kind] : 'Фигура'} стоит на мине. Подставь соседнюю фигуру — взорвётся она, а эта встанет на её место.</small>`
+    + `<div class="ups">${opts.map(o => `<button class="btn gray sm" data-pc="${o.id}"><i class="pi">${pieceSVG(PIECE_KEYS[o.kind], myP().color)}</i><b>${E.PIECE_NAMES[o.kind]}</b><small>подставить</small></button>`).join('')}</div>`
+    + `<button class="btn red sm boom">Принять взрыв</button>`;
+  popAt(pop, mp, 260);
+  pop.querySelectorAll('[data-pc]').forEach(b => b.onclick = () => { closePop(); sendAct({ type: 'mineswap', with: +b.dataset.pc }); });
+  pop.querySelector('.boom').onclick = () => { closePop(); sendAct({ type: 'mineswap' }); };
+}
 // Скелет: спрайт 442×184, 23 кадра по 25 к/с, бежит справа налево поверх доски
 const SKEL = { w: 442, h: 184, n: 23, fps: 25 }; let skelImg = null, skelBusy = false;
 function skeletonRun() {
@@ -1648,7 +1686,22 @@ function skeletonRun() {
 }
 const center = (x, y) => [(x + 0.5) * s, (y + 0.5) * s];
 const FX = {
-  skeleton() { setTimeout(skeletonRun, 250); },   // скелет выпал на сервере — видят все
+  skeleton() { setTimeout(skeletonRun, 250); },
+  bush_eat(e) { S.bush = (S.bush || []).filter(i => i !== e.y * N + e.x); renderChaos(); renderDecor(); burst(...center(e.x, e.y), '#5fbf3a', 14, 2.2); puff(...center(e.x, e.y), 6, 0.7); play('capture', 0.6); },
+  minelay(e) {   // миномёт: снаряды летят в квадрат 5×5; свои видят, куда легли мины
+    const from = e.from, cells = e.cells || [0, 1, 2, 3].map(i => [e.x + ((i % 2) * 2 - 1), e.y + ((i >> 1) * 2 - 1)]);
+    zoneFlash(e.x, e.y, e.id === me, false);
+    play('mortar-shot', 0.9);
+    cells.forEach((c, i) => setTimeout(() => {
+      const path = rocketPath(from || [c[0] - 6, c[1] - 8], c, rseed(e.silo || 1, i));
+      flyRocket(path, from ? 0 : 0.6, 1, 900, { fadeIn: !from }).then(() => { puff(...center(...c), 6, 0.8); burst(...center(...c), '#c9b58a', 8, 1.6, { g: 0.05, life: 16 }); if (i === 0) play('move-opponent', 0.6); });
+    }, i * 140));
+  },
+  mine_click(e) {   // щелчок: фигура встала на мину
+    play('tick', 0.9); const [cx, cy] = center(e.x, e.y); burst(cx, cy, '#ffe27a', 6, 1.2, { life: 10 });
+    const o = [...pcs.values()].find(q => q.id === e.piece); if (o) o.body.animate([{ transform: 'none' }, { transform: 'translateY(-10%) scale(1.05)' }, { transform: 'none' }], { duration: 300 });
+  },
+  mine_swap(e) { play('move-self', 0.7); },   // скелет выпал на сервере — видят все
   move(e, d) {
     setTimeout(renderGrass, 300);
     if (e.brilliant && e.to) setTimeout(() => brilliantFx(e), 260);
@@ -3856,7 +3909,9 @@ function renderPanel() {
   else if (mode === 'boat') coach = `Рыбацкое судно ставится на воду рядом с королём, ладьёй или ферзём. Пустое ходит на 1 клетку по воде; фигура может запрыгнуть на него и плыть своим ходом. Доход +${S.cfg.fishIncome} — только на рыбной точке 🐟 (одна на озеро).`;
   else if (mode === 'boatmove') coach = 'Куда поплыть? Чем дальше от берега, тем больше улов.';
   else if (mode === 'house') coach = `Дом увеличивает лимит ферм на ${S.cfg.housePawns}. Можно до ${S.cfg.maxHouses} домов. Выбери клетку рядом с королём, ладьёй или ферзём.`;
-  else if (mode === 'mortar') coach = `Миномёт (${S.cfg.mortarCost} монет): бьёт одним снарядом по любой клетке карты, перезарядка ${S.cfg.mortarCooldown} ход. В ${Math.round(S.cfg.mortarMiss * 100)}% случаев снаряд уходит в соседнюю клетку крестом. Вражеская ПВО сбивает его всегда.`;
+  else if (mode === 'layer') coach = `Миномёт (${S.cfg.layerCost} монет): раз в ${S.cfg.layerCooldown} хода сразу кладёт ${S.cfg.layerMines} мины в квадрат 5×5 на расстоянии до ${S.cfg.siloRange} клеток. Одну мину видят все — над ней флажок. Ставится рядом с королём, ладьёй или ферзём.`;
+  else if (mode === 'aim' && S.structs.find(o => o.id === sel)?.type === 'layer') coach = 'Куда класть мины? Жёлтый квадрат 5×5 — туда упадут 4 мины (только на пустые клетки).';
+  else if (mode === 'mortar') coach = `Гранатомёт (${S.cfg.mortarCost} монет): бьёт одним снарядом по любой клетке карты, перезарядка ${S.cfg.mortarCooldown} ход. В ${Math.round(S.cfg.mortarMiss * 100)}% случаев снаряд уходит в соседнюю клетку крестом. Вражеская ПВО сбивает его всегда.`;
   else if (mode === 'aim' && S.structs.find(o => o.id === sel)?.type === 'mortar') coach = 'Куда стрелять? Любая клетка. Красный крест — куда может упасть снаряд (в центр с шансом 80%).';
   else if (mode === 'silo') coach = `Ракетная станция раз в ${S.cfg.siloCooldown} хода запускает залп из ${S.cfg.salvo} ракет на расстояние до ${S.cfg.siloRange} клеток. Выбери клетку рядом с королём, ладьёй или ферзём.`;
   else if (mode === 'bag') coach = `Спальный мешок спасает короля: если его возьмут, он появится на мешке, но все твои монеты достанутся тому, кто его взял. Мешок один на доске, за партию — ${S.cfg.bagsPerGame}.`;
@@ -3870,7 +3925,7 @@ function renderPanel() {
     const bdis = (type, cantNow) => my ? (cantNow ? 'disabled' : '') : (canPlan() && canPlanBuild(type) ? '' : 'disabled');
     const shopOk = k => my ? E.canBuy(S, me, k) : canPlan() && E.canBuy(S, me, k, coinsNextTurn());
     acts = `<div class="shop">${[5, 1, 2, 3, 4].map(k => `<button class="shopbtn ${mode === 'buy' && buyKind === k ? 'on' : ''} ${!my ? 'plan' : ''}" data-buy="${k}" ${shopOk(k) ? '' : 'disabled'}><span class="si">${pieceSVG(PIECE_KEYS[k], p.color)}</span><b>${E.PIECE_NAMES[k]}</b><small>${S.cfg.buy[k]} ${ic('brick')}</small><kbd>${k}</kbd></button>`).join('')}</div>
-      <div class="acts compact">${ACT_LIST.filter(([t]) => S.together ? !['aa', 'tower', 'house', 'bag', 'sat', 'lab'].includes(t) : !['turret', 'mg', 'wire', 'flamer', 'depot', 'forge'].includes(t)).map(([type, key]) => type === 'silo' ? siloBtn(p, dis) : type === 'mortar' ? mortarBtn(p, dis, bdis) : actBtn(p, type, key, bdis)).join('')}
+      <div class="acts compact">${ACT_LIST.filter(([t]) => S.together ? !['aa', 'tower', 'house', 'bag', 'sat', 'lab', 'layer'].includes(t) : !['turret', 'mg', 'wire', 'flamer', 'depot', 'forge'].includes(t)).map(([type, key]) => type === 'silo' ? siloBtn(p, dis) : type === 'mortar' ? mortarBtn(p, dis, bdis) : type === 'layer' ? mortarBtn(p, dis, bdis, 'layer', 'Q') : actBtn(p, type, key, bdis)).join('')}
     </div>`;
   }
   const isMe = turnCur === me && !S.over;
@@ -3891,7 +3946,7 @@ function renderPanel() {
   });
   el.querySelectorAll('.act').forEach(b => {
     const a = b.dataset.a;
-    const click = () => { if (a === 'fire') onStructKey(E.structsOf(S, me, 'silo')[0]); else if (a === 'mfire') onStructKey(E.structsOf(S, me, 'mortar').find(o => +o.id === +b.dataset.m)); else if (a === 'build') toggleBuild(); else toggleStruct(a); };
+    const click = () => { if (a === 'fire') onStructKey(E.structsOf(S, me, 'silo')[0]); else if (a === 'mfire') onStructKey(S.structs.find(o => +o.id === +b.dataset.m)); else if (a === 'build') toggleBuild(); else toggleStruct(a); };
     if (a === 'fire' || a === 'mfire') b.onclick = click; else b.onpointerdown = e => shopDrag(e, b, a, null, click);
   });
   if ($('btnPause')) $('btnPause').onclick = () => send({ t: 'pause_req' });
@@ -3947,7 +4002,9 @@ const TIPS = [
   'ПВО бросает кубик: «1» — сбивает одну ракету, «6» — все, иначе две.',
   'Держи больше фигур в зоне 5×5 вокруг города, чтобы захватить его: +5 монет каждый ход.',
   'Шахта даёт +3 монеты за ход тому, у кого больше фигур в квадрате 3×3 вокруг неё.',
-  'Миномёт бьёт по любой клетке карты, но вражеская ПВО сбивает его снаряд всегда.',
+  'Гранатомёт бьёт по любой клетке карты, но вражеская ПВО сбивает его снаряд всегда.',
+  'Миномёт сразу кладёт 4 мины в квадрат 5×5. Одна из них с флажком — её видят все.',
+  'Цифры в углу клеток — сапёр: сколько чужих мин рядом. Открываются там, где побывали твои фигуры. Shift + правый клик — свой флажок.',
   'Аирдроп: ящик в центре даёт коня, слона или ладью и 15 монет — встань на него первым.',
   'Когда арена сжалась до 6×6, начинается пожар: уводи фигуры с клетки, помеченной огоньком.',
   'Пешка всегда может шагнуть на 1 или на 2 клетки вперёд.',
@@ -3975,20 +4032,20 @@ function showTip() {
   }
 }
 showTip(); setInterval(showTip, 15000);
-const ACT_LIST = [['build', 'Z'], ['house', 'X'], ['silo', 'C'], ['mortar', 'G'], ['aa', 'V'], ['bag', 'B'], ['tower', 'N'], ['lab', 'M'], ['barracks', 'K'], ['mine', 'L'], ['boat', 'J'], ['sat', 'Y'], ['turret', 'U'], ['mg', 'I'], ['flamer', 'P'], ['wire', 'O'], ['depot', 'H'], ['forge', 'F']];
-const ACT_NAMES = { mortar: 'Миномёт', build: 'Ферма', house: 'Дом', aa: 'ПВО', bag: 'Спальник', tower: 'Башня', lab: 'Лаборатория', barracks: 'Казарма', mine: 'Мина', boat: 'Судно', sat: 'Спутник 5G', turret: 'Турель', mg: 'Пулемёт', wire: 'Проволока', flamer: 'Огнемёт', depot: 'Склад', forge: 'Кузница' };
+const ACT_LIST = [['build', 'Z'], ['house', 'X'], ['silo', 'C'], ['mortar', 'G'], ['layer', 'Q'], ['aa', 'V'], ['bag', 'B'], ['tower', 'N'], ['lab', 'M'], ['barracks', 'K'], ['mine', 'L'], ['boat', 'J'], ['sat', 'Y'], ['turret', 'U'], ['mg', 'I'], ['flamer', 'P'], ['wire', 'O'], ['depot', 'H'], ['forge', 'F']];
+const ACT_NAMES = { mortar: 'Гранатомёт', layer: 'Миномёт', build: 'Ферма', house: 'Дом', aa: 'ПВО', bag: 'Спальник', tower: 'Башня', lab: 'Лаборатория', barracks: 'Казарма', mine: 'Мина', boat: 'Судно', sat: 'Спутник 5G', turret: 'Турель', mg: 'Пулемёт', wire: 'Проволока', flamer: 'Огнемёт', depot: 'Склад', forge: 'Кузница' };
 function actBtn(p, type, key, bdis) {
   const cost = type === 'build' ? S.cfg.pawnCost : E.structCost(S, me, type);
   const cnt = type !== 'build' && S.cfg[E.STRUCT[type]?.max] >= 99 ? `${E.countOf(S, me, type)}` : type === 'build' ? `${E.pawnsOf(S, me).length}/${E.farmCap(S, me)}` : type === 'bag' ? `ост. ${E.bagsLeft(S, me)}` : `${E.countOf(S, me, type)}/${S.cfg[E.STRUCT[type].max]}`;
   const can = type === 'build' ? E.canBuild(S, me) : E.canStruct(S, me, type);
   return `<button class="act ${mode === type ? 'on' : ''}" data-a="${type}" ${bdis(type, !can)} title="${ACT_NAMES[type]} · ${key}"><span class="ai">${pieceSVG(BUILD_IMG[type], p.color)}</span><span class="at"><b>${ACT_NAMES[type]}</b><small>${cost} ${ic('brick')} · ${cnt}</small></span><kbd>${key}</kbd></button>`;
 }
-function mortarBtn(p, dis, bdis) {
-  const ms = E.structsOf(S, me, 'mortar');
+function mortarBtn(p, dis, bdis, type = 'mortar', key = 'G') {
+  const ms = E.structsOf(S, me, type);
   const ready = ms.find(o => E.siloReady(S, o) && !(S.strikes || []).some(q => q.silo === o.id));
-  if (!ms.length || (!ready && E.canStruct(S, me, 'mortar'))) return actBtn(p, 'mortar', 'G', bdis);
-  if (!ready) return `<button class="act fire" disabled><span class="ai">${pieceSVG('mortar', p.color)}</span><span class="at"><b>Миномёт</b><small>заряжается</small></span><kbd>G</kbd></button>`;
-  return `<button class="act fire ${mode === 'aim' && sel === ready.id ? 'on' : ''}" data-a="mfire" data-m="${ready.id}" ${dis(false)}><span class="ai">${pieceSVG('mortar', p.color)}</span><span class="at"><b>Огонь!</b><small>любая клетка</small></span><kbd>G</kbd></button>`;
+  if (!ms.length || (!ready && E.canStruct(S, me, type))) return actBtn(p, type, key, bdis);
+  if (!ready) return `<button class="act fire" disabled><span class="ai">${pieceSVG(type, p.color)}</span><span class="at"><b>${ACT_NAMES[type]}</b><small>заряжается</small></span><kbd>${key}</kbd></button>`;
+  return `<button class="act fire ${mode === 'aim' && sel === ready.id ? 'on' : ''}" data-a="mfire" data-m="${ready.id}" ${dis(false)}><span class="ai">${pieceSVG(type, p.color)}</span><span class="at"><b>${type === 'layer' ? 'Мины!' : 'Огонь!'}</b><small>${type === 'layer' ? `до ${S.cfg.siloRange} клеток` : 'любая клетка'}</small></span><kbd>${key}</kbd></button>`;
 }
 function siloBtn(p, dis) {
   const si = E.structsOf(S, me, 'silo')[0], my = canAct();
@@ -4166,7 +4223,7 @@ function renderPlayersTab() {
 // ======================= ЧАТ, ТОСТЫ, МОДАЛКИ =======================
 let unread = false;
 function addChat(i, quiet) {
-  const d = document.createElement('div'); d.className = 'cm' + (i.sys ? ' sys' : '');
+  const d = document.createElement('div'); d.className = 'cm' + (i.sys ? ' sys' : '') + (i.ach ? ' achmsg ' + i.ach : '');
   d.innerHTML = i.sys ? esc(i.text) : `<b style="color:${i.color}">${esc(i.name)}</b>${esc(i.text)}`;
   const L = $('chatList'); L.appendChild(d); L.scrollTop = L.scrollHeight;
   if (!quiet && !i.sys && (!$('tab-game').classList.contains('on') || $('chatBox').classList.contains('hidden'))) $('chatBadge').classList.remove('hidden');
@@ -4378,7 +4435,7 @@ function renderRules() {
 
 // ======================= ВЕРСИЯ =======================
 // Меняй при каждом обновлении: номер и три слова о главном.
-const VERSION = { n: 86, note: 'легендарное достижение за скелета' };
+const VERSION = { n: 87, note: 'миномёт с минами, гранатомёт, сапёр, мины останавливают фигуры, кусты можно есть' };
 $('ver').textContent = `version ${VERSION.n}: ${VERSION.note}`;
 
 // ======================= СТАРТ =======================
@@ -4388,4 +4445,4 @@ fillIcons(document.body);
 Promise.all([loadPieces(), initSound()]).then(() => { initHome(); renderRules(); route(); });
 requestAnimationFrame(fxLoop);
 watchEmoji();
-window.__ca = { skeletonRun, achToast, openAch, send: o => send(o), animateEvents: ev => animateEvents(ev), canAct: () => canAct(), S: () => S, E, act: a => sendAct(a), me: () => me };   // для отладки из консоли
+window.__ca = { skeletonRun, renderSweep, checkMinePend, addChat, achToast, openAch, send: o => send(o), animateEvents: ev => animateEvents(ev), canAct: () => canAct(), S: () => S, E, act: a => sendAct(a), me: () => me };   // для отладки из консоли

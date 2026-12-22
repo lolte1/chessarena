@@ -262,6 +262,8 @@ function updPiece(o, pc) {
     if (ar.dataset.k !== key) { ar.dataset.k = key; ar.innerHTML = (pc.dir == null ? [0, 1, 2, 3] : [pc.dir]).map(d => `<i style="--d:${d * 90}deg"></i>`).join(''); }
   }
   void p;
+  o.el.classList.toggle('armored', !!pc.armor);
+  { let st = o.el.querySelector('.vstar'); if (pc.star && !st) { st = document.createElement('i'); st.className = 'vstar'; st.textContent = '★'; o.el.appendChild(st); } else if (!pc.star && st) st.remove(); }
   let bd = o.el.querySelector('.badge');
   if (pc.brilliant && !bd) { bd = document.createElement('div'); bd.className = 'badge'; bd.innerHTML = badgeSVG(4); o.el.appendChild(bd); }
   else if (!pc.brilliant && bd) bd.remove();
@@ -342,7 +344,7 @@ function makeStruct(st) {
   el.className = 'obj st ' + st.type + ' t-' + st.type; el.dataset.sid = st.id;   // t-тип: класс «mine» занят под «моя постройка» el.style.setProperty('--c', colorOf(st.owner));
   el.innerHTML = `<div class="plate"></div><div class="body">${pieceSVG(st.type, colorOf(st.owner))}</div>${st.type === 'aa' || st.type === 'tower' ? '<div class="zone"></div>' : ''}${['silo', 'mortar', 'barracks', 'bank', 'lab'].includes(st.type) ? '<div class="cd"></div>' : ''}`;
   el.addEventListener('pointerdown', onStructPointer);
-  if (st.type === 'mg') el.insertAdjacentHTML('beforeend', '<i class="mgarrow"></i>');
+  if (st.type === 'mg' || st.type === 'flamer') el.insertAdjacentHTML('beforeend', '<i class="mgarrow"></i>');
   $('layerObj').appendChild(el);
   const o = { el, owner: st.owner, type: st.type, x: st.x, y: st.y };
   sts.set(st.id, o);
@@ -352,8 +354,11 @@ function updStruct(o, st) {
   o.x = st.x; o.y = st.y;
   o.el.style.transform = T(st.x, st.y); o.el.style.zIndex = 9 + st.y * 2;
   o.el.classList.toggle('mine', st.owner === me);
-  if (st.type === 'mg') setMgDir(o, st.dir || 0);
+  if (st.type === 'mg' || st.type === 'flamer') setMgDir(o, st.dir || 0);
   o.el.classList.toggle('hurt', !!st.dmg);
+  { let ub = o.el.querySelector('.upb'); const un = st.up && E.UPGRADES[st.type]?.[st.up]?.[0];
+    if (un && !ub) { ub = document.createElement('b'); ub.className = 'upb'; o.el.appendChild(ub); } if (ub) { if (un) ub.textContent = un; else ub.remove(); } }
+  if (st.type === 'wire') o.el.style.setProperty('--wf', (st.hp ?? S.cfg.wireHp) / S.cfg.wireHp);
   if (st.ammo != null) {
     let am = o.el.querySelector('.ammo'); if (!am) { am = document.createElement('b'); am.className = 'ammo'; o.el.appendChild(am); }
     am.textContent = st.ammo; o.el.classList.toggle('noammo', !st.ammo); am.classList.toggle('low', st.ammo <= 2);
@@ -381,21 +386,60 @@ function setMgDir(o, dir) {
   o.el.classList.toggle('aimleft', dir === 5 || dir === 6 || dir === 7);
   const a = o.el.querySelector('.mgarrow'); if (a) a.style.transform = `rotate(${MG_ANG[dir]}deg)`;
 }
+const partIc = () => '<img class="partic" src="/pieces/part.png" alt="">';
+function upgradeHTML(g) {
+  const tree = E.UPGRADES[g.type]; if (!tree) return '';
+  if (g.up) return `<div class="upnow">${partIc()} ${tree[g.up][0]}: ${tree[g.up][1]}</div>`;
+  const ok = (S.parts || 0) >= S.cfg.upParts;
+  return `<div class="ups">${Object.entries(tree).map(([k, [n, t]]) => `<button class="btn ${ok ? 'green' : 'gray'} sm" data-up="${k}" ${ok ? '' : 'disabled'} title="${t}"><b>${n}</b><small>${t}</small><i>${S.cfg.upParts} ${partIc()}</i></button>`).join('')}</div>`;
+}
+function popAt(pop, g, h) {
+  $('board').appendChild(pop); popEl = pop;
+  pop.addEventListener('pointerdown', ev => ev.stopPropagation());
+  pop.style.left = Math.max(0, Math.min((g.x + 1 - view.ox) * s * view.k, N * s - 240)) + 'px'; pop.style.top = Math.max(0, Math.min((g.y - view.oy) * s * view.k - 40, N * s - h)) + 'px';
+  pop.querySelectorAll('[data-up]').forEach(b => b.onclick = () => { closePop(); sendAct({ type: 'upgrade', st: g.id, path: b.dataset.up }); });
+}
 function showGunPop(g) {
   closePop();
   const pop = document.createElement('div'); pop.className = 'pop mgpop';
-  const mg = g.type === 'mg', own = g.owner === me, c = S.cfg, p = myP();
+  const aim = g.type === 'mg' || g.type === 'flamer', own = g.owner === me, c = S.cfg, p = myP();
   const order = [7, 0, 1, 6, -1, 2, 5, 4, 3], arrows = ['↑', '↗', '→', '↘', '↓', '↙', '←', '↖'];
   const can = E.canReload(S, me, g) && p.blocks >= c.ztReloadCost;
-  const why = g.ammo >= c.ztAmmo ? 'Патроны полные' : !E.canReload(S, me, g) ? 'Подведи свою фигуру вплотную' : p.blocks < c.ztReloadCost ? 'Не хватает монет' : 'Тратит ход';
-  pop.innerHTML = `<h5><i>${pieceSVG(g.type, colorOf(g.owner))}</i>${mg ? 'Пулемёт' : 'Турель'} · ${g.ammo}/${c.ztAmmo}</h5>` +
-    `<button class="btn green sm reload" ${can ? '' : 'disabled'}>Перезарядить · ${c.ztReloadCost} ${ic('brick')}</button><small>${why}</small>` +
-    (mg && own ? `<div class="mggrid">${order.map(d => d < 0 ? '<span></span>' : `<button class="btn gray sm ${g.dir === d ? 'on' : ''}" data-d="${d}">${arrows[d]}</button>`).join('')}</div><small>Бьёт до ${c.mgHits} зомби на ${c.mgRange} клеток, пока своя фигура вплотную. Поворот тратит ход.</small>` : mg ? '' : `<small>Стреляет по зомби в ${c.turretRadius} клетках, один выстрел за круг.</small>`);
-  $('board').appendChild(pop); popEl = pop;
-  pop.addEventListener('pointerdown', ev => ev.stopPropagation());
-  pop.style.left = Math.max(0, Math.min((g.x + 1 - view.ox) * s * view.k, N * s - 210)) + 'px'; pop.style.top = Math.max(0, Math.min((g.y - view.oy) * s * view.k - 40, N * s - (mg ? 290 : 150))) + 'px';
+  const why = g.ammo >= c.ztAmmo ? 'Патроны полные' : !E.canReload(S, me, g) ? 'Подведи свою фигуру вплотную' : p.blocks < c.ztReloadCost ? 'Не хватает монет' : 'Тратит действие';
+  const name = { turret: 'Турель', mg: 'Пулемёт', flamer: 'Огнемёт' }[g.type];
+  pop.innerHTML = `<h5><i>${pieceSVG(g.type, colorOf(g.owner))}</i>${name} · ${g.ammo}/${c.ztAmmo}</h5>` +
+    `<button class="btn green sm reload" ${can ? '' : 'disabled'}>Перезарядить · ${c.ztReloadCost} ${ic('brick')}</button><small>${why}</small>` + upgradeHTML(g) +
+    (aim && own ? `<div class="mggrid">${order.map(d => d < 0 ? '<span></span>' : `<button class="btn gray sm ${g.dir === d ? 'on' : ''}" data-d="${d}">${arrows[d]}</button>`).join('')}</div><small>Поворот тратит действие.</small>` : '');
+  popAt(pop, g, aim ? 420 : 260);
   pop.querySelector('.reload').onclick = () => { closePop(); sendAct({ type: 'reload', st: g.id }); };
   pop.querySelectorAll('[data-d]').forEach(b => b.onclick = () => { closePop(); if (+b.dataset.d !== g.dir) sendAct({ type: 'mgdir', mg: g.id, dir: +b.dataset.d }); });
+}
+function showMortarPop(g) {
+  closePop();
+  const pop = document.createElement('div'); pop.className = 'pop mgpop';
+  pop.innerHTML = `<h5><i>${pieceSVG('mortar', myP().color)}</i>Миномёт</h5><button class="btn green sm fire">Огонь!</button>` + upgradeHTML(g);
+  popAt(pop, g, 260);
+  pop.querySelector('.fire').onclick = () => { closePop(); onStructKey(g); };
+}
+function showForgePop(f) {
+  closePop();
+  const pop = document.createElement('div'); pop.className = 'pop mgpop';
+  const near = S.pieces.filter(o => o.owner === me && Math.max(Math.abs(o.x - f.x), Math.abs(o.y - f.y)) === 1);
+  const ok = (S.parts || 0) >= S.cfg.armorParts;
+  pop.innerHTML = `<h5><i>${pieceSVG('forge', colorOf(f.owner))}</i>Кузница</h5><small>Броня держит один укус зомби. Стоит ${S.cfg.armorParts} ${partIc()}, тратит действие.</small><div class="ups">${near.length ? near.map(o => `<button class="btn ${ok && !o.armor ? 'green' : 'gray'} sm" data-pc="${o.id}" ${ok && !o.armor ? '' : 'disabled'}><i class="pi">${pieceSVG(PIECE_KEYS[o.kind], myP().color)}</i><b>${E.PIECE_NAMES[o.kind]}</b><small>${o.armor ? 'уже в броне' : 'надеть броню'}</small></button>`).join('') : '<small>Поставь свою фигуру вплотную к кузнице.</small>'}</div>`;
+  popAt(pop, f, 260);
+  pop.querySelectorAll('[data-pc]').forEach(b => b.onclick = () => { closePop(); sendAct({ type: 'armor', forge: f.id, piece: +b.dataset.pc }); });
+}
+// ---------- детали на земле ----------
+const lootEls = new Map();
+function renderLoot() {
+  const keep = new Set();
+  for (const l of S.loot || []) {
+    keep.add(l.id); let el = lootEls.get(l.id);
+    if (!el) { el = document.createElement('div'); el.className = 'obj loot'; el.innerHTML = '<img src="/pieces/part.png" alt=""><b></b>'; $('layerObj').appendChild(el); lootEls.set(l.id, el); }
+    el.style.transform = T(l.x, l.y); el.style.zIndex = 8 + l.y * 2; el.querySelector('b').textContent = l.n > 1 ? l.n : '';
+  }
+  for (const [id, el] of lootEls) if (!keep.has(id)) { el.remove(); lootEls.delete(id); }
 }
 // ---------- намерения орды ----------
 let showPlans = localStorage.getItem('ca.plans') !== '0';
@@ -444,7 +488,7 @@ function renderZtHud() {
   const next = (S.zombieWave || 0) >= c.ztWaves ? '' : (() => { let r = Math.max(S.round + 1, c.ztFirst); while ((r - c.ztFirst) % c.ztEvery) r++; return ` · следующая на ${r - 1}-м круге`; })();
   const dead = p && p.alive ? S.players.filter(q => !q.alive && q.cause !== 'left') : [];
   const cur = E.currentId(S), cp = E.player(S, cur), acts = c.ztActions - (cp?.acted || 0);
-  const html = `<span class="zw">Волна <b>${S.zombieWave || 0}/${c.ztWaves}</b></span><span>🧟 ${left}${next}</span><span>🏰 ${S.fort.hp}/${S.fort.max}</span><span class="zacts ${cur === me ? 'me' : ''}" title="Действий в этом ходу">${[...Array(c.ztActions)].map((_, k) => `<i class="${k < acts ? 'on' : ''}"></i>`).join('')}</span><button class="btn gray sm" data-leg title="Кто есть кто">Зомби</button><button class="btn gray sm ${showPlans ? 'on' : ''}" data-pl title="Стрелки намерений">➚</button>${dead.map(q => `<button class="btn green sm" data-rev="${q.id}" ${canAct() && p.blocks >= c.reviveCost ? '' : 'disabled'}>♔ Вернуть ${esc(q.name)} · ${c.reviveCost}</button>`).join('')}`;
+  const html = `<span class="zw">Волна <b>${S.zombieWave || 0}/${c.ztWaves}</b></span><span>🧟 ${left}${next}</span><span>🏰 ${S.fort.hp}/${S.fort.max}</span><span class="zparts" title="Детали команды: улучшения построек и броня">${partIc()} ${S.parts || 0}</span><span class="zacts ${cur === me ? 'me' : ''}" title="Действий в этом ходу">${[...Array(c.ztActions)].map((_, k) => `<i class="${k < acts ? 'on' : ''}"></i>`).join('')}</span><button class="btn gray sm" data-leg title="Кто есть кто">Зомби</button><button class="btn gray sm ${showPlans ? 'on' : ''}" data-pl title="Стрелки намерений">➚</button>${dead.map(q => `<button class="btn green sm" data-rev="${q.id}" ${canAct() && p.blocks >= c.reviveCost ? '' : 'disabled'}>♔ Вернуть ${esc(q.name)} · ${c.reviveCost}</button>`).join('')}`;
   if (h.dataset.html !== html) {
     h.dataset.html = html; h.innerHTML = html;
     h.querySelectorAll('[data-rev]').forEach(b => b.onclick = () => sendAct({ type: 'revive', id: b.dataset.rev }));
@@ -601,6 +645,7 @@ function applyState() {
   if ((S.size || 20) !== N) syncSize();
   const warnRing = new Map(S.warn.map(w => [w.ring, w.dropRound - S.round]));
   const zgr = !!(S.together || S.cfg.zombie); $('board').classList.toggle('zmode', zgr);
+  setTimeout(renderLoot, 0);
   const zs = (S.decorSeed || 1) % 1000, f = S.fort, zdirt = (x, y) => (f && Math.max(Math.abs(x - f.x), Math.abs(y - f.y)) <= 1) || Math.sin(x * 0.55 + zs) + Math.sin(y * 0.62 + zs * 1.7) + Math.sin((x - y) * 0.41 + zs * 0.3) + Math.sin(((x * 7 + y * 13 + zs) % 17) * 0.9) * 0.5 > 1.35;
   setTimeout(renderPlans, 0);
   const vis = S.fog ? new Set(S.vis) : null;
@@ -888,9 +933,13 @@ function infoFor(x, y) {
     mine: 'Невидима врагам. Встал на неё — взрыв',
     turret: `Сама стреляет каждый круг по зомби в ${c.turretRadius} клетках`,
     mg: `Очередь на ${c.mgRange} клеток, до ${c.mgHits} зомби. Нужна своя фигура вплотную. Нажми — повернуть`,
+    flamer: `Пламя на ${c.flamerRange} клетки вперёд раз в круг. Щит не спасает, толстяк сгорает целиком. Нажми — повернуть`,
+    wire: `Зомби, вошедший сюда, застревает на круг. Выдерживает ${c.wireHp} зомби`,
+    depot: 'Турели, пулемёты и огнемёты в 2 клетках получают по патрону за круг',
+    forge: `Своя фигура вплотную получает броню: держит один укус. Стоит ${c.armorParts} деталь`,
     boat: 'Ходит по воде на 1; везёт фигуру. На рыбной точке +' + c.fishIncome,
     sat: 'Нажми — просвет 3 кустов или вызов десанта (тратит ход)',
-  }[st.type] || '', `Взять — +${Math.floor(c[E.STRUCT[st.type]?.cost] / 2) || 0}`] };
+  }[st.type] || '', st.up && E.UPGRADES[st.type] ? `Улучшение: ${E.UPGRADES[st.type][st.up][0]} — ${E.UPGRADES[st.type][st.up][1]}` : '', st.ammo != null ? `Патроны: ${st.ammo}/${c.ztAmmo}` : '', S.together ? '' : `Взять — +${Math.floor(c[E.STRUCT[st.type]?.cost] / 2) || 0}`] };
   const bt = (S.boats || []).find(o => o.x === x && o.y === y);
   if (bt) return { t: 'Рыбацкое судно', o: own(bt.owner), l: [`Ходит по воде на 1, везёт фигуру. На рыбной точке 🐟 +${c.fishIncome} за ход`] };
   const fm = (S.pawns || []).find(o => o.x === x && o.y === y);
@@ -924,6 +973,10 @@ function shopInfoFor(key) {
     barracks: ['Казарма', `Раз в ${c.barracksEvery} хода бесплатно даёт коня или слона`],
     mine: ['Мина', 'Невидима врагам. Встал на неё — взрыв. Ставится у короля или ладьи'],
     boat: ['Рыбацкое судно', `Ходит по воде на 1, везёт фигуру. На рыбной точке +${c.fishIncome} за ход`],
+    flamer: ['Огнемёт', `Пламя на ${c.flamerRange} клетки вперёд раз в круг, без стрелка. Щит не спасает. ${c.ztAmmo} залпов, каждый следующий на ${c.flamerStep} дороже`],
+    wire: ['Колючая проволока', `Зомби заходит на неё и застревает на круг. Выдерживает ${c.wireHp} зомби. Фигуры через неё не ходят`],
+    depot: ['Склад патронов', 'Турели, пулемёты и огнемёты в 2 клетках получают по патрону каждый круг'],
+    forge: ['Кузница', `Нажми на кузницу: своя фигура вплотную получает броню за ${c.armorParts} деталь. Броня держит один укус`],
     turret: ['Турель', `Сама стреляет по зомби в ${c.turretRadius} клетках раз в круг. ${c.ztAmmo} патронов, перезарядка — своя фигура вплотную и ${c.ztReloadCost} монет. Каждая следующая на ${c.turretStep} дороже`],
     mg: ['Пулемёт Браунинга', `Очередь на ${c.mgRange} клеток, до ${c.mgHits} зомби. Стреляет, пока своя фигура вплотную. ${c.ztAmmo} очередей, потом перезарядка. Нажми на него, чтобы повернуть`],
     sat: ['Спутник 5G', 'Нажми на спутник и выбери 3 соседних куста: до твоего следующего хода видно всё, что в них, а один куст выгорит. Тратит ход'],
@@ -1051,7 +1104,9 @@ function onStructPointer(e) {
   if (!o || !st || e.button !== 0) return;
   e.stopPropagation();
   if (st.owner !== me && clickTarget(st.x, st.y)) return;
-  if (S.together && (st.type === 'turret' || st.type === 'mg') && canAct() && (st.owner === me || E.canReload(S, me, st))) { e.preventDefault(); return showGunPop(st); }
+  if (S.together && E.GUNS.includes(st.type) && canAct() && (isAlly(st.owner) || E.canReload(S, me, st))) { e.preventDefault(); return showGunPop(st); }
+  if (S.together && st.type === 'forge' && canAct() && isAlly(st.owner)) { e.preventDefault(); return showForgePop(st); }
+  if (S.together && st.type === 'mortar' && canAct() && st.owner === me && !st.up) { e.preventDefault(); return showMortarPop(st); }
   if (st.type === 'aa' || st.type === 'tower') { o.el.classList.add('showzone'); clearTimeout(o.zt); o.zt = setTimeout(() => o.el.classList.remove('showzone'), 1800); return; }
   if (st.owner !== me || !canAct()) return;
   if (st.type === 'mg') { e.preventDefault(); return showMgPop(st); }
@@ -1221,9 +1276,9 @@ function canPlanBuild(type) {
   if (type === 'build') return coins >= S.cfg.pawnCost && E.pawnsOf(S, me).length < E.farmCap(S, me);
   return E.canStruct(S, me, type, coins);
 }
-const BUILD_IMG = { build: 'farm', house: 'house', silo: 'silo', mortar: 'mortar', aa: 'aa', bag: 'bag', tower: 'tower', lab: 'lab', barracks: 'barracks', mine: 'mine', boat: 'boat', sat: 'sat', turret: 'turret', mg: 'mg' };
-const BUILD_NAME = { build: 'ферму', house: 'дом', silo: 'ракетную станцию', mortar: 'миномёт', aa: 'пушку ПВО', bag: 'спальный мешок', tower: 'башню', lab: 'лабораторию', barracks: 'казарму', mine: 'мину', boat: 'судно', sat: 'спутник 5G', turret: 'турель', mg: 'пулемёт' };
-const BUILD_MODES = ['build', 'house', 'silo', 'mortar', 'aa', 'bag', 'tower', 'lab', 'barracks', 'mine', 'boat', 'sat', 'turret', 'mg'];
+const BUILD_IMG = { build: 'farm', house: 'house', silo: 'silo', mortar: 'mortar', aa: 'aa', bag: 'bag', tower: 'tower', lab: 'lab', barracks: 'barracks', mine: 'mine', boat: 'boat', sat: 'sat', turret: 'turret', mg: 'mg', wire: 'wire', flamer: 'flamer', depot: 'depot', forge: 'forge' };
+const BUILD_NAME = { build: 'ферму', house: 'дом', silo: 'ракетную станцию', mortar: 'миномёт', aa: 'пушку ПВО', bag: 'спальный мешок', tower: 'башню', lab: 'лабораторию', barracks: 'казарму', mine: 'мину', boat: 'судно', sat: 'спутник 5G', turret: 'турель', mg: 'пулемёт', wire: 'колючую проволоку', flamer: 'огнемёт', depot: 'склад патронов', forge: 'кузницу' };
+const BUILD_MODES = ['build', 'house', 'silo', 'mortar', 'aa', 'bag', 'tower', 'lab', 'barracks', 'mine', 'boat', 'sat', 'turret', 'mg', 'wire', 'flamer', 'depot', 'forge'];
 function planBuild(type, x, y) {
   if (!canPlanBuild(type)) { play('illegal'); return toast(`К следующему ходу будет ${coinsNextTurn()} монет — не хватит`, 'err'); }
   premove = { t: 'build', type, x, y }; setMode(null); play('move-self', 0.5); renderHl();
@@ -1285,7 +1340,7 @@ document.addEventListener('keydown', e => {
   else if ((k === 'y' || k === 'н') && E.structsOf(S, me, 'sat').length) { const sa = E.structsOf(S, me, 'sat')[0]; if (mode === 'scan' || mode === 'para' || popEl) { setMode(null); closePop(); } else showSatPop(sa); }
   else if (EXTRA_KEYS[k]) toggleStruct(EXTRA_KEYS[k]);
 });
-const EXTRA_KEYS = { y: 'sat', 'н': 'sat', n: 'tower', 'т': 'tower', m: 'lab', 'ь': 'lab', k: 'barracks', 'л': 'barracks', l: 'mine', 'д': 'mine', j: 'boat', 'о': 'boat', g: 'mortar', 'п': 'mortar', u: 'turret', 'г': 'turret', i: 'mg', 'ш': 'mg' };
+const EXTRA_KEYS = { y: 'sat', 'н': 'sat', n: 'tower', 'т': 'tower', m: 'lab', 'ь': 'lab', k: 'barracks', 'л': 'barracks', l: 'mine', 'д': 'mine', j: 'boat', 'о': 'boat', g: 'mortar', 'п': 'mortar', u: 'turret', 'г': 'turret', i: 'mg', 'ш': 'mg', o: 'wire', 'щ': 'wire', p: 'flamer', 'з': 'flamer', h: 'depot', 'р': 'depot', f: 'forge', 'а': 'forge' };
 function onStructKey(si) {
   const mo = si.type === 'mortar';
   if (mo && (S.strikes || []).some(o => o.silo === si.id)) { play('illegal'); return toast('Миномёт уже навёл удар — снаряд вылетит в начале твоего хода', 'err'); }
@@ -1775,6 +1830,23 @@ const FX = {
     for (const [x, y] of e.hits) setTimeout(() => burst(...center(x, y), '#ffe27a', 7, 1.5), 300);
   },
   mg_turn(e) { const st = S.structs.find(o => o.id === e.st), o = sts.get(e.st); if (st) st.dir = e.dir; if (o) setMgDir(o, e.dir); play('build', 0.5); },
+  flame(e) {
+    const g = S.structs.find(q => q.id === e.st), go = sts.get(e.st); if (go && g && e.ammo != null) { g.ammo = e.ammo; updStruct(go, g); }
+    e.cells.forEach(([x, y], i) => setTimeout(() => { const [cx, cy] = center(x, y); burst(cx, cy, '#ff8a2a', 12, 2.2); burst(cx, cy, '#ffd34d', 6, 1.4); puff(cx, cy, 2, 0.5, 0.5); }, i * 50));
+    play('mortar-boom-1', 0.25);
+  },
+  upgrade(e) { const st = S.structs.find(o => o.id === e.st), o = sts.get(e.st); if (st) { st.up = e.up; if (o) updStruct(o, st); } S.parts = e.parts; renderZtHud(); burst(...center(e.x, e.y), '#ffe27a', 22, 2.6, { star: true }); play('pawn-max', 0.7); },
+  armor(e) { const pc = S.pieces.find(o => o.id === e.piece); if (pc) pc.armor = 1; const o = pcs.get(e.piece); if (o && pc) updPiece(o, pc); S.parts = e.parts; renderZtHud(); burst(...center(e.x, e.y), '#c8d2dc', 18, 2.2, { star: true }); play('build', 0.8); },
+  armor_break(e) { const pc = S.pieces.find(o => o.id === e.piece); if (pc) pc.armor = 0; const o = pcs.get(e.piece); if (o && pc) updPiece(o, pc); burst(...center(e.x, e.y), '#c8d2dc', 16, 2.4); play('hurt', 0.6); if (pc && pc.owner === me) toast('Броня спасла фигуру от укуса', 'warn'); },
+  loot_drop(e) { if (!(S.loot || []).some(l => l.id === e.loot.id)) (S.loot ||= []).push({ ...e.loot }); else S.loot = S.loot.map(l => l.id === e.loot.id ? { ...e.loot } : l); renderLoot(); const el = lootEls.get(e.loot.id); el?.animate([{ transform: T(e.x, e.y - 0.6) + ' scale(.4)', opacity: 0 }, { transform: T(e.x, e.y) }], { duration: 350 }); },
+  loot_pick(e) {
+    S.loot = (S.loot || []).filter(l => l.id !== e.loot); S.parts = e.parts; renderLoot(); renderZtHud();
+    burst(...center(e.x, e.y), '#e8eef4', 10, 1.8); play('pawn-max', 0.45);
+  },
+  veteran(e) { const pc = S.pieces.find(o => o.id === e.piece); if (pc) { pc.star = 1; pc.armor = 1; const o = pcs.get(e.piece); if (o) updPiece(o, pc); } burst(...center(e.x, e.y), '#ffd34d', 26, 3, { star: true }); play('pawn-max', 0.8); if (e.owner === me) toast('Ветеран: 5 зомби — звезда и броня'); },
+  promote(e) { const pc = S.pieces.find(o => o.id === e.piece); if (pc) { pc.kind = e.to; const o = pcs.get(e.piece); if (o) updPiece(o, pc); } burst(...center(e.x, e.y), '#ffd34d', 34, 3.4, { star: true }); play('pawn-max', 1); if (e.owner === me) toast(`Повышение: ${E.PIECE_NAMES[e.from]} стала фигурой «${E.PIECE_NAMES[e.to]}»`); },
+  wire_snag(e) { const st = S.structs.find(o => o.id === e.st), o = sts.get(e.st); if (st) { st.hp = e.hp; if (o) updStruct(o, st); } o?.el.querySelector('.body').animate([{ transform: 'translateX(-6%)' }, { transform: 'translateX(6%)' }, { transform: 'none' }], { duration: 220 }); burst(...center(e.x, e.y), '#8a1a1a', 6, 1.2); },
+  resupply(e) { for (const [id, a] of e.sts) { const st = S.structs.find(o => o.id === id), o = sts.get(id); if (st) { st.ammo = a; if (o) updStruct(o, st); } } },
   action_left(e) { const q = E.player(S, e.id); if (q) q.acted = S.cfg.ztActions - e.left; renderZtHud(); },
   reload(e) { const st = S.structs.find(o => o.id === e.st), o = sts.get(e.st); if (st) { st.ammo = e.ammo; if (o) updStruct(o, st); } play('build', 0.7); burst(...center(e.x, e.y), '#ffe27a', 8, 1.4); bumpBlocks(e.id, e.blocks); },
   struct_hurt(e) { const st = S.structs.find(o => o.id === e.oid), o = sts.get(e.oid); if (st && o) { st.dmg = S.cfg.ztStructHp - e.hp; updStruct(o, st); } o?.el.querySelector('.body').animate([{ transform: 'translateX(-9%)', filter: 'brightness(2)' }, { transform: 'translateX(9%)' }, { transform: 'none', filter: 'none' }], { duration: 250 }); puff(...center(e.x, e.y), 3, 0.5, 0.5); },
@@ -3683,7 +3755,7 @@ function renderPanel() {
     const bdis = (type, cantNow) => my ? (cantNow ? 'disabled' : '') : (canPlan() && canPlanBuild(type) ? '' : 'disabled');
     const shopOk = k => my ? E.canBuy(S, me, k) : canPlan() && E.canBuy(S, me, k, coinsNextTurn());
     acts = `<div class="shop">${[5, 1, 2, 3, 4].map(k => `<button class="shopbtn ${mode === 'buy' && buyKind === k ? 'on' : ''} ${!my ? 'plan' : ''}" data-buy="${k}" ${shopOk(k) ? '' : 'disabled'}><span class="si">${pieceSVG(PIECE_KEYS[k], p.color)}</span><b>${E.PIECE_NAMES[k]}</b><small>${S.cfg.buy[k]} ${ic('brick')}</small><kbd>${k}</kbd></button>`).join('')}</div>
-      <div class="acts compact">${ACT_LIST.filter(([t]) => S.together ? !['aa', 'tower', 'house', 'bag', 'sat', 'lab'].includes(t) : t !== 'turret' && t !== 'mg').map(([type, key]) => type === 'silo' ? siloBtn(p, dis) : type === 'mortar' ? mortarBtn(p, dis, bdis) : actBtn(p, type, key, bdis)).join('')}
+      <div class="acts compact">${ACT_LIST.filter(([t]) => S.together ? !['aa', 'tower', 'house', 'bag', 'sat', 'lab'].includes(t) : !['turret', 'mg', 'wire', 'flamer', 'depot', 'forge'].includes(t)).map(([type, key]) => type === 'silo' ? siloBtn(p, dis) : type === 'mortar' ? mortarBtn(p, dis, bdis) : actBtn(p, type, key, bdis)).join('')}
     </div>`;
   }
   const isMe = turnCur === me && !S.over;
@@ -3788,8 +3860,8 @@ function showTip() {
   }
 }
 showTip(); setInterval(showTip, 15000);
-const ACT_LIST = [['build', 'Z'], ['house', 'X'], ['silo', 'C'], ['mortar', 'G'], ['aa', 'V'], ['bag', 'B'], ['tower', 'N'], ['lab', 'M'], ['barracks', 'K'], ['mine', 'L'], ['boat', 'J'], ['sat', 'Y'], ['turret', 'U'], ['mg', 'I']];
-const ACT_NAMES = { mortar: 'Миномёт', build: 'Ферма', house: 'Дом', aa: 'ПВО', bag: 'Спальник', tower: 'Башня', lab: 'Лаборатория', barracks: 'Казарма', mine: 'Мина', boat: 'Судно', sat: 'Спутник 5G', turret: 'Турель', mg: 'Пулемёт' };
+const ACT_LIST = [['build', 'Z'], ['house', 'X'], ['silo', 'C'], ['mortar', 'G'], ['aa', 'V'], ['bag', 'B'], ['tower', 'N'], ['lab', 'M'], ['barracks', 'K'], ['mine', 'L'], ['boat', 'J'], ['sat', 'Y'], ['turret', 'U'], ['mg', 'I'], ['flamer', 'P'], ['wire', 'O'], ['depot', 'H'], ['forge', 'F']];
+const ACT_NAMES = { mortar: 'Миномёт', build: 'Ферма', house: 'Дом', aa: 'ПВО', bag: 'Спальник', tower: 'Башня', lab: 'Лаборатория', barracks: 'Казарма', mine: 'Мина', boat: 'Судно', sat: 'Спутник 5G', turret: 'Турель', mg: 'Пулемёт', wire: 'Проволока', flamer: 'Огнемёт', depot: 'Склад', forge: 'Кузница' };
 function actBtn(p, type, key, bdis) {
   const cost = type === 'build' ? S.cfg.pawnCost : E.structCost(S, me, type);
   const cnt = type !== 'build' && S.cfg[E.STRUCT[type]?.max] >= 99 ? `${E.countOf(S, me, type)}` : type === 'build' ? `${E.pawnsOf(S, me).length}/${E.farmCap(S, me)}` : type === 'bag' ? `ост. ${E.bagsLeft(S, me)}` : `${E.countOf(S, me, type)}/${S.cfg[E.STRUCT[type].max]}`;
@@ -3818,7 +3890,7 @@ const SHOP = {
   mortar: { img: () => pieceSVG('mortar', myP().color), targets: () => E.buildTargets(S, me), act: (k, x, y) => ({ type: 'mortar', x, y }), ok: () => E.canStruct(S, me, 'mortar') },
   aa: { img: () => pieceSVG('aa', myP().color), targets: () => E.buildTargets(S, me), act: (k, x, y) => ({ type: 'aa', x, y }), ok: () => E.canStruct(S, me, 'aa') },
   bag: { img: () => pieceSVG('bag', myP().color), targets: () => E.buildTargets(S, me), act: (k, x, y) => ({ type: 'bag', x, y }), ok: () => E.canStruct(S, me, 'bag') },
-  ...Object.fromEntries(['tower', 'lab', 'barracks', 'mine', 'boat', 'sat', 'turret', 'mg'].map(t => [t, { img: () => pieceSVG(t, myP().color), targets: () => E.targetsFor(S, me, t), act: (k, x, y) => ({ type: t, x, y }), ok: () => E.canStruct(S, me, t) }])),
+  ...Object.fromEntries(['tower', 'lab', 'barracks', 'mine', 'boat', 'sat', 'turret', 'mg', 'wire', 'flamer', 'depot', 'forge'].map(t => [t, { img: () => pieceSVG(t, myP().color), targets: () => E.targetsFor(S, me, t), act: (k, x, y) => ({ type: t, x, y }), ok: () => E.canStruct(S, me, t) }])),
 };
 function shopDrag(e, btn, kind, k, click) {
   if (e.button !== 0 || btn.disabled) return;
@@ -4121,7 +4193,7 @@ function renderRules() {
     <h3>Кусты</h3><p>На каждой карте растут кусты. Фигура в кусте не видна врагам, пока рядом с ней (вплотную) нет их фигуры; король тоже может прятаться. Сквозь спрятанного врага можно пролететь, а встав на его клетку — взять. Враги видят только шорох, когда фигура входит в куст. Ракеты, миномёт, метеориты, пожар и взрывы сжигают куст насовсем.</p>
     <h3>Продажа</h3><p>Кнопка «💰 Продать» внизу: в свой ход можно продать до ${cfg.sellsPerTurn || 2} своих фигур или построек, стоящих вплотную к королю, за 50% их цены. Ход не тратится.</p>
     <h3>Режим МИНИ</h3><p>Карта 8×8 сразу и сужается только до 6×6, дальше пожар. Город в центре с зоной 3×3, две шахты, одно-два маленьких озера. До 6 игроков.</p>
-    <h3>Режим ЗОМБИ ВМЕСТЕ</h3><p>Все игроки (и боты) — одна команда против орды. В центре общая <b>крепость</b> (${cfg.fortHp} прочности). Нужно отбить ${cfg.ztWaves} волн. Проигрыш — крепость пала или не осталось королей.<br><b>${cfg.ztActions} действия за ход</b>, можно дважды одной фигурой. Стрелки показывают, что сделает орда: жёлтая — шаг, красная — удар. Кнопка «Зомби» над доской объясняет каждый тип.<br><b>Турели и пулемёты</b> без лимита, каждая следующая дороже (+${cfg.turretStep} и +${cfg.mgStep}). ${cfg.ztAmmo} выстрелов, потом перезарядка: своя фигура вплотную, действие и ${cfg.ztReloadCost} монет.<br>Зомби грызут постройки рядом с собой. Фермы ставятся и постройки продаются у короля, ладьи и ферзя. Аирдропы падают далеко от крепости, и орда может растоптать ящик. Карты действуют на зомби. Выбывшего союзника можно вернуть за ${cfg.reviveCost} монет.</p>
+    <h3>Режим ЗОМБИ ВМЕСТЕ</h3><p>Все игроки (и боты) — одна команда против орды. В центре общая <b>крепость</b> (${cfg.fortHp} прочности). Нужно отбить ${cfg.ztWaves} волн. Проигрыш — крепость пала или не осталось королей.<br><b>${cfg.ztActions} действия за ход</b>, можно дважды одной фигурой. Стрелки показывают, что сделает орда: жёлтая — шаг, красная — удар. Кнопка «Зомби» над доской объясняет каждый тип.<br><b>Турели и пулемёты</b> без лимита, каждая следующая дороже (+${cfg.turretStep} и +${cfg.mgStep}). ${cfg.ztAmmo} выстрелов, потом перезарядка: своя фигура вплотную, действие и ${cfg.ztReloadCost} монет.<br>Зомби грызут постройки рядом с собой. Фермы ставятся и постройки продаются у короля, ладьи и ферзя. Аирдропы падают далеко от крепости, и орда может растоптать ящик. Карты действуют на зомби. Выбывшего союзника можно вернуть за ${cfg.reviveCost} монет.<br><b>Детали</b> общие на команду: падают с зомби (с сильных чаще, с босса 3) и лежат на земле, пока своя фигура не встанет на клетку; аирдроп даёт ещё 2. За ${cfg.upParts} детали турель, пулемёт, огнемёт или миномёт получают одно из двух улучшений (нажми на постройку). <b>Кузница</b>: своя фигура вплотную получает броню за ${cfg.armorParts} деталь, броня держит один укус. <b>Ветераны</b>: фигура, убившая ${cfg.vetStar} зомби, получает звезду и броню; каждые ${cfg.vetPromote} — повышение (пешка → конь, конь и слон → ладья).<br><b>Огнемёт</b> жжёт ${cfg.flamerRange} клетки вперёд без стрелка. <b>Колючая проволока</b> держит зомби на круг. <b>Склад патронов</b> подносит по патрону постройкам в 2 клетках.</p>
     <h3>Режим ЗОМБИ</h3><p>С ${cfg.zombieFirst || 6}-го круга раз в ${cfg.zombieEvery || 4} круга с краёв арены вылезает волна зомби-пешек — минимум ${cfg.zombieMin || 4}, и каждая следующая больше (места появления помечены за круг). Зомби идут к ближайшей фигуре и кусают её; укушенная фигура через круг встаёт зомби той же фигуры и ходит по 2 клетки. Король от укуса погибает. Зомби, взятый любой фигурой, умирает насовсем (+${cfg.zombieReward || 1} монета); ракеты, миномёт и мины тоже их убивают.</p>
     <h3>Бриллиантовый ход !!</h3><p>Если ладья или ферзь берёт фигуру слабее себя и при этом встаёт под удар фигуры слабее себя — это жертва: ход помечается !! и играет особый звук. Просто для красоты.</p>
     <h3>Птицы с монетами</h3><p>Дважды за игру над экраном пролетает птица с мешочком монет. Кто первым по ней кликнет — получает 5 монет.</p>
@@ -4151,7 +4223,7 @@ function renderRules() {
 
 // ======================= ВЕРСИЯ =======================
 // Меняй при каждом обновлении: номер и три слова о главном.
-const VERSION = { n: 70, note: 'орда: 2 хода, новые зомби, стрелки, патроны' };
+const VERSION = { n: 71, note: 'орда: детали, улучшения, кузница, ветераны, огнемёт, проволока, склад' };
 $('ver').textContent = `version ${VERSION.n}: ${VERSION.note}`;
 
 // ======================= СТАРТ =======================

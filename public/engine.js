@@ -29,6 +29,7 @@ export const CFG = {
   deposits: { wood: [15, 25], metal: [30, 42], sulfur: [50, 65] },
   // «Зомби вместе»
   turretCost: 25, maxTurrets: 999, turretRadius: 2, mgCost: 45, maxMGs: 999, mgRange: 5, mgHits: 3,
+  wireCost: 8, maxWire: 999, wireHp: 3, flamerCost: 40, maxFlamers: 999, flamerStep: 15, flamerRange: 3, depotCost: 30, maxDepots: 999, forgeCost: 30, maxForges: 1, upParts: 2, armorParts: 1, vetStar: 5, vetPromote: 10,
   ztActions: 2, ztMul: 1.6, ztAmmo: 8, ztReloadCost: 8, ztStructHp: 3, spitRange: 3, turretStep: 10, mgStep: 20, ztCrateRot: 3, ztCrateDist: 7,
   fortHp: 30, ztWaves: 10, ztFirst: 4, ztEvery: 4, ztStartBonus: 30, ztReward: 1, ztBossReward: 20, ztBossHp: 8, ztCap: 60, reviveCost: 30,
   mineCost: 15, maxMines: 5,                                             // мина
@@ -40,7 +41,16 @@ export const CFG = {
 export const STRUCT = { silo: { name: 'Ракетная станция', cost: 'siloCost', max: 'maxSilos' }, mortar: { name: 'Миномёт', cost: 'mortarCost', max: 'maxMortars' }, aa: { name: 'Пушка ПВО', cost: 'aaCost', max: 'maxAA' }, bag: { name: 'Спальный мешок', cost: 'bagCost', max: 'maxBags' }, house: { name: 'Дом', cost: 'houseCost', max: 'maxHouses' },
   tower: { name: 'Сторожевая башня', cost: 'towerCost', max: 'maxTowers' }, lab: { name: 'Лаборатория', cost: 'labCost', max: 'maxLabs' },
   barracks: { name: 'Казарма', cost: 'barracksCost', max: 'maxBarracks' }, mine: { name: 'Мина', cost: 'mineCost', max: 'maxMines' }, turret: { name: 'Автотурель', cost: 'turretCost', max: 'maxTurrets' }, mg: { name: 'Пулемёт Браунинга', cost: 'mgCost', max: 'maxMGs' },
+  wire: { name: 'Колючая проволока', cost: 'wireCost', max: 'maxWire' }, flamer: { name: 'Огнемёт', cost: 'flamerCost', max: 'maxFlamers' }, depot: { name: 'Склад патронов', cost: 'depotCost', max: 'maxDepots' }, forge: { name: 'Кузница', cost: 'forgeCost', max: 'maxForges' },
   boat: { name: 'Рыбацкое судно', cost: 'boatCost', max: 'maxBoats' }, sat: { name: 'Спутник 5G', cost: 'satCost', max: 'maxSats' } };
+/** Улучшения построек в орде: по две ветки, стоят детали. */
+export const UPGRADES = {
+  turret: { shotgun: ['Дробовик', 'Бьёт всех зомби вплотную (до 3) одним выстрелом'], sniper: ['Снайпер', 'Дальность 4, урон 2'] },
+  mg: { heavy: ['Тяжёлый', 'Урон 2, пробивает щит'], twin: ['Спаренный', 'Стреляет вперёд и назад'] },
+  flamer: { long: ['Дальний', 'Пламя на 5 клеток'], wide: ['Веер', 'Пламя веером 3 клетки шириной'] },
+  mortar: { big: ['Фугас', 'Накрывает весь крест из 5 клеток'], precise: ['Точный', 'Не мажет, боссу снимает 8'] },
+};
+export const GUNS = ['turret', 'mg', 'flamer'];
 export const TECH_NAMES = { amph: 'Амфибии', art: 'Точная артиллерия', fert: 'Удобрения', acad: 'Военная академия' };
 export const TECH_TEXT = { amph: 'Фигуры проходят сквозь воду (останавливаться на воде нельзя)', art: 'Станция: дальность +6 и 5 ракет; миномёт мажет в 5% вместо 20%', fert: 'Каждая твоя ферма приносит на 1 монету больше', acad: 'Казарма выпускает фигуру раз в 2 хода, и с шансом 20% это ладья' };
 export const hasTech = (S, id, t) => !!(player(S, id)?.tech || {})[t];
@@ -238,7 +248,8 @@ function makeCities(S, rnd) {
   const ok = (x, y, minD, maxR) => x >= 1 && y >= 1 && x < n - 1 && y < n - 1 && Math.max(Math.abs(x - cx), Math.abs(y - cy)) <= maxR
     && !kings.some(k => cheb([k.x, k.y], [x, y]) < kd) && !(city && cheb([city.x, city.y], [x, y]) < (cfg.quarryCityGap ?? cfg.cityRadius + 2))
     && !S.cities.some(c => c.kind === 'quarry' && cheb([c.x, c.y], [x, y]) < minD) && (landAround(x, y, 1) || (cfg.mini && kd < cfg.quarryKingDist && S.cells[y * n + x] !== 3));
-  for (; kd >= (cfg.mini ? 1 : kd) && nq() < want; kd--) for (let maxR = Math.ceil(n * 0.26); maxR <= n && nq() < want; maxR += 2) for (let minD = cfg.mini ? 3 : 4; minD >= 2 && nq() < want; minD--) for (let tries = 0; tries < 500 && nq() < want; tries++) {
+  const kdMin = cfg.mini ? 1 : cfg.quarryKingDist;   // в обычной карте дистанция до королей не снижается (раньше условие было всегда истинным — бесконечный цикл)
+  for (; kd >= kdMin && nq() < want; kd--) for (let maxR = Math.ceil(n * 0.26); maxR <= n && nq() < want; maxR += 2) for (let minD = cfg.mini ? 3 : 4; minD >= 2 && nq() < want; minD--) for (let tries = 0; tries < 500 && nq() < want; tries++) {
     const x = Math.round(cx + (rnd() * 2 - 1) * maxR), y = Math.round(cy + (rnd() * 2 - 1) * maxR);
     if (!ok(x, y, minD, maxR)) continue;
     if (teams) { const mx = n - 1 - x, my = n - 1 - y; if (cheb([x, y], [mx, my]) < minD) continue; put(x, y, 'quarry'); if (!ok(mx, my, minD, maxR)) { S.cities.pop(); S.cells[y * n + x] = 1; continue; } put(mx, my, 'quarry'); }
@@ -415,15 +426,16 @@ export function canStruct(S, pid, type, coins) {
 }
 /** Цена постройки: в орде каждая следующая турель и пулемёт дороже. */
 export function structCost(S, pid, type) {
-  const step = S.together ? (type === 'turret' ? S.cfg.turretStep : type === 'mg' ? S.cfg.mgStep : 0) : 0;
+  const step = S.together ? (type === 'turret' ? S.cfg.turretStep : type === 'mg' ? S.cfg.mgStep : type === 'flamer' ? S.cfg.flamerStep : 0) : 0;
   return S.cfg[STRUCT[type].cost] + (step ? step * countOf(S, pid, type) : 0);
 }
 /** Можно ли перезарядить турель или пулемёт: патронов меньше полного и своя фигура вплотную. */
-export const canReload = (S, pid, g) => !!g && (g.type === 'turret' || g.type === 'mg') && g.ammo < S.cfg.ztAmmo && S.pieces.some(o => o.owner === pid && cheb([o.x, o.y], [g.x, g.y]) === 1);
+export const canReload = (S, pid, g) => !!g && GUNS.includes(g.type) && g.ammo < S.cfg.ztAmmo && S.pieces.some(o => o.owner === pid && cheb([o.x, o.y], [g.x, g.y]) === 1);
 /** Куда можно поставить постройку этого типа. */
 export function targetsFor(S, pid, type) {
   if ((type === 'turret' || type === 'mg') && !S.together) return [];
   if (S.together && ['aa', 'tower', 'house', 'bag', 'sat', 'lab'].includes(type)) return [];   // в орде не нужны
+  if (!S.together && ['wire', 'flamer', 'depot', 'forge'].includes(type)) return [];
   if (type === 'build') return (S.together ? buildTargets(S, pid) : buyTargets(S, pid).filter(noCrate(S)));   // фермы — у короля, в орде ещё у ладьи и ферзя
   if (type === 'mine') {
     const set = new Map();
@@ -482,7 +494,7 @@ export function act(S, id, a) {
   if (!p || p.id !== id) return { ok: false, err: 'Сейчас не ваш ход' };
   const cfg = S.cfg, ev = [], n = S.size;
   let san = '', sqs = [], movedPc = null;
-  if (p.bonusTurn && a && !['build', 'upgrade_pawn', 'silo', 'mortar', 'aa', 'bag', 'house', 'tower', 'lab', 'barracks', 'mine', 'boat', 'turret', 'mg', 'pass'].includes(a.type)) return { ok: false, err: 'Время остановлено: сейчас можно только строить' };
+  if (p.bonusTurn && a && !['build', 'upgrade_pawn', 'silo', 'mortar', 'aa', 'bag', 'house', 'tower', 'lab', 'barracks', 'mine', 'boat', 'turret', 'mg', 'wire', 'flamer', 'depot', 'forge', 'pass'].includes(a.type)) return { ok: false, err: 'Время остановлено: сейчас можно только строить' };
   if (S.rts && a && a.type !== 'pass') S.mem[id] = [...visionOf(S, id)];   // что фигуры видели до хода — видно ещё ход
   switch (a && a.type) {
     case 'move': {
@@ -530,6 +542,7 @@ export function act(S, id, a) {
       if (pc.kind === 5 && !carrier) { if (pc.dir == null) pc.dir = pawnDirAfter(a.x - pc.x, a.y - pc.y); pc.moved = true; }
       const wolf = !m[2] && pc.kind === 0 ? (S.monsters || []).find(o => o.kind === 'wolf' && o.owner === id && o.x === a.x && o.y === a.y) : null;
       pc.x = a.x; pc.y = a.y;
+      const killedZ = S.together && cap && cap.info && cap.info.what === 'zombie' && !S.monsters.some(m => m.id === cap.info.id);
       const mvEv = { type: 'move', id, piece: pc.id, kind: pc.kind, from, to: [a.x, a.y], cap: cap ? cap.info : null, dir: pc.dir };
       ev.splice(ev.length - (cap ? cap.events : 0), 0, mvEv);
       if (wolf) { ev.push({ type: 'monster_move', monster: wolf.id, kind: 'wolf', from: [a.x, a.y], to: from, swap: true, state: 'guard' }); wolf.x = from[0]; wolf.y = from[1]; wolfMine(S, wolf, ev); }
@@ -550,6 +563,7 @@ export function act(S, id, a) {
       if (S._zboom) { const [bx, by] = S._zboom; S._zboom = null; zombieBoom(S, bx, by, ev); }
       if (S.pieces.includes(pc)) { bananaSlip(S, pc, from, ev); if (S.pieces.includes(pc)) portalJump(S, pc, ev); }
       if (S.pieces.includes(pc) && !tripMine(S, pc.x, pc.y, ev)) openCrate(S, pc.x, pc.y, ev);
+      if (killedZ && S.pieces.includes(pc)) vetKill(S, pc, ev);
       san = `${PIECE_SAN[pc.kind]} ${cap ? '× ' : ''}${sq(a.x, a.y, n)}${brilliant ? ' !!' : ''}`; sqs = [from, [a.x, a.y]];
       if (cap && cap.info.what === 'piece' && cap.info.kind === 0) san += ' ✝';
       pc.brilliant = false;
@@ -599,7 +613,7 @@ export function act(S, id, a) {
       san = `ферма ${sq(w.x, w.y, n)} ↑${w.level}`; sqs = [[w.x, w.y]];
       break;
     }
-    case 'silo': case 'mortar': case 'aa': case 'bag': case 'house': case 'tower': case 'lab': case 'barracks': case 'mine': case 'boat': case 'sat': case 'turret': case 'mg': {
+    case 'silo': case 'mortar': case 'aa': case 'bag': case 'house': case 'tower': case 'lab': case 'barracks': case 'mine': case 'boat': case 'sat': case 'turret': case 'mg': case 'wire': case 'flamer': case 'depot': case 'forge': {
       const d = STRUCT[a.type];
       if (a.type === 'bag' && bagsLeft(S, id) <= 0) return { ok: false, err: `За партию можно поставить только ${cfg.bagsPerGame} мешка` };
       if (!p.king) return { ok: false, err: 'Без короля строить нельзя' };
@@ -617,11 +631,12 @@ export function act(S, id, a) {
       }
       const st = { id: S.nid++, owner: id, type: a.type, x: a.x, y: a.y, ready: p.turns + (a.type === 'barracks' ? cfg.barracksEvery : 1) };
       if (a.type === 'bag') p.bags = (p.bags || 0) + 1;
-      if (a.type === 'mg') st.dir = dirAway(S, a.x, a.y);
-      if (S.together && (a.type === 'turret' || a.type === 'mg')) st.ammo = cfg.ztAmmo;
+      if (a.type === 'mg' || a.type === 'flamer') st.dir = dirAway(S, a.x, a.y);
+      if (S.together && GUNS.includes(a.type)) st.ammo = cfg.ztAmmo;
+      if (a.type === 'wire') st.hp = cfg.wireHp;
       S.structs.push(st);
       ev.push({ type: 'struct', id, struct: { ...st }, blocks: p.blocks });
-      san = `${{ silo: '🚀', mortar: 'миномёт', aa: 'ПВО', bag: 'мешок', house: 'дом', tower: 'башня', lab: 'лаборатория', barracks: 'казарма', mine: 'мина', sat: '📡', turret: 'турель', mg: 'пулемёт' }[a.type]} ${sq(a.x, a.y, n)}`; sqs = [[a.x, a.y]];
+      san = `${{ silo: '🚀', mortar: 'миномёт', aa: 'ПВО', bag: 'мешок', house: 'дом', tower: 'башня', lab: 'лаборатория', barracks: 'казарма', mine: 'мина', sat: '📡', turret: 'турель', mg: 'пулемёт', wire: 'проволока', flamer: 'огнемёт', depot: 'склад', forge: 'кузница' }[a.type]} ${sq(a.x, a.y, n)}`; sqs = [[a.x, a.y]];
       tripMine(S, a.x, a.y, ev);
       break;
     }
@@ -646,8 +661,30 @@ export function act(S, id, a) {
       san = `перезарядка ${sq(g.x, g.y, n)}`; sqs = [[g.x, g.y]];
       break;
     }
+    case 'upgrade': {   // улучшение постройки за детали команды
+      const g = (S.structs || []).find(o => o.id === a.st);
+      if (!S.together || !g || !ally(S, g.owner, id)) return { ok: false, err: 'Это не ваша постройка' };
+      const tree = UPGRADES[g.type]; if (!tree || !tree[a.path]) return { ok: false, err: 'Такого улучшения нет' };
+      if (g.up) return { ok: false, err: 'Уже улучшено' };
+      if ((S.parts || 0) < cfg.upParts) return { ok: false, err: `Нужно ${cfg.upParts} детали` };
+      S.parts -= cfg.upParts; g.up = a.path;
+      ev.push({ type: 'upgrade', id, st: g.id, x: g.x, y: g.y, up: a.path, parts: S.parts });
+      san = `⚙ ${tree[a.path][0]} ${sq(g.x, g.y, n)}`; sqs = [[g.x, g.y]];
+      break;
+    }
+    case 'armor': {   // кузница: броня фигуре вплотную
+      const f = (S.structs || []).find(o => o.id === a.forge && o.type === 'forge' && ally(S, o.owner, id));
+      const pc = S.pieces.find(o => o.id === a.piece && o.owner === id);
+      if (!S.together || !f || !pc || cheb([pc.x, pc.y], [f.x, f.y]) !== 1) return { ok: false, err: 'Нужна своя фигура вплотную к кузнице' };
+      if (pc.armor) return { ok: false, err: 'Броня уже есть' };
+      if ((S.parts || 0) < cfg.armorParts) return { ok: false, err: `Нужна ${cfg.armorParts} деталь` };
+      S.parts -= cfg.armorParts; pc.armor = 1;
+      ev.push({ type: 'armor', id, piece: pc.id, x: pc.x, y: pc.y, forge: f.id, parts: S.parts });
+      san = `🛡 ${PIECE_SAN[pc.kind]} ${sq(pc.x, pc.y, n)}`; sqs = [[pc.x, pc.y]];
+      break;
+    }
     case 'mgdir': {
-      const g = S.structs.find(o => o.id === a.mg && o.owner === id && o.type === 'mg');
+      const g = S.structs.find(o => o.id === a.mg && o.owner === id && (o.type === 'mg' || o.type === 'flamer'));
       if (!g || !Number.isInteger(a.dir) || a.dir < 0 || a.dir > 7) return { ok: false, err: 'Это не твой пулемёт' };
       if (g.dir === a.dir) return { ok: false, err: 'Он уже смотрит туда' };
       g.dir = a.dir;
@@ -1157,6 +1194,7 @@ function dropSpots(S) {
 }
 /** Фигура встала на ящик: 15 монет и случайная фигура (конь, слон или ладья) рядом. */
 function openCrate(S, x, y, ev) {
+  pickLoot(S, x, y, ev);
   const d = (S.drops || []).find(o => o.landed && o.x === x && o.y === y); if (!d) return false;
   const pc = pieceAt(S, x, y); if (!pc) return false;
   const p = player(S, pc.owner); if (!p || !p.alive) return false;
@@ -1176,6 +1214,7 @@ function openCrate(S, x, y, ev) {
     for (const np of got) if (np) tripMine(S, np.x, np.y, ev);
     return true;
   }
+  if (S.together) { S.parts = (S.parts || 0) + 2; ev.push({ type: 'loot_pick', id: p.id, x, y, n: 2, parts: S.parts, crate: true }); }
   const cfg = S.cfg, kind = (r => r < 0.45 ? 1 : r < 0.80 ? 2 : r < 0.97 ? 3 : 4)(rand(S));   // конь / слон / ладья / ферзь (редко)
   const coins = d.half ? Math.ceil(cfg.dropCoins / 2) : cfg.dropCoins, givePiece = !d.half || rand(S) < 0.5;
   p.blocks += coins; p.stats.earned += coins;
@@ -2186,12 +2225,36 @@ function hurtZ(S, z, dmg, by, ev, fromMove, split = fromMove) {
   S.monsters = S.monsters.filter(o => o !== z);
   const reward = by ? zReward(S, z) : 0; if (reward) { by.blocks += reward; by.stats.earned += reward; }
   ev.push({ type: 'zombie_dead', monster: z.id, mkind: z.kind, zt: z.zt, x: z.x, y: z.y, by: by ? by.id : null, reward, blocks: by ? by.blocks : 0 });
+  if (S.together) dropLoot(S, z, ev);
   if (z.zt === 'boom') { if (fromMove) S._zboom = [z.x, z.y]; else zombieBoom(S, z.x, z.y, ev); }   // взятый фигурой рвётся, когда она уже на клетке
   if (z.zt === 'fat' && split) {
     let n = 0;
     for (const [dx, dy] of DIR8) { if (n >= 2) break; if (freeZ(S, z.x + dx, z.y + dy)) { spawnZ(S, z.x + dx, z.y + dy, 'walker', ev, true); n++; } }
   }
   return true;
+}
+const LOOT = { walker: 0.06, brute: 0.4, boom: 0.15, mute: 0.5, shield: 0.5, jumper: 0.3, digger: 0.3, spitter: 0.4, fat: 0.4, boss: 1 };
+/** С убитого зомби может выпасть деталь: лежит на земле, пока своя фигура не встанет на клетку. */
+function dropLoot(S, z, ev) {
+  if (rand(S) >= (LOOT[z.zt] ?? 0.05) || !cellOn(S, z.x, z.y) || isWater(S, z.x, z.y)) return;
+  const n = z.zt === 'boss' ? 3 : 1, l = (S.loot ||= []).find(o => o.x === z.x && o.y === z.y);
+  if (l) l.n += n; else S.loot.push({ id: S.nid++, x: z.x, y: z.y, n });
+  ev.push({ type: 'loot_drop', x: z.x, y: z.y, n, loot: { ...(l || S.loot[S.loot.length - 1]) } });
+}
+/** Своя фигура встала на детали — они уходят в общий запас команды. */
+function pickLoot(S, x, y, ev) {
+  const l = (S.loot || []).find(o => o.x === x && o.y === y); if (!l) return;
+  const pc = pieceAt(S, x, y); if (!pc) return;
+  S.loot = S.loot.filter(o => o !== l); S.parts = (S.parts || 0) + l.n;
+  ev.push({ type: 'loot_pick', id: pc.owner, loot: l.id, x, y, n: l.n, parts: S.parts });
+}
+const PROMOTE = { 5: 1, 1: 3, 2: 3 };
+/** Фигура убила зомби: за 5 убийств звезда и броня, каждые 10 — повышение (пешка → конь, конь/слон → ладья). */
+function vetKill(S, pc, ev) {
+  pc.zk = (pc.zk || 0) + 1;
+  const cfg = S.cfg;
+  if (pc.zk === cfg.vetStar && !pc.star) { pc.star = 1; pc.armor = 1; ev.push({ type: 'veteran', piece: pc.id, x: pc.x, y: pc.y, owner: pc.owner }); }
+  if (pc.zk % cfg.vetPromote === 0 && PROMOTE[pc.kind] != null) { const from = pc.kind; pc.kind = PROMOTE[pc.kind]; ev.push({ type: 'promote', piece: pc.id, x: pc.x, y: pc.y, from, to: pc.kind, owner: pc.owner }); }
 }
 function hitFort(S, dmg, ev) {
   if (!S.fort || S.fort.hp <= 0) return;
@@ -2244,7 +2307,7 @@ function ztStep(S, z, jump) {
     const p = pieceAt(S, x, y); if (p && smoked(S, p)) return 0;
     if (monsterAt(S, x, y)) return 3;
     const st = structAt(S, x, y);
-    if (wallAt(S, x, y) || pawnAt(S, x, y) || (st && st.type !== 'mine')) return jump ? 0 : 4;
+    if (wallAt(S, x, y) || pawnAt(S, x, y) || (st && st.type !== 'mine' && st.type !== 'wire')) return jump ? 0 : 4;
     return 1;
   };
   for (let d = 0; d < buckets.length; d++) for (const i of buckets[d] || []) {
@@ -2260,7 +2323,8 @@ function ztStep(S, z, jump) {
   return null;
 }
 /** Всё, что зомби может грызть: постройки (кроме мин) и фермы. */
-const ztBuildings = S => [...(S.structs || []).filter(o => o.type !== 'mine'), ...(S.pawns || [])];
+const ztBuildings = S => [...(S.structs || []).filter(o => o.type !== 'mine' && o.type !== 'wire'), ...(S.pawns || [])];
+const passZ = st => !st || st.type === 'mine' || st.type === 'wire';
 /** Что зомби сделает в свой ход: { k: move|bite|fort|gnaw|boom|spit, to }. Без случайности — это же показывается игрокам. */
 function zPlan(S, z) {
   if (z.zt === 'spitter') {
@@ -2276,7 +2340,7 @@ function zPlan(S, z) {
   else {
     const near = !jump && ztBuildings(S).filter(o => cheb([o.x, o.y], [z.x, z.y]) === 1).sort((a, b) => cheb([a.x, a.y], [x, y]) - cheb([b.x, b.y], [x, y]) || a.id - b.id)[0];
     if (near) { k = 'gnaw'; to = [near.x, near.y]; }
-    else if (wallAt(S, x, y) || pawnAt(S, x, y) || (structAt(S, x, y) && structAt(S, x, y).type !== 'mine')) k = 'gnaw';
+    else if (wallAt(S, x, y) || pawnAt(S, x, y) || !passZ(structAt(S, x, y))) k = 'gnaw';
     else if (monsterAt(S, x, y)) return null;
   }
   if (z.zt === 'boom' && k !== 'move') k = 'boom';
@@ -2296,32 +2360,54 @@ export function zombiePlans(S) {
   return out;
 }
 const silenced = (S, o) => S.monsters.some(m => m.zt === 'mute' && cheb([m.x, m.y], [o.x, o.y]) <= 2);
-/** Турели и пулемёты стреляют раз в круг, до того как пойдут зомби. Патроны кончаются. */
+/** Турели, пулемёты и огнемёты стреляют раз в круг, до того как пойдут зомби. Патроны кончаются, склад подносит по одному. */
 function gunsFire(S, ev) {
-  const cfg = S.cfg, zs = () => S.monsters.filter(m => m.kind === 'zombie');
-  for (const g of (S.structs || []).filter(o => o.type === 'turret' || o.type === 'mg')) {
+  const cfg = S.cfg, zs = () => S.monsters.filter(m => m.kind === 'zombie'), guns = (S.structs || []).filter(o => GUNS.includes(o.type));
+  const fed = [];
+  for (const d of (S.structs || []).filter(o => o.type === 'depot')) for (const g of guns) if (g.ammo < cfg.ztAmmo && cheb([g.x, g.y], [d.x, d.y]) <= 2 && !fed.includes(g)) { g.ammo++; fed.push(g); }
+  if (fed.length) ev.push({ type: 'resupply', sts: fed.map(g => [g.id, g.ammo]) });
+  const lineStop = (x, y) => !inGrid(S, x, y) || wallAt(S, x, y) || !passZ(structAt(S, x, y)) || (S.fort.x === x && S.fort.y === y);
+  for (const g of guns) {
     const owner = player(S, g.owner); if (!owner || !owner.alive || !S.structs.includes(g) || silenced(S, g) || !(g.ammo > 0)) continue;
     if (g.type === 'turret') {
-      const t = zs().filter(m => cheb([m.x, m.y], [g.x, g.y]) <= cfg.turretRadius && !shieldBlocks(m, g.x, g.y))
-        .sort((a, b) => cheb([a.x, a.y], [S.fort.x, S.fort.y]) - cheb([b.x, b.y], [S.fort.x, S.fort.y]))[0];
-      if (!t) continue;
+      const rng = g.up === 'sniper' ? 4 : g.up === 'shotgun' ? 1 : cfg.turretRadius, dmg = g.up === 'sniper' ? 2 : 1;
+      const tg = zs().filter(m => cheb([m.x, m.y], [g.x, g.y]) <= rng && !shieldBlocks(m, g.x, g.y))
+        .sort((a, b) => cheb([a.x, a.y], [S.fort.x, S.fort.y]) - cheb([b.x, b.y], [S.fort.x, S.fort.y])).slice(0, g.up === 'shotgun' ? 3 : 1);
+      if (!tg.length) continue;
       g.ammo--;
-      ev.push({ type: 'turret_shot', st: g.id, from: [g.x, g.y], to: [t.x, t.y], ammo: g.ammo });
-      hurtZ(S, t, 1, owner, ev, false, true);
-    } else {
+      for (const t of tg) ev.push({ type: 'turret_shot', st: g.id, from: [g.x, g.y], to: [t.x, t.y], ammo: g.ammo });
+      for (const t of tg) hurtZ(S, t, dmg, owner, ev, false, true);
+    } else if (g.type === 'mg') {
       // пулемёт: нужен стрелок — своя или союзная фигура вплотную
       if (!S.pieces.some(o => cheb([o.x, o.y], [g.x, g.y]) === 1)) continue;
-      const [dx, dy] = DIR8[g.dir || 0], hits = []; let end = null;
-      for (let k = 1; k <= cfg.mgRange; k++) {
-        const x = g.x + dx * k, y = g.y + dy * k;
-        if (!inGrid(S, x, y) || wallAt(S, x, y) || (structAt(S, x, y) && structAt(S, x, y).type !== 'mine') || (S.fort.x === x && S.fort.y === y)) break;
-        end = [x, y];
-        const z = monsterAt(S, x, y); if (z && z.kind === 'zombie' && hits.length < cfg.mgHits && !shieldBlocks(z, g.x, g.y)) hits.push(z);
+      const heavy = g.up === 'heavy', dirs = g.up === 'twin' ? [g.dir || 0, ((g.dir || 0) + 4) % 8] : [g.dir || 0], bursts = [];
+      for (const d of dirs) {
+        const [dx, dy] = DIR8[d], hits = []; let end = null;
+        for (let k = 1; k <= cfg.mgRange; k++) {
+          const x = g.x + dx * k, y = g.y + dy * k; if (lineStop(x, y)) break;
+          end = [x, y];
+          const z = monsterAt(S, x, y); if (z && z.kind === 'zombie' && hits.length < cfg.mgHits && (heavy || !shieldBlocks(z, g.x, g.y))) hits.push(z);
+        }
+        if (hits.length) bursts.push({ end, hits });
       }
-      if (!hits.length) continue;
+      if (!bursts.length) continue;
       g.ammo--;
-      ev.push({ type: 'mg_fire', st: g.id, from: [g.x, g.y], to: end, hits: hits.map(z => [z.x, z.y]), ammo: g.ammo });
-      for (const z of hits) hurtZ(S, z, 1, owner, ev, false, true);
+      for (const b of bursts) ev.push({ type: 'mg_fire', st: g.id, from: [g.x, g.y], to: b.end, hits: b.hits.map(z => [z.x, z.y]), ammo: g.ammo });
+      for (const b of bursts) for (const z of b.hits) hurtZ(S, z, heavy ? 2 : 1, owner, ev, false, true);
+    } else {
+      // огнемёт: пламя на 3 клетки вперёд, щит не спасает, толстяк сгорает целиком
+      const [dx, dy] = DIR8[g.dir || 0], len = g.up === 'long' ? 5 : cfg.flamerRange, cells = [];
+      const side = g.up === 'wide' ? (dx && dy ? [[dx, 0], [0, dy]] : [[dy, dx], [-dy, -dx]]) : [];
+      for (let k = 1; k <= len; k++) {
+        const x = g.x + dx * k, y = g.y + dy * k; if (lineStop(x, y)) break;
+        cells.push([x, y]);
+        for (const [sx, sy] of side) if (!lineStop(x + sx, y + sy)) cells.push([x + sx, y + sy]);
+      }
+      const tg = zs().filter(m => cells.some(([x, y]) => x === m.x && y === m.y));
+      if (!tg.length) continue;
+      g.ammo--;
+      ev.push({ type: 'flame', st: g.id, from: [g.x, g.y], cells, ammo: g.ammo });
+      for (const z of tg) hurtZ(S, z, z.zt === 'boss' ? 2 : 1, owner, ev, false, false);
     }
   }
 }
@@ -2329,7 +2415,7 @@ function gunsFire(S, ev) {
 function zombieGnaw(S, x, y, dmg, ev) {
   const wl = wallAt(S, x, y), st = structAt(S, x, y), pw = pawnAt(S, x, y);
   if (wl) { wl.hp -= dmg; if (wl.hp > 0) ev.push({ type: 'wall_hit', id: null, wall: wl.id, x, y, hp: wl.hp, from: null }); else { wl.hp = 1; capture(S, x, y, null, ev, false); } return; }
-  const o = st && st.type !== 'mine' ? st : pw; if (!o) return;
+  const o = st && !passZ(st) ? st : pw; if (!o) return;
   o.dmg = (o.dmg || 0) + dmg;
   const max = o === pw ? 2 : S.cfg.ztStructHp;
   if (o.dmg >= max) capture(S, x, y, null, ev, false);
@@ -2400,7 +2486,12 @@ function togetherRound(S, ev) {
       zombieGnaw(S, x, y, dmg, ev);
     } else {
       if (monsterAt(S, x, y)) continue;
-      const t = pieceAt(S, x, y), eat = !!t, victim = eat ? { id: t.id, kind: t.kind, owner: t.owner } : null;
+      const t = pieceAt(S, x, y);
+      if (t && t.armor) {   // броня держит один укус
+        t.armor = 0; ev.push({ type: 'zombie_gnaw', monster: z.id, x: z.x, y: z.y, at: pl.to }); ev.push({ type: 'armor_break', piece: t.id, x, y });
+        afterKills(S, ev); if (S.over) return; continue;
+      }
+      const eat = !!t, victim = eat ? { id: t.id, kind: t.kind, owner: t.owner } : null;
       ev.push({ type: 'monster_move', monster: z.id, kind: 'zombie', from: [z.x, z.y], to: pl.to, eat, victim, state: 'hunt' });
       if (eat) {
         capture(S, x, y, null, ev, false);
@@ -2412,6 +2503,12 @@ function togetherRound(S, ev) {
         trample(S, x, y, ev);
         const b = (S.bananas || []).find(o => o.x === x && o.y === y);
         if (b) { S.bananas = S.bananas.filter(o => o !== b); z.next = S.round + 3; ev.push({ type: 'banana_slip', banana: b.id, piece: null, x, y }); }
+        const wr = (S.structs || []).find(o => o.type === 'wire' && o.x === x && o.y === y);
+        if (wr) {
+          z.next = S.round + 2; wr.hp = (wr.hp || 1) - (z.zt === 'brute' || z.zt === 'boss' ? 2 : 1);
+          ev.push({ type: 'wire_snag', monster: z.id, st: wr.id, x, y, hp: Math.max(0, wr.hp) });
+          if (wr.hp <= 0) { S.structs = S.structs.filter(o => o !== wr); ev.push({ type: 'captured', what: 'struct', stype: 'wire', id: wr.id, owner: wr.owner, x, y, reward: 0, by: null, blocks: 0 }); }
+        }
         zombieMine(S, z, ev);
       }
     }
@@ -2652,7 +2749,8 @@ function pathPoints(from, to, step = 0.25) {
 function resolveMortar(S, st, ev, area) {
   const cfg = S.cfg, owner = player(S, st.owner);
   const side = area.filter(([x, y]) => x !== st.x || y !== st.y);
-  const to = rand(S) < (hasTech(S, st.owner, 'art') ? cfg.artMortarMiss : cfg.mortarMiss) && side.length ? side[Math.floor(rand(S) * side.length)] : [st.x, st.y];
+  const up = (S.structs || []).find(o => o.id === st.silo)?.up;
+  const to = up !== 'precise' && rand(S) < (hasTech(S, st.owner, 'art') ? cfg.artMortarMiss : cfg.mortarMiss) && side.length ? side[Math.floor(rand(S) * side.length)] : [st.x, st.y];
   const pts = pathPoints(st.from, to);
   let shot = null;
   for (const g of (S.structs || []).filter(o => o.type === 'aa' && !ally(S, o.owner, st.owner))) {
@@ -2671,7 +2769,9 @@ function resolveMortar(S, st, ev, area) {
   if (!m.hit) burn(...m.crash);
   else {
     const [x, y] = to; burn(x, y);
+    if (up === 'precise') { const z = monsterAt(S, x, y); if (z && z.zt === 'boss') hurtZ(S, z, 4, owner && owner.alive ? owner : null, ev); }
     hitCell(S, st, x, y, owner && owner.alive ? owner : null, ev);
+    if (up === 'big') for (const [bx, by] of area) if ((bx !== x || by !== y) && inGrid(S, bx, by)) { burn(bx, by); hitCell(S, st, bx, by, owner && owner.alive ? owner : null, ev); }
   }
   S.log.push({ round: S.round, id: st.owner, san: `💣 ${sq(to[0], to[1], S.size)} · ${m.hit ? 'попал' : 'сбит'}`, kind: 'strike', sqs: [to] });
 }
@@ -2929,7 +3029,7 @@ export function eventDuration(e) {
     case 'monster_move': return e.kind === 'scp' ? 330 : e.kind === 'zombie' ? 260 : e.kind === 'boar' || e.kind === 'bear' ? 380 : 520;
     case 'zombie_wave': return 900;
     case 'zombie_hit': return 220; case 'zombie_strike': return 300; case 'zombie_boom': return 750; case 'zombie_gnaw': return 220;
-    case 'turret_shot': return 230; case 'mg_fire': return 620; case 'fort_hit': return 400; case 'reload': return 350; case 'zombie_spit': return 320; case 'zombie_stun': return 400; case 'struct_hurt': return 0; case 'action_left': return 0; case 'revive': return 700; case 'mg_turn': return 250;
+    case 'turret_shot': return 230; case 'mg_fire': return 620; case 'fort_hit': return 400; case 'flame': return 600; case 'upgrade': return 600; case 'armor': return 500; case 'armor_break': return 450; case 'loot_drop': return 0; case 'loot_pick': return 350; case 'veteran': return 700; case 'promote': return 900; case 'wire_snag': return 250; case 'resupply': return 0; case 'reload': return 350; case 'zombie_spit': return 320; case 'zombie_stun': return 400; case 'struct_hurt': return 0; case 'action_left': return 0; case 'revive': return 700; case 'mg_turn': return 250;
     case 'zombie_rise': return 700;
     case 'zombie_bite': return 350;
     case 'zombie_dead': return 300;

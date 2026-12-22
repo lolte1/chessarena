@@ -26,6 +26,14 @@ export function botAction(S, id, rnd = Math.random) {
     if (dead && p.blocks >= cfg.reviveCost) consider({ type: 'revive', id: dead.id }, 80);
     for (const [type, score] of [['mg', 44], ['turret', 40]]) if (E.canStruct(S, id, type) && E.countOf(S, id, type) < (type === 'mg' ? 2 : 4)) { const t = E.targetsFor(S, id, type).sort((a, b) => dist({ x: a[0], y: a[1] }, S.fort) - dist({ x: b[0], y: b[1] }, S.fort)); const [x, y] = t[Math.floor(rnd() * Math.min(4, t.length))]; consider({ type, x, y }, score - E.countOf(S, id, type) * 4); }
     if (p.blocks >= cfg.ztReloadCost) for (const g of S.structs || []) if (E.canReload(S, id, g) && g.ammo <= 2) consider({ type: 'reload', st: g.id }, 55);
+    const near = (t, d) => t.filter(([x, y]) => dist({ x, y }, S.fort) <= d);
+    const put = (type, score, d = 3) => { if (!E.canStruct(S, id, type)) return; const t = near(E.targetsFor(S, id, type), d); if (t.length) { const [x, y] = t[Math.floor(rnd() * t.length)]; consider({ type, x, y }, score); } };
+    if (E.countOf(S, id, 'flamer') < 1) put('flamer', 42);
+    if (E.structsOf(S, id, 'turret').length + E.structsOf(S, id, 'mg').length >= 2 && E.countOf(S, id, 'depot') < 1) put('depot', 36);
+    if (S.round >= 3 && E.countOf(S, id, 'wire') < 3 && p.blocks >= 40) put('wire', 26, 4);
+    if ((S.parts || 0) >= cfg.upParts) for (const g of S.structs || []) if (E.ally(S, g.owner, id) && E.UPGRADES[g.type] && !g.up) { const ks = Object.keys(E.UPGRADES[g.type]); consider({ type: 'upgrade', st: g.id, path: ks[Math.floor(rnd() * ks.length)] }, 50); break; }
+    if (E.countOf(S, id, 'forge') < 1 && (S.parts || 0) >= 1 && p.blocks >= 60) put('forge', 24);
+    if ((S.parts || 0) >= cfg.armorParts) for (const f of (S.structs || []).filter(o => o.type === 'forge' && E.ally(S, o.owner, id))) for (const pc of mine) if (!pc.armor && dist(pc, f) === 1) consider({ type: 'armor', forge: f.id, piece: pc.id }, pc.kind === 0 ? 48 : 30);
   }
   const zombieNear = (x, y) => zs.filter(z => { if (z.x === x && z.y === y) return false; const dx = Math.abs(z.x - x), dy = Math.abs(z.y - y);
     if (S.together) return z.zt === 'jumper' ? (dx === 1 && dy === 2) || (dx === 2 && dy === 1) : z.zt !== 'spitter' && Math.max(dx, dy) <= 1;
@@ -68,6 +76,7 @@ export function botAction(S, id, rnd = Math.random) {
         const cs = S.cities.filter(c => c.owner !== id && S.cells[c.y * S.size + c.x]);
         if (cs.length) { const c = cs.reduce((a, b) => (dist(a, pc) < dist(b, pc) ? a : b)); if (dist(pc, c) <= 7) s += (dist(pc, c) - dist({ x, y }, c)) * 1.0 + (dist({ x, y }, c) <= 1 ? 4 : 0); }
       }
+      for (const l of S.loot || []) { if (l.x === x && l.y === y) s += 30; else if (pc.kind !== 0 && dist(pc, l) <= 5) s += (dist(pc, l) - dist({ x, y }, l)) * 2; }
       // аирдроп: лежащий ящик забираем, к падающему подтягиваемся
       for (const d of S.drops || []) {
         if (d.landed && d.x === x && d.y === y) s += 45;

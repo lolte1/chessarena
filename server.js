@@ -42,7 +42,7 @@ class Room {
   roomInfo() {
     return {
       t: 'room', code: this.code, hostId: this.hostId, settings: this.settings, phase: this.phase, replay: !!(this.replay && this.phase !== 'game'), music: this.phase === 'game' ? this.musicCur || null : null,
-      members: [...this.members.values()].map(m => ({ id: m.id, name: m.name, color: m.color, role: m.role, connected: m.connected, bot: !!m.bot, team: m.team | 0, pid: m.pid || null, av: m.av || 0, su: !!m.su, mus: (this.musicCount || {})[m.id] || 0 })),
+      members: [...this.members.values()].map(m => ({ id: m.id, name: m.name, color: m.color, role: m.role, connected: m.connected, bot: !!m.bot, team: m.team | 0, pid: m.pid || null, av: m.av || 0, su: !!m.su, medal: m.medal || null, mus: (this.musicCount || {})[m.id] || 0 })),
     };
   }
   /** Команда для нового игрока — та, где меньше народу. */
@@ -134,10 +134,10 @@ class Room {
   }
   /** Вход по профилю: ник берётся из профиля, статистика копится. */
   attachProfile(m, ptoken) {
-    if (!ptoken) { if (m.pid && this.phase === 'lobby') { m.pid = null; m.su = false; this.sync(); } return; }
+    if (!ptoken) { if (m.pid) { m.medal = null; if (this.phase === 'lobby') { m.pid = null; m.su = false; } this.sync(); } return; }
     DB.bySession(clean(ptoken, 64)).then(pr => {
       if (!pr) return;
-      m.pid = pr.id; m.av = pr.avatar ? pr.avatar.length : 0;
+      m.pid = pr.id; m.av = pr.avatar ? pr.avatar.length : 0; m.medal = (pr.stats && pr.stats.medal) || null;
       m.su = String(pr.name).toLowerCase() === SUPER;   // суперадмин может забрать права хозяина
       if (this.phase === 'lobby') { m.name = pr.name; if (pr.color && pr.color !== m.color && m.role === 'player') m.color = this.freeColor(pr.color); }
       this.sync();
@@ -586,6 +586,7 @@ async function profileApi(req, res, url) {
   const [, , , what, arg] = url.pathname.split('/');
   try {
     if (what === 'top') return json(res, { top: await DB.top(10) });
+    if (what === 'achstats') return json(res, await DB.achStats());
     if (what === 'user' && arg) { const p = await DB.publicProfile(arg); return p ? json(res, { profile: p }) : json(res, { err: 'Нет такого игрока' }, 404); }
     if (what === 'avatar' && arg) {
       const a = await DB.avatarOf(arg); const m = /^data:(image\/\w+);base64,(.+)$/.exec(a || '');

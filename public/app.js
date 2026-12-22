@@ -3802,7 +3802,7 @@ function cardHTML(p, cur) {
   const alive = S.order.filter(id => E.player(S, id).alive), i = alive.indexOf(cur), nx = alive[(i + 1) % alive.length];
   const tag = !p.alive ? `<span class="tag-next">${p.place} место</span>` : !p.king ? '<span class="tag-next kingdead">король пал</span>' : p.id === cur && !S.over ? '<span class="tag-turn">ХОДИТ</span>' : p.id === nx && !S.over ? '<span class="tag-next">ДАЛЕЕ</span>' : '';
   return `<div class="av" style="background:#3a3835">${pieceSVG('king', p.king ? p.color : '#777')}</div>
-    <div class="who"><div class="nm">${esc(p.name)}${p.id === me ? ' <small>(ты)</small>' : ''} ${S.teams ? teamChip(p.team) : ''} ${tag}</div>
+    <div class="who"><div class="nm">${nickMedal(p.id)}${esc(p.name)}${p.id === me ? ' <small>(ты)</small>' : ''} ${S.teams ? teamChip(p.team) : ''} ${tag}</div>
     <div class="meta">${p.hidden ? '<span class="fogtxt">скрыто туманом</span>' : p.id === me ? `${armyHTML(p.id)}<span class="mutedtxt">казна — справа</span>` : `${armyHTML(p.id)}<span class="bk"><i>${ICON.brick}</i><span data-blocks="${p.id}">${coins(p)}</span></span><span>+${fmtInc(E.incomeOf(S, p.id))}/ход</span><span>ферм ${E.pawnsOf(S, p.id).length}/${E.farmCap(S, p.id)}</span>`}</div></div>
     <div class="clock" data-clock="${p.id}"><span class="ci">${ICON.clock}</span><span class="ct">${fmtClock(clockMs(p.id))}</span></div>`;
 }
@@ -4234,13 +4234,28 @@ function achToast(key) {
   setTimeout(() => el.animate([{ transform: 'none', opacity: 1 }, { transform: 'translateY(120%)', opacity: 0 }], { duration: 450, easing: 'ease-in' }).finished.then(() => el.remove()), 5500);
   if (PROF.me && PROF.me.stats) PROF.me.stats.ach = { ...(PROF.me.stats.ach || {}), [key]: Date.now() };
 }
-function openAch(p) {
-  const got = (p.stats && p.stats.ach) || {}, n = ACH.filter(a => got[a.key]).length;
+async function openAch(p) {
+  const got = (p.stats && p.stats.ach) || {}, n = ACH.filter(a => got[a.key]).length, mine = PROF.me && p.id === PROF.me.id;
+  const ps = await fetch('/api/p/achstats').then(r => r.json()).catch(() => ({ pct: {} }));
+  const pct = k => ps.pct && ps.pct[k] != null ? ps.pct[k] : 0;
   const list = [...ACH].sort((a, b) => (got[b.key] ? 1 : 0) - (got[a.key] ? 1 : 0) || (got[a.key] || 0) - (got[b.key] || 0));
+  const cur = p.stats && p.stats.medal;
   modal(`<div class="mhead"><h2>Достижения</h2><p>${esc(p.name)} · ${n} из ${ACH.length}</p><div class="achbar"><i style="width:${n / ACH.length * 100}%"></i></div></div>
-    <div class="mbody achlist">${list.map(a => `<div class="achrow ${got[a.key] ? 'got' : 'lock'}">${medalHTML(a)}<div><b>${esc(a.name)}</b><span>${esc(a.text)}</span></div><small>${got[a.key] ? new Date(got[a.key]).toLocaleDateString('ru-RU') : '🔒'}</small></div>`).join('')}</div>
+    <div class="mbody achlist">${list.map(a => `<div class="achrow ${got[a.key] ? 'got' : 'lock'} ${cur === a.key ? 'worn' : ''}"><div class="mframe">${medalHTML(a)}</div><div><b>${esc(a.name)}</b><span>${esc(a.text)}</span><em>${String(pct(a.key)).replace('.', ',')}% игроков получили это достижение</em></div><small>${got[a.key] ? new Date(got[a.key]).toLocaleDateString('ru-RU') : '🔒'}${mine && got[a.key] ? `<button class="btn ${cur === a.key ? 'green' : 'gray'} sm" data-wear="${cur === a.key ? '' : a.key}">${cur === a.key ? 'В профиле ✓' : 'В профиль'}</button>` : ''}</small></div>`).join('')}</div>
     <div class="mfoot"><button class="btn gray" id="achBack">Назад</button></div>`);
   $('achBack').onclick = () => openProfile(p.id);
+  document.querySelectorAll('[data-wear]').forEach(b => b.onclick = async () => {
+    const r = await papi('update', { medal: b.dataset.wear || null });
+    if (r.err) return toast(r.err, 'err');
+    setSession(PROF.token, r.profile); send({ t: 'profile', ptoken: PROF.token });
+    toast(b.dataset.wear ? 'Медаль теперь видна у твоего ника' : 'Медаль убрана');
+    openAch(r.profile);
+  });
+}
+/** Медаль игрока у ника (выбрана в профиле). */
+function nickMedal(pid) {
+  const mm = room && room.members && room.members.find(q => q.id === pid), a = mm && mm.medal && ACH.find(q => q.key === mm.medal);
+  return a ? `<span class="nmedal" title="${esc(a.name)}: ${esc(a.text)}">${medalHTML(a)}</span>` : '';
 }
 const STAT_ROWS = ['games', 'wins', 'podiums', 'captures', 'kingKills', 'lost', 'earned', 'bought', 'built', 'cards', 'launched', 'brill', 'mvp', 'rounds'];
 async function openProfile(id) {
@@ -4248,7 +4263,7 @@ async function openProfile(id) {
   const p = r.profile; if (!p) return toast(r.err || 'Профиль не найден', 'err');
   const mine = PROF.me && p.id === PROF.me.id; if (mine) { p.avv = PROF.me.avv; PROF.me = { ...PROF.me, ...p }; }
   const st = p.stats, wr = st.games ? Math.round(st.wins / st.games * 100) : 0;
-  modal(`<div class="mhead prof"><div class="pbig">${avatarHTML(p, 'pavb')}</div><h2>${esc(p.name)}</h2><p>${st.games ? `${st.wins} ${ru(st.wins, 'победа', 'победы', 'побед')} из ${st.games} · ${wr}%` : 'Ещё нет сыгранных партий'}</p></div>
+  modal(`<div class="mhead prof"><div class="pbig">${avatarHTML(p, 'pavb')}</div><h2>${p.stats && p.stats.medal && ACH.find(a => a.key === p.stats.medal) ? `<span class="nmedal big">${medalHTML(ACH.find(a => a.key === p.stats.medal))}</span>` : ''}${esc(p.name)}</h2><p>${st.games ? `${st.wins} ${ru(st.wins, 'победа', 'победы', 'побед')} из ${st.games} · ${wr}%` : 'Ещё нет сыгранных партий'}</p></div>
     <div class="mbody"><div class="pstats">${STAT_ROWS.map(k => `<div title="${STAT_META[k][2]}">${STAT_META[k][0]()}<b>${st[k] || 0}</b><span>${STAT_META[k][1]}</span></div>`).join('')}</div>
     <p class="stnote">Считаются партии без ботов и без админ-панели.</p>
     <button class="btn green achbtn" id="pfAch">🏅 Достижения · ${ACH.filter(a => st.ach && st.ach[a.key]).length}/${ACH.length}</button>
@@ -4345,7 +4360,7 @@ function renderRules() {
 
 // ======================= ВЕРСИЯ =======================
 // Меняй при каждом обновлении: номер и три слова о главном.
-const VERSION = { n: 74, note: 'достижения; бриллиант не пропадает' };
+const VERSION = { n: 75, note: 'медаль у ника; проценты достижений' };
 $('ver').textContent = `version ${VERSION.n}: ${VERSION.note}`;
 
 // ======================= СТАРТ =======================

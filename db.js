@@ -27,6 +27,7 @@ function fileStore(dir) {
     async addSession(token, pid) { data.sessions[token] = { pid, at: Date.now() }; save(); },
     async dropSession(token) { delete data.sessions[token]; save(); },
     async sessionPid(token) { return data.sessions[token]?.pid || null; },
+    async all() { return Object.values(data.profiles).map(p => ({ stats: p.stats })); },
     async top(n) { return Object.values(data.profiles).filter(p => p.stats.games > 0).sort((a, b) => b.stats.wins - a.stats.wins || b.stats.games - a.stats.games || a.created - b.created).slice(0, n); },
   };
 }
@@ -53,6 +54,7 @@ async function pgStore(url) {
     async addSession(token, pid) { await pool.query('insert into sessions (token,pid,at) values ($1,$2,$3)', [token, pid, Date.now()]); },
     async dropSession(token) { await pool.query('delete from sessions where token=$1', [token]); },
     async sessionPid(token) { const r = await pool.query('select pid from sessions where token=$1', [token]); return r.rows[0]?.pid || null; },
+    async all() { const r = await pool.query('select stats from profiles'); return r.rows.map(x => ({ stats: x.stats || {} })); },
     async top(n) { const r = await pool.query(`select * from profiles where (stats->>'games')::int > 0 order by (stats->>'wins')::int desc, (stats->>'games')::int desc, created asc limit $1`, [n]); return r.rows.map(row); },
   };
 }
@@ -92,7 +94,16 @@ export async function me(token) { return pub(await bySession(token)); }
 export async function publicProfile(id) { return pub(await store.byId(String(id))); }
 export async function avatarOf(id) { const p = await store.byId(String(id)); return p?.avatar || null; }
 export async function updateProfile(token, f) {
-  const p = await bySession(token); if (!p) return { err: 'Нужно войти' };
+  const p0 = await bySession(token); if (!p0) return { err: 'Нужно войти' };
+  if ('medal' in f) return serial(async () => {   // медаль в профиле: только из полученных достижений
+    const p = await store.byId(p0.id), s = { ...emptyStats(), ...p.stats };
+    if (f.medal == null) delete s.medal;
+    else if (s.ach && s.ach[f.medal]) s.medal = String(f.medal);
+    else return { err: 'Это достижение ещё не получено' };
+    await store.update(p.id, { stats: s });
+    return { profile: pub({ ...p, stats: s }) };
+  });
+  const p = p0;
   const up = {};
   if (f.color && /^#[0-9a-f]{6}$/i.test(f.color)) up.color = f.color;
   if (f.avatar === null) up.avatar = null;
@@ -102,6 +113,15 @@ export async function updateProfile(token, f) {
   }
   await store.update(p.id, up);
   return { profile: pub({ ...p, ...up }) };
+}
+/** Сколько процентов игроков получили каждое достижение. */
+let achCache = null;
+export async function achStats() {
+  if (achCache && Date.now() - achCache.at < 60000) return achCache.v;
+  const all = await store.all(), counts = {};
+  for (const p of all) for (const k of Object.keys((p.stats && p.stats.ach) || {})) counts[k] = (counts[k] || 0) + 1;
+  const v = { total: all.length, pct: Object.fromEntries(Object.entries(counts).map(([k, c]) => [k, Math.round(c / Math.max(1, all.length) * 1000) / 10])) };
+  achCache = { at: Date.now(), v }; return v;
 }
 export async function top(n = 10) { return (await store.top(n)).map(pub); }
 // Записи в профиль идут по очереди: итоги партии и достижения не затирают друг друга.

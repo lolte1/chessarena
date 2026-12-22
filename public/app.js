@@ -1,3 +1,4 @@
+import { G, gi, watchEmoji } from './glyphs.js';
 import { ACH } from './achievements.js';
 import { zombieSVG } from './zombies.js';
 import * as E from './engine.js';
@@ -4222,7 +4223,7 @@ function openLogin(tab = 'login') {
 // ---------- достижения ----------
 const MEDALS = {};   // ключ → файл картинки, если медаль уже нарисована
 fetch('/api/medals').then(r => r.json()).then(l => { for (const f of l) MEDALS[f.replace(/\.\w+$/, '')] = '/medals/' + f; }).catch(() => {});
-const medalHTML = (a, cls = '') => `<div class="medal ${cls} ${MEDALS[a.key] ? 'img' : ''} ${a.legend ? 'legend' : ''}">${MEDALS[a.key] ? `<img src="${MEDALS[a.key]}" alt="">` : `<span class="ph">${a.ic}</span>`}</div>`;
+const medalHTML = (a, cls = '') => `<div class="medal ${cls} ${MEDALS[a.key] ? 'img' : ''} ${a.legend ? 'legend' : ''}">${MEDALS[a.key] ? `<img src="${MEDALS[a.key]}" alt="">` : `<span class="ph">${G.medal}</span>`}</div>`;
 function achToast(key) {
   const a = ACH.find(q => q.key === key); if (!a) return;
   let box = $('achBox'); if (!box) { box = document.createElement('div'); box.id = 'achBox'; document.body.appendChild(box); }
@@ -4241,7 +4242,7 @@ async function openAch(p) {
   const list = [...ACH].sort((a, b) => (got[b.key] ? 1 : 0) - (got[a.key] ? 1 : 0) || (got[a.key] || 0) - (got[b.key] || 0));
   const cur = p.stats && p.stats.medal;
   modal(`<div class="mhead"><h2>Достижения</h2><p>${esc(p.name)} · ${n} из ${ACH.length}</p><div class="achbar"><i style="width:${n / ACH.length * 100}%"></i></div></div>
-    <div class="mbody achlist">${list.map(a => `<div class="achrow ${got[a.key] ? 'got' : 'lock'} ${cur === a.key ? 'worn' : ''} ${a.legend ? 'legend' : ''}"><div class="mframe">${medalHTML(a)}</div><div>${a.legend ? '<i class="lgtag">★ Легендарное</i>' : ''}<b>${esc(a.name)}</b><span>${esc(a.text)}</span><em>${String(pct(a.key)).replace('.', ',')}% игроков получили это достижение</em></div><small>${got[a.key] ? new Date(got[a.key]).toLocaleDateString('ru-RU') : '🔒'}${mine && got[a.key] ? `<button class="btn ${cur === a.key ? 'green' : 'gray'} sm" data-wear="${cur === a.key ? '' : a.key}">${cur === a.key ? 'В профиле ✓' : 'В профиль'}</button>` : ''}</small></div>`).join('')}</div>
+    <div class="mbody achlist">${list.map(a => `<div class="achrow ${got[a.key] ? 'got' : 'lock'} ${cur === a.key ? 'worn' : ''} ${a.legend ? 'legend' : ''}"><div class="mframe">${medalHTML(a)}</div><div>${a.legend ? '<i class="lgtag">★ Легендарное</i>' : ''}<b>${esc(a.name)}</b><span>${esc(a.text)}</span><em>${String(pct(a.key)).replace('.', ',')}% игроков получили это достижение</em></div><small>${got[a.key] ? new Date(got[a.key]).toLocaleDateString('ru-RU') : gi('lock')}${mine && got[a.key] ? `<button class="btn ${cur === a.key ? 'green' : 'gray'} sm" data-wear="${cur === a.key ? '' : a.key}">${cur === a.key ? 'В профиле ✓' : 'В профиль'}</button>` : ''}</small></div>`).join('')}</div>
     <div class="mfoot"><button class="btn gray" id="achBack">Назад</button></div>`);
   $('achBack').onclick = () => openProfile(p.id);
   document.querySelectorAll('[data-wear]').forEach(b => b.onclick = async () => {
@@ -4360,7 +4361,7 @@ function renderRules() {
 
 // ======================= ВЕРСИЯ =======================
 // Меняй при каждом обновлении: номер и три слова о главном.
-const VERSION = { n: 81, note: 'легендарные достижения выделены' };
+const VERSION = { n: 82, note: 'свои значки вместо эмодзи' };
 $('ver').textContent = `version ${VERSION.n}: ${VERSION.note}`;
 
 // ======================= СТАРТ =======================
@@ -4369,4 +4370,5 @@ initProfile();
 fillIcons(document.body);
 Promise.all([loadPieces(), initSound()]).then(() => { initHome(); renderRules(); route(); });
 requestAnimationFrame(fxLoop);
+watchEmoji();
 window.__ca = { achToast, openAch, send: o => send(o), animateEvents: ev => animateEvents(ev), canAct: () => canAct(), S: () => S, E, act: a => sendAct(a), me: () => me };   // для отладки из консоли

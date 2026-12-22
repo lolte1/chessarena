@@ -95,7 +95,10 @@ say "Адрес сайта"
 IP=$(curl -4 -fsS https://api.ipify.org || hostname -I | awk '{print $1}')
 HOST=${CA_HOST:-$(hostname -f)}
 if [ "$(getent ahostsv4 "$HOST" | awk 'NR==1{print $1}')" != "$IP" ]; then HOST="${IP//./-}.sslip.io"; fi
-cat > /etc/caddy/Caddyfile <<EOF
+# каждый сайт — свой файл в /etc/caddy/sites, главный Caddyfile только подключает их (так можно держать несколько игр)
+mkdir -p /etc/caddy/sites
+grep -q 'import sites/\*.caddy' /etc/caddy/Caddyfile 2>/dev/null || printf 'import sites/*.caddy\n' > /etc/caddy/Caddyfile
+cat > /etc/caddy/sites/chessarena.caddy <<EOF
 $HOST {
   encode gzip
   reverse_proxy 127.0.0.1:3000

@@ -1623,12 +1623,29 @@ function rpBar() {
 let animSpeed = 1, animEpoch = 0;
 async function animateEvents(ev) {
   const ep = animEpoch;
+  if (ev.some(e => e.type === 'move') && Math.random() < 0.005) setTimeout(skeletonRun, 500);   // 0.5%: по полю пробегает скелет
   for (const e of ev) {
     if (ep !== animEpoch) return;
     const d = RP && e.type === 'crate_open' ? 800 : E.eventDuration(e);
     try { FX[e.type] && FX[e.type](e, d); } catch (err) { console.error(err); }
     if (d && !document.hidden) await sleep(d / animSpeed);
   }
+}
+// Скелет: спрайт 442×184, 23 кадра по 25 к/с, бежит справа налево поверх доски
+const SKEL = { w: 442, h: 184, n: 23, fps: 25 }; let skelImg = null, skelBusy = false;
+function skeletonRun() {
+  const b = $('board'); if (!b || skelBusy || document.hidden || $('room').classList.contains('hidden')) return;
+  if (!skelImg) { skelImg = new Image(); skelImg.src = '/skeleton.png'; }
+  if (!skelImg.complete) { skelImg.onload = skeletonRun; return; }
+  skelBusy = true;
+  const r = b.getBoundingClientRect(), w = r.width * 1.1, h = w * SKEL.h / SKEL.w;
+  const c = document.createElement('canvas'); c.className = 'skelrun'; c.width = SKEL.w; c.height = SKEL.h;
+  Object.assign(c.style, { width: w + 'px', height: h + 'px', left: (-r.width * 0.05) + 'px', top: (Math.random() * (r.height - h * 0.8) - h * 0.1) + 'px' });
+  b.appendChild(c); const g = c.getContext('2d'); const t0 = performance.now();
+  const step = t => { const f = Math.max(0, Math.floor((t - t0) / 1000 * SKEL.fps)); g.clearRect(0, 0, SKEL.w, SKEL.h);
+    if (f >= SKEL.n) { c.remove(); skelBusy = false; return; }
+    g.drawImage(skelImg, 0, f * SKEL.h, SKEL.w, SKEL.h, 0, 0, SKEL.w, SKEL.h); requestAnimationFrame(step); };
+  requestAnimationFrame(step);
 }
 const center = (x, y) => [(x + 0.5) * s, (y + 0.5) * s];
 const FX = {
@@ -4361,7 +4378,7 @@ function renderRules() {
 
 // ======================= ВЕРСИЯ =======================
 // Меняй при каждом обновлении: номер и три слова о главном.
-const VERSION = { n: 84, note: 'видео сжаты, кеширование' };
+const VERSION = { n: 85, note: 'иногда по доске пробегает скелет' };
 $('ver').textContent = `version ${VERSION.n}: ${VERSION.note}`;
 
 // ======================= СТАРТ =======================
@@ -4371,4 +4388,4 @@ fillIcons(document.body);
 Promise.all([loadPieces(), initSound()]).then(() => { initHome(); renderRules(); route(); });
 requestAnimationFrame(fxLoop);
 watchEmoji();
-window.__ca = { achToast, openAch, send: o => send(o), animateEvents: ev => animateEvents(ev), canAct: () => canAct(), S: () => S, E, act: a => sendAct(a), me: () => me };   // для отладки из консоли
+window.__ca = { skeletonRun, achToast, openAch, send: o => send(o), animateEvents: ev => animateEvents(ev), canAct: () => canAct(), S: () => S, E, act: a => sendAct(a), me: () => me };   // для отладки из консоли

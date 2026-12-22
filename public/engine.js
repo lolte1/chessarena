@@ -399,6 +399,12 @@ function pawnPieceMoves(S, pc, see) {
   return out;
 }
 /** Куда «смотрит» пешка после хода (dx, dy). Диагональное взятие до первого хода задаёт направление по вертикали. */
+/** Куда смотрит купленная пешка, если сторону не выбрали (боты, старые премувы): к ближайшему вражескому королю, иначе к центру. */
+function pawnAutoDir(S, x, y, id) {
+  const ks = S.pieces.filter(o => o.kind === 0 && hostile(S, o.owner, id)).sort((a, b) => cheb([a.x, a.y], [x, y]) - cheb([b.x, b.y], [x, y]));
+  const t = ks[0] ? [ks[0].x, ks[0].y] : [S.size / 2, S.size / 2], dx = t[0] - x, dy = t[1] - y;
+  return Math.abs(dy) >= Math.abs(dx) ? (dy < 0 ? 0 : 2) : (dx > 0 ? 1 : 3);
+}
 function pawnDirAfter(dx, dy) { if (dy !== 0) return dy < 0 ? 0 : 2; return dx > 0 ? 1 : 3; }
 /** Вилка конём: бьёт короля соперника и его ладью/слона/ферзя, а взять коня этот соперник не может. Возвращает id соперника. */
 /** Достижение: копится в S.achQ, сервер забирает и записывает в профиль. Одно и то же — один раз за партию. */
@@ -647,6 +653,7 @@ function act0(S, id, a) {
       if (!buyTargets(S, id).some(([x, y]) => x === a.x && y === a.y)) return { ok: false, err: 'Фигура появляется только рядом с королём' };
       p.blocks -= cfg.buy[kind]; p.stats.bought++;
       const pc = { id: S.nid++, owner: id, kind, x: a.x, y: a.y };
+      if (kind === 5) pc.dir = a.dir >= 0 && a.dir <= 3 ? a.dir | 0 : pawnAutoDir(S, a.x, a.y, id);   // пешка сразу смотрит в выбранную сторону
       S.pieces.push(pc);
       ev.push({ type: 'buy', id, piece: { ...pc }, blocks: p.blocks });
       san = `+${PIECE_SAN[kind]} ${sq(a.x, a.y, n)}`; sqs = [[a.x, a.y]];

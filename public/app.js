@@ -842,7 +842,7 @@ function buildHints(add) {
       add(x, y, (!canAct() ? 'pre' + (t && t.owner !== me ? ' precap' : '') : cap ? 'cap' + (t && t.kind === 0 ? ' danger' : '') : '') + (kd && kd.has(x + ',' + y) ? ' kdanger' : ''), i).onclick = () => doMove(sel, x, y);
     });
   } else if (mode === 'buy') {
-    E.buyTargets(S, me).forEach(([x, y], i) => add(x, y, canAct() ? 'spawn' : 'spawn pre', i).onclick = () => canAct() ? sendAct({ type: 'buy', kind: buyKind, x, y }) : planBuy(buyKind, x, y));
+    E.buyTargets(S, me).forEach(([x, y], i) => add(x, y, canAct() ? 'spawn' : 'spawn pre', i).onclick = () => buyAt(buyKind, x, y));
   } else if (mode === 'boatmove') {
     const b = (S.boats || []).find(q => q.id === sel); if (!b) return;
     E.boatMoves(S, b).forEach(([x, y], i) => add(x, y, 'boat', i).onclick = () => sendAct({ type: 'boat_move', boat: b.id, x, y }));
@@ -1208,16 +1208,19 @@ function showSatPop(sat, page) {
       <button class="tech-btn" data-sp="scan"><span class="ti"><img src="/pieces/grass.png" alt="" style="width:22px;height:22px"></span><span class="tt"><b>Просвет кустов</b><small>3 соседних куста видно до твоего хода, один выгорит</small></span><span class="tc">ход</span></button>
       <button class="tech-btn" data-sp="para" ${flying ? 'disabled' : ''}><span class="ti">${PLANE_ICON}</span><span class="tt"><b>Вызов десанта</b><small>${flying ? 'твой десант ещё в воздухе' : `до ${c.paraMax} фигур на парашютах, ${c.paraFall} круга в воздухе`}</small></span><span class="tc">${c.paraCost}${ic('brick')}+</span></button></div>`;
   } else {
-    const cost = c.paraCost + PARA.kinds.reduce((t, k) => t + c.buy[k], 0), full = PARA.kinds.length >= c.paraMax;
+    const room = Math.max(0, Math.min(c.paraMax, c.maxPieces - E.piecesOf(S, me).length));   // армия — не больше maxPieces фигур вместе с королём
+    if (PARA.kinds.length > room) PARA.kinds.length = room;
+    const cost = c.paraCost + PARA.kinds.reduce((t, k) => t + c.buy[k], 0), full = PARA.kinds.length >= room;
     pop.innerHTML = `<h5><i>${PLANE_ICON}</i>Десант</h5>
       <div class="parapick">${[1, 2, 3, 4, 5].map(k => `<button class="pbtn" data-k="${k}" ${full ? 'disabled' : ''}>${pieceSVG(PIECE_KEYS[k], p.color)}<small>${c.buy[k]}</small></button>`).join('')}</div>
-      <div class="paralist">${PARA.kinds.length ? PARA.kinds.map((k, i) => `<button class="pchip" data-i="${i}" title="Убрать">${pieceSVG(PIECE_KEYS[k], p.color)}</button>`).join('') : '<span class="pempty">выбери до 4 фигур</span>'}</div>
+      <div class="paralist">${PARA.kinds.length ? PARA.kinds.map((k, i) => `<button class="pchip" data-i="${i}" title="Убрать">${pieceSVG(PIECE_KEYS[k], p.color)}</button>`).join('') : `<span class="pempty">${room ? `выбери до ${room} ${ru(room, 'фигуры', 'фигур', 'фигур')}` : `в армии уже ${c.maxPieces} фигур — больше нельзя`}</span>`}</div>
+      ${room < c.paraMax ? `<small class="pnote">В армии ${E.piecesOf(S, me).length} из ${c.maxPieces} фигур (с королём), поэтому мест для десанта: ${room}.</small>` : ''}
       <button class="btn green sm pgo" ${!PARA.kinds.length || p.blocks < cost ? 'disabled' : ''}>Выбрать место · ${cost}${ic('brick')}</button>`;
   }
   pop.style.left = Math.max(0, Math.min((sat.x + 1 - view.ox) * s * view.k, N * s - 330)) + 'px'; pop.style.top = Math.max(0, Math.min((sat.y - view.oy) * s * view.k - 40, N * s - 330)) + 'px';
   $('boardWrap').appendChild(pop); popEl = pop;
   pop.querySelectorAll('[data-sp]').forEach(b => b.onclick = () => { if (b.dataset.sp === 'scan') { closePop(); setMode('scan', sat.id); } else { PARA.kinds = []; showSatPop(sat, 'para'); } });
-  pop.querySelectorAll('[data-k]').forEach(b => b.onclick = () => { if (PARA.kinds.length < c.paraMax) PARA.kinds.push(+b.dataset.k); showSatPop(sat, 'para'); });
+  pop.querySelectorAll('[data-k]').forEach(b => b.onclick = () => { if (PARA.kinds.length < Math.min(c.paraMax, c.maxPieces - E.piecesOf(S, me).length)) PARA.kinds.push(+b.dataset.k); showSatPop(sat, 'para'); });
   pop.querySelectorAll('[data-i]').forEach(b => b.onclick = () => { PARA.kinds.splice(+b.dataset.i, 1); showSatPop(sat, 'para'); });
   const go = pop.querySelector('.pgo'); if (go) go.onclick = () => { closePop(); setMode('para', sat.id); };
 }
@@ -1322,7 +1325,7 @@ function tryPremove() {
   if (pm.t === 'buy') {
     if (!E.canBuy(S, me, pm.kind)) { play('illegal'); return toast(myP().blocks < S.cfg.buy[pm.kind] ? 'Премув покупки отменён: не хватает монет' : 'Премув покупки отменён: купить нельзя', 'warn'); }
     if (!E.buyTargets(S, me).some(([x, y]) => x === pm.x && y === pm.y)) { play('illegal'); return toast('Премув покупки отменён: клетка занята', 'warn'); }
-    return sendAct({ type: 'buy', kind: pm.kind, x: pm.x, y: pm.y });
+    return sendAct({ type: 'buy', kind: pm.kind, x: pm.x, y: pm.y, ...(pm.dir != null ? { dir: pm.dir } : {}) });
   }
   const o = S.pieces.find(q => q.id === pm.id && q.owner === me);
   if (!o) { play('illegal'); return toast('Премув отменён: этой фигуры больше нет', 'warn'); }
@@ -1350,9 +1353,23 @@ function planBuild(type, x, y) {
   toast(`Премув: поставить ${BUILD_NAME[type]} в начале хода`);
 }
 /** Премув покупки: ставим, если на следующем ходу денег хватит. */
-function planBuy(kind, x, y) {
+/** Покупка на клетку; пешке сначала выбираем, куда она будет бить. */
+function buyAt(kind, x, y) {
+  const go = dir => canAct() ? sendAct({ type: 'buy', kind, x, y, ...(dir != null ? { dir } : {}) }) : planBuy(kind, x, y, dir);
+  if (kind === 5) return choosePawnDir(x, y, go);
+  go(null);
+}
+const DIR_ARROW = ['M12 4l7 8h-4.5v8h-5v-8H5z', 'M20 12l-8 7v-4.5H4v-5h8V5z', 'M12 20l-7-8h4.5V4h5v8H19z', 'M4 12l8-7v4.5h8v5h-8V19z'];
+function choosePawnDir(x, y, cb) {
+  closePop();
+  const pop = document.createElement('div'); pop.className = 'pop dirpop';
+  pop.innerHTML = `<h5>Куда пешка будет ходить и бить?</h5><div class="dirgrid">${[0, 1, 2, 3].map(d => `<button class="btn gray sm dirb d${d}" data-d="${d}" title="${['вверх', 'вправо', 'вниз', 'влево'][d]}"><svg viewBox="0 0 24 24"><path d="${DIR_ARROW[d]}" fill="currentColor"/></svg></button>`).join('')}<i class="dirc">${pieceSVG('pawn', myP().color)}</i></div>`;
+  popAt(pop, { x, y }, 170);
+  pop.querySelectorAll('[data-d]').forEach(b => b.onclick = () => { closePop(); cb(+b.dataset.d); });
+}
+function planBuy(kind, x, y, dir) {
   if (!E.canBuy(S, me, kind, coinsNextTurn())) { play('illegal'); return toast(`К следующему ходу будет ${coinsNextTurn()} монет — на эту фигуру не хватит`, 'err'); }
-  premove = { t: 'buy', kind, x, y }; setMode(null); play('move-self', 0.5); renderHl();
+  premove = { t: 'buy', kind, x, y, ...(dir != null ? { dir } : {}) }; setMode(null); play('move-self', 0.5); renderHl();
   toast(`Премув: купить ${E.PIECE_ACC[kind]} в начале хода`);
 }
 function sendAct(a) {
@@ -4097,8 +4114,9 @@ function shopDrag(e, btn, kind, k, click) {
     removeEventListener('pointermove', move); removeEventListener('pointerup', up);
     if (ghost) ghost.remove(); if (preview) preview.remove();
     if (!moved) return click();
-    if (cell && canAct()) sendAct(spec.act(k, ...cell));
-    else if (cell && planning) { if (kind === 'buy') planBuy(k, ...cell); else planBuild(kind, ...cell); }
+    if (cell && kind === 'buy' && (canAct() || planning)) buyAt(k, ...cell);
+    else if (cell && canAct()) sendAct(spec.act(k, ...cell));
+    else if (cell && planning) planBuild(kind, ...cell);
     else setMode(null);
   };
   addEventListener('pointermove', move); addEventListener('pointerup', up);
@@ -4435,7 +4453,7 @@ function renderRules() {
 
 // ======================= ВЕРСИЯ =======================
 // Меняй при каждом обновлении: номер и три слова о главном.
-const VERSION = { n: 87, note: 'миномёт с минами, гранатомёт, сапёр, мины останавливают фигуры, кусты можно есть' };
+const VERSION = { n: 88, note: 'сторона пешки при покупке, понятный лимит десанта' };
 $('ver').textContent = `version ${VERSION.n}: ${VERSION.note}`;
 
 // ======================= СТАРТ =======================

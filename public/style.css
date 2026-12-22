@@ -1465,3 +1465,9 @@ body.replaying #hand,body.replaying .shop,body.replaying #gameNav{opacity:.35;po
 .btn.red{background:#c9402f;box-shadow:0 4px 0 #7a2318;color:#fff}
 .btn.red:hover{background:#d94f3d}
 .minepop .boom{display:block;width:auto;margin:8px 0 0;box-sizing:border-box}
+.dirpop .dirgrid{display:grid;grid-template-columns:repeat(3,40px);grid-template-rows:repeat(3,40px);gap:4px;justify-content:center;margin-top:6px}
+.dirpop .dirb{padding:0;width:40px;height:40px;display:flex;align-items:center;justify-content:center}
+.dirpop .dirb svg{width:22px;height:22px}
+.dirpop .d0{grid-area:1/2}.dirpop .d1{grid-area:2/3}.dirpop .d2{grid-area:3/2}.dirpop .d3{grid-area:2/1}
+.dirpop .dirc{grid-area:2/2;display:flex;align-items:center;justify-content:center}.dirpop .dirc svg,.dirpop .dirc img{width:30px;height:30px}
+.parapop .pnote,.pop .pnote{display:block;margin-top:6px;opacity:.75}

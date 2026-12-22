@@ -2160,7 +2160,7 @@ export const ZT_INFO = {
   fat: ['От фигуры или пули распадается на двух обычных', 'Мина, ракета или огонь убивают целиком'],
   boss: ['8 жизней. Фигура и пуля снимают 1, ракета и огонь — 4', 'Всей командой'],
 };
-const ZT_KIND = { walker: 5, brute: 3, boom: 1, mute: 2, shield: 3, jumper: 1, digger: 5, spitter: 2, fat: 3, boss: 4 };
+const ZT_KIND = { walker: 5, brute: 3, boom: 1, mute: 2, shield: 3, jumper: 1, digger: 5, spitter: 2, fat: 0, boss: 4 };
 const ZT_HP = { brute: 2 };
 const ZT_UNLOCK = [['jumper', 2], ['brute', 3], ['shield', 3], ['boom', 4], ['spitter', 4], ['digger', 5], ['mute', 6], ['fat', 6]];
 const CROSS = [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]];

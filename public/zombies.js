@@ -1,22 +1,5 @@
-// Значки зомби режима «Зомби вместе»: у каждого типа свой силуэт и цвет.
-const O = '#1d2414';   // контур
-const eyes = (y, dx = 8, c = '#ff3b28') => `<circle cx="${50 - dx}" cy="${y}" r="4" fill="${c}"/><circle cx="${50 + dx}" cy="${y}" r="3" fill="${c}"/>`;
-const mouth = y => `<path d="M42 ${y}l4 3 4-3 4 3 4-3" fill="none" stroke="${O}" stroke-width="2.5" stroke-linejoin="round"/>`;
-const body = (skin, shirt, { w = 26, hr = 17, hy = 36, top = 54 } = {}) =>
-  `<path d="M${50 - w} 92q0-${92 - top} ${w}-${92 - top}t${w} ${92 - top}z" fill="${shirt}" stroke="${O}" stroke-width="3"/>
-   <path d="M${50 - w + 3} ${top + 12}q-16 4-14 22M${50 + w - 3} ${top + 12}q16 2 17 18" fill="none" stroke="${O}" stroke-width="12" stroke-linecap="round"/>
-   <path d="M${50 - w + 3} ${top + 12}q-16 4-14 22M${50 + w - 3} ${top + 12}q16 2 17 18" fill="none" stroke="${skin}" stroke-width="7" stroke-linecap="round"/>
-   <circle cx="50" cy="${hy}" r="${hr}" fill="${skin}" stroke="${O}" stroke-width="3"/>`;
-const Z = {
-  walker: body('#8fbf5a', '#5d6b73') + eyes(34) + mouth(44) + `<path d="M40 62l6 12-8 6M60 66l-4 10" fill="none" stroke="#2f3a40" stroke-width="3"/>`,
-  brute: body('#a8905a', '#6b4a2f', { w: 36, hr: 13, hy: 32, top: 44 }) + eyes(30, 6) + mouth(38) + `<circle cx="14" cy="84" r="9" fill="#a8905a" stroke="${O}" stroke-width="3"/><circle cx="87" cy="80" r="9" fill="#a8905a" stroke="${O}" stroke-width="3"/><path d="M30 56h40" stroke="#3d2a18" stroke-width="5"/>`,
-  boom: body('#b7c25a', '#5a4636', { hy: 27, hr: 14, top: 42 }) + `<circle cx="50" cy="70" r="24" fill="#e8722c" stroke="${O}" stroke-width="3"/><path d="M50 58v14M50 79v3" stroke="#fff2b0" stroke-width="6" stroke-linecap="round"/>` + eyes(25, 6) + mouth(33) + `<path d="M56 14q6-10 14-6" fill="none" stroke="${O}" stroke-width="3"/><path d="M72 3l2 5 6 1-5 3 1 6-5-4-5 3 2-5-4-4 6 0z" fill="#ffd34d"/>`,
-  mute: body('#a98ad0', '#3d3356') + eyes(32, 7, '#ffe14d') + `<path d="M40 44h20M43 40v8M50 40v8M57 40v8" stroke="${O}" stroke-width="2.5"/><path d="M29 36a21 21 0 0 1 42 0" fill="none" stroke="#22252b" stroke-width="6"/><rect x="23" y="30" width="11" height="17" rx="5" fill="#e5484d" stroke="${O}" stroke-width="2.5"/><rect x="66" y="30" width="11" height="17" rx="5" fill="#e5484d" stroke="${O}" stroke-width="2.5"/>`,
-  shield: body('#7fb0a0', '#4a5560') + eyes(34) + mouth(44) + `<path d="M34 24q16-14 32 0l-2 6H36z" fill="#8b949e" stroke="${O}" stroke-width="3"/>`,
-  jumper: `<path d="M36 70L16 62l8 30M64 70l20-8-8 30" fill="none" stroke="${O}" stroke-width="12" stroke-linejoin="round" stroke-linecap="round"/><path d="M36 70L16 62l8 30M64 70l20-8-8 30" fill="none" stroke="#5fc48a" stroke-width="7" stroke-linejoin="round" stroke-linecap="round"/>` + body('#5fc48a', '#2f6b55', { w: 18, hr: 15, hy: 32, top: 48 }) + eyes(30, 7) + mouth(40) + `<path d="M42 17l-4-10M52 16l2-11M61 19l8-8" stroke="${O}" stroke-width="3" stroke-linecap="round"/>`,
-  digger: body('#9a9a6a', '#7a5a34') + eyes(38) + mouth(47) + `<path d="M31 29a19 17 0 0 1 38 0z" fill="#f7c631" stroke="${O}" stroke-width="3"/><path d="M27 30h46" stroke="${O}" stroke-width="5" stroke-linecap="round"/><circle cx="50" cy="20" r="5" fill="#fff6c8" stroke="${O}" stroke-width="2"/><path d="M86 30v44" stroke="#6b4a2f" stroke-width="6" stroke-linecap="round"/><path d="M78 72h16l-2 14-6 8-6-8z" fill="#b8c0c8" stroke="${O}" stroke-width="3"/>`,
-  spitter: body('#b48ab0', '#4f6b3a', { hr: 19, hy: 34, top: 54 }) + eyes(28, 9, '#c6ff3a') + `<ellipse cx="50" cy="44" rx="11" ry="8" fill="#243012" stroke="${O}" stroke-width="2"/><path d="M45 50q-2 12 2 16 4-4 1-16M58 49q2 8-1 10" fill="#9be33a" stroke="#4c7a12" stroke-width="1.5"/><circle cx="82" cy="34" r="6" fill="#9be33a" stroke="#4c7a12" stroke-width="2"/>`,
-  fat: `<ellipse cx="50" cy="68" rx="42" ry="27" fill="#c9d39a" stroke="${O}" stroke-width="3"/><path d="M16 58q14 8 34 8t34-8v-6q-34-18-68 0z" fill="#7a6a8a" stroke="${O}" stroke-width="3"/><circle cx="50" cy="32" r="16" fill="#c9d39a" stroke="${O}" stroke-width="3"/>` + eyes(30, 6) + mouth(40) + `<circle cx="50" cy="79" r="3.5" fill="${O}"/><path d="M28 74q6 8 14 9M72 74q-6 8-14 9" fill="none" stroke="#8d9a5c" stroke-width="3"/>`,
-  boss: body('#c0453c', '#2a2126', { w: 38, hr: 20, hy: 36, top: 52 }) + `<path d="M33 26Q18 20 18 4q10 12 24 12M67 26q15-6 15-22-10 12-24 12" fill="#e9dcc0" stroke="${O}" stroke-width="3" stroke-linejoin="round"/>` + eyes(34, 8, '#ffe14d') + `<path d="M38 45h24l-3 7-4-5-5 6-5-6-4 5z" fill="#fff" stroke="${O}" stroke-width="2"/><path d="M36 68l28 16M64 68L36 84" stroke="#e8b94a" stroke-width="4"/>`,
-};
-export const zombieSVG = zt => `<svg class="zsvg" viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg">${Z[zt] || Z.walker}</svg>`;
+// Зомби режима «Зомби вместе» — шахматные фигуры своего цвета: тип видно по форме и цвету.
+import { pieceSVG, PIECE_KEYS } from './pieces.js';
+export const ZKIND = { walker: 5, brute: 3, boom: 1, mute: 2, shield: 3, jumper: 1, digger: 5, spitter: 2, fat: 0, boss: 4 };
+export const ZCOL = { walker: '#5f8a3a', brute: '#8a6a3a', boom: '#d0662a', mute: '#8a5ac0', shield: '#6f8fa8', jumper: '#2fb8a0', digger: '#c9a227', spitter: '#a6d61a', fat: '#c98a9a', boss: '#b03434' };
+export const zombieSVG = zt => pieceSVG(PIECE_KEYS[ZKIND[zt] ?? 5], ZCOL[zt] || ZCOL.walker);

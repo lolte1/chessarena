@@ -13,6 +13,7 @@ export const ACH = [
   { key: 'miner', name: 'Минёр', text: 'Взорвать вражескую фигуру миной', ic: '💣' },
   { key: 'evac', name: 'Эвакуация', text: 'Пройти «Зомби вместе»', ic: '🚁' },
   { legend: true, key: 'kingofkings', name: 'Король королей', text: 'Своим королём взять двух и более королей за одну партию', ic: '👑' },
+  { legend: true, key: 'skeleton', name: '💀', text: '', ic: '💀' },
   { legend: true, key: 'monopoly', name: 'Монополист', text: 'Одновременно владеть всеми городами и шахтами на карте (в партии от 4 игроков)', ic: '🎩' },
 ];
 export const ACH_KEYS = new Set(ACH.map(a => a.key));

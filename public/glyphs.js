@@ -3,6 +3,7 @@
 const S = (body, extra = '') => `<svg class="gsv" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" ${extra}>${body}</svg>`;
 const F = (body, color) => `<svg class="gsv" viewBox="0 0 24 24" fill="${color || 'currentColor'}" stroke="none">${body}</svg>`;
 export const G = {
+  skull: S('<path d="M12 3a7 7 0 0 0-7 7c0 2.4 1.2 4 2.5 5v3h9v-3c1.3-1 2.5-2.6 2.5-5a7 7 0 0 0-7-7z" fill="#ece6d6" fill-opacity=".9"/><circle cx="9.3" cy="11" r="1.7" fill="currentColor"/><circle cx="14.7" cy="11" r="1.7" fill="currentColor"/><path d="M12 13.5l-.8 1.6h1.6zM10 18v2.5M12 18v2.5M14 18v2.5"/>'),
   lock: S('<rect x="5" y="11" width="14" height="10" rx="2" fill="currentColor" fill-opacity=".25"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/><circle cx="12" cy="16" r="1.3" fill="currentColor"/>'),
   unlock: S('<rect x="5" y="11" width="14" height="10" rx="2" fill="currentColor" fill-opacity=".25"/><path d="M8 11V8a4 4 0 0 1 7.6-1.7"/><circle cx="12" cy="16" r="1.3" fill="currentColor"/>'),
   star: F('<path d="M12 2.5l2.9 6 6.6.8-4.9 4.5 1.3 6.5L12 17l-5.9 3.3 1.3-6.5L2.5 9.3l6.6-.8z"/>', '#ffd640'),
@@ -59,6 +60,7 @@ export const G = {
 };
 /** Эмодзи → значок. Шахматные символы и стрелки-текст не трогаем. */
 export const EMOJI = {
+  '💀': 'skull',
   '🔒': 'lock', '🔓': 'unlock', '★': 'star', '⭐': 'star', '✓': 'check', '✔': 'check', '✕': 'close', '✖': 'close', '❌': 'close', '▶': 'play', '◀': 'back', '⏸': 'pause', '⏮': 'first', '⏭': 'last', '⏳': 'hourglass',
   '🎵': 'music', '🎶': 'music', '🚁': 'heli', '🐟': 'fish', '⛽': 'fuel', '🔬': 'lab', '🧟': 'zombie', '🏰': 'fort', '➚': 'plans', '🎲': 'dice', '⚙': 'gear', '🪺': 'nest', '📦': 'crate', '🧹': 'broom', '🌿': 'leaf',
   '🔥': 'fire', '🚀': 'rocket', '🪵': 'log', '⛓': 'chain', '🜍': 'crystal', '👑': 'crown', '🏅': 'medal', '💰': 'bag', '⛏': 'pick', '🏙': 'city', '💥': 'boom', '🌀': 'portal', '🚗': 'car', '📡': 'sat', '💣': 'bomb',

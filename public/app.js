@@ -1623,7 +1623,6 @@ function rpBar() {
 let animSpeed = 1, animEpoch = 0;
 async function animateEvents(ev) {
   const ep = animEpoch;
-  if (ev.some(e => e.type === 'move') && Math.random() < 0.005) setTimeout(skeletonRun, 500);   // 0.5%: по полю пробегает скелет
   for (const e of ev) {
     if (ep !== animEpoch) return;
     const d = RP && e.type === 'crate_open' ? 800 : E.eventDuration(e);
@@ -1649,6 +1648,7 @@ function skeletonRun() {
 }
 const center = (x, y) => [(x + 0.5) * s, (y + 0.5) * s];
 const FX = {
+  skeleton() { setTimeout(skeletonRun, 250); },   // скелет выпал на сервере — видят все
   move(e, d) {
     setTimeout(renderGrass, 300);
     if (e.brilliant && e.to) setTimeout(() => brilliantFx(e), 260);
@@ -4378,7 +4378,7 @@ function renderRules() {
 
 // ======================= ВЕРСИЯ =======================
 // Меняй при каждом обновлении: номер и три слова о главном.
-const VERSION = { n: 85, note: 'иногда по доске пробегает скелет' };
+const VERSION = { n: 86, note: 'легендарное достижение за скелета' };
 $('ver').textContent = `version ${VERSION.n}: ${VERSION.note}`;
 
 // ======================= СТАРТ =======================

@@ -851,6 +851,7 @@ function act0(S, id, a) {
     const checked = S.players.filter(q => !ally(S, q.id, id) && q.alive && q.king && (attackedBy(S, kingOf(S, q.id), id) || (a.type === 'launch' && inStrike(S, kingOf(S, q.id).x, kingOf(S, q.id).y, id))));
     if (checked.length) { san += '+'; ev.push({ type: 'check', id, kings: checked.map(q => ({ id: q.id, x: kingOf(S, q.id).x, y: kingOf(S, q.id).y })) }); }
   }
+  if (a.type === 'move' && !S.over && rand(S) < (cfg.skelChance ?? 0.005)) { ev.push({ type: 'skeleton', id }); ach(S, id, 'skeleton'); }   // 0.5%: после хода пробегает скелет
   const entry = { round: S.round, id, san, kind: a.type, sqs };
   // ход в кусте: тем, кто фигуру не видит, — ни текста, ни жёлтых клеток последнего хода
   if (movedPc && (S.grass || []).length && S.pieces.includes(movedPc)) { const hid = S.players.filter(q => q.alive && !ally(S, q.id, id) && hiddenFrom(S, movedPc, q.id)).map(q => q.id); if (hid.length) entry.hid = hid; }

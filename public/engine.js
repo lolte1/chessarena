@@ -414,6 +414,11 @@ function achScan(S) {
     if ((p.stats.shot || 0) >= 3) ach(S, p.id, 'dome');
     if ((p.stats.nests || 0) >= 3) ach(S, p.id, 'nests');
   }
+  if (!S.together && S.players.length >= 4) {   // «Монополист»: все живые города и шахты у одного игрока
+    const sites = (S.cities || []).filter(c => !c.ruined && S.cells[c.y * S.size + c.x]);
+    const o = sites.length >= 2 && sites[0].owner;
+    if (o && sites.every(c => c.owner === o) && player(S, o)?.alive) ach(S, o, 'monopoly');
+  }
   if (!S.over) return;
   if (S.together) {
     if (S.winTeam === 0) for (const p of S.players) { ach(S, p.id, 'evac'); if (S.fort && S.fort.hp >= S.fort.max && !S.fortHit) ach(S, p.id, 'fortress'); }

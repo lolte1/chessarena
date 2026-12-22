@@ -1,4 +1,5 @@
 // Сервер «Шахматной арены»: статика + WebSocket-комнаты. Запуск: node server.js
+import zlib from 'zlib';
 import { ACH_KEYS } from './public/achievements.js';
 import http from 'node:http';
 import fs from 'node:fs';
@@ -15,7 +16,8 @@ const PUB = path.join(ROOT, 'public');
 const PORT = +process.env.PORT || +(process.argv.find(a => a.startsWith('--port='))?.slice(7)) || 3000;
 const COLORS = ['#f4f4f4', '#4a4a4a', '#e5484d', '#3e8ed0', '#f5c518', '#9b5de5', '#f28a2e', '#1fb5a8', '#ff6fa8', '#a0693a', '#9ad84b', '#00c2e0'];
 const BOT_NAMES = ['Бот Борис', 'Бот Вера', 'Бот Гоша', 'Бот Дина', 'Бот Ефим', 'Бот Жора', 'Бот Зоя', 'Бот Ира', 'Бот Кеша', 'Бот Лиза', 'Бот Миша'];
-const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.ogg': 'audio/ogg', '.ico': 'image/x-icon', '.json': 'application/json', '.mp4': 'video/mp4' };
+const gzCache = new Map();   // сжатые версии текстовых файлов (ключ — путь + версия файла)
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.ogg': 'audio/ogg', '.ico': 'image/x-icon', '.json': 'application/json', '.mp4': 'video/mp4', '.webm': 'video/webm', '.jpg': 'image/jpeg', '.webp': 'image/webp' };
 
 const rid = (n = 8) => crypto.randomBytes(n).toString('base64url').slice(0, n);
 const CODE_ABC = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -540,7 +542,9 @@ const server = http.createServer((req, res) => {
     return fs.stat(file, (err, st) => {
       if (err) { res.writeHead(404); return res.end('Not found'); }
       const m = /bytes=(\d*)-(\d*)/.exec(req.headers.range || '');
-      const head = { 'Content-Type': 'video/mp4', 'Accept-Ranges': 'bytes', 'Cache-Control': 'public, max-age=86400' };
+      const tag = `"${st.size.toString(36)}-${Math.floor(st.mtimeMs).toString(36)}"`;
+      const head = { 'Content-Type': 'video/mp4', 'Accept-Ranges': 'bytes', 'Cache-Control': 'public, max-age=604800', ETag: tag, 'Last-Modified': st.mtime.toUTCString() };
+      if (!m && req.headers['if-none-match'] === tag) { res.writeHead(304, head); return res.end(); }
       if (!m) { res.writeHead(200, { ...head, 'Content-Length': st.size }); return fs.createReadStream(file).pipe(res); }
       const start = m[1] ? +m[1] : Math.max(0, st.size - +m[2]), end = m[1] && m[2] ? Math.min(+m[2], st.size - 1) : st.size - 1;
       if (start >= st.size || start > end) { res.writeHead(416, { 'Content-Range': `bytes */${st.size}` }); return res.end(); }
@@ -548,10 +552,24 @@ const server = http.createServer((req, res) => {
       fs.createReadStream(file, { start, end }).pipe(res);
     });
   }
-  fs.readFile(file, (err, data) => {
-    if (err) { res.writeHead(404); return res.end('Not found'); }
-    res.writeHead(200, { 'Content-Type': MIME[path.extname(file).toLowerCase()] || 'application/octet-stream', 'Cache-Control': 'no-cache' });
-    res.end(data);
+  // остальное: ETag (браузер спрашивает «не изменился ли?» и получает короткий 304), текст — сжатым gzip
+  fs.stat(file, (err, st) => {
+    if (err || !st.isFile()) { res.writeHead(404); return res.end('Not found'); }
+    const ext = path.extname(file).toLowerCase(), text = /^\.(html|js|css|svg|json|txt)$/.test(ext);
+    const gz = text && /\bgzip\b/.test(req.headers['accept-encoding'] || '');
+    const tag = `"${st.size.toString(36)}-${Math.floor(st.mtimeMs).toString(36)}${gz ? '-g' : ''}"`;
+    const head = { 'Content-Type': MIME[ext] || 'application/octet-stream', 'Cache-Control': text ? 'no-cache' : 'public, max-age=3600', ETag: tag, Vary: 'Accept-Encoding' };
+    if (req.headers['if-none-match'] === tag) { res.writeHead(304, head); return res.end(); }
+    const key = file + tag, hit = gzCache.get(key);
+    if (hit) { res.writeHead(200, { ...head, 'Content-Encoding': 'gzip' }); return res.end(hit); }
+    fs.readFile(file, (e2, data) => {
+      if (e2) { res.writeHead(404); return res.end('Not found'); }
+      if (!gz) { res.writeHead(200, head); return res.end(data); }
+      zlib.gzip(data, { level: 9 }, (e3, z) => {
+        if (e3) { res.writeHead(200, head); return res.end(data); }
+        gzCache.set(key, z); res.writeHead(200, { ...head, 'Content-Encoding': 'gzip' }); res.end(z);
+      });
+    });
   });
 });
 const json = (res, o, code = 200) => { res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(o)); };

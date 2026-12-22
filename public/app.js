@@ -4222,12 +4222,12 @@ function openLogin(tab = 'login') {
 // ---------- достижения ----------
 const MEDALS = {};   // ключ → файл картинки, если медаль уже нарисована
 fetch('/api/medals').then(r => r.json()).then(l => { for (const f of l) MEDALS[f.replace(/\.\w+$/, '')] = '/medals/' + f; }).catch(() => {});
-const medalHTML = (a, cls = '') => `<div class="medal ${cls} ${MEDALS[a.key] ? 'img' : ''}">${MEDALS[a.key] ? `<img src="${MEDALS[a.key]}" alt="">` : `<span class="ph">${a.ic}</span>`}</div>`;
+const medalHTML = (a, cls = '') => `<div class="medal ${cls} ${MEDALS[a.key] ? 'img' : ''} ${a.legend ? 'legend' : ''}">${MEDALS[a.key] ? `<img src="${MEDALS[a.key]}" alt="">` : `<span class="ph">${a.ic}</span>`}</div>`;
 function achToast(key) {
   const a = ACH.find(q => q.key === key); if (!a) return;
   let box = $('achBox'); if (!box) { box = document.createElement('div'); box.id = 'achBox'; document.body.appendChild(box); }
-  const el = document.createElement('div'); el.className = 'achpop';
-  el.innerHTML = `${medalHTML(a)}<div><small>Достижение получено!</small><b>${esc(a.name)}</b><span>${esc(a.text)}</span></div>`;
+  const el = document.createElement('div'); el.className = 'achpop' + (a.legend ? ' legend' : '');
+  el.innerHTML = `${medalHTML(a)}<div><small>${a.legend ? '★ Легендарное достижение!' : 'Достижение получено!'}</small><b>${esc(a.name)}</b><span>${esc(a.text)}</span></div>`;
   box.appendChild(el);
   play('achievement', 0.9);
   el.animate([{ transform: 'translateY(120%)', opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: 450, easing: 'cubic-bezier(.2,.8,.2,1)' });
@@ -4241,7 +4241,7 @@ async function openAch(p) {
   const list = [...ACH].sort((a, b) => (got[b.key] ? 1 : 0) - (got[a.key] ? 1 : 0) || (got[a.key] || 0) - (got[b.key] || 0));
   const cur = p.stats && p.stats.medal;
   modal(`<div class="mhead"><h2>Достижения</h2><p>${esc(p.name)} · ${n} из ${ACH.length}</p><div class="achbar"><i style="width:${n / ACH.length * 100}%"></i></div></div>
-    <div class="mbody achlist">${list.map(a => `<div class="achrow ${got[a.key] ? 'got' : 'lock'} ${cur === a.key ? 'worn' : ''}"><div class="mframe">${medalHTML(a)}</div><div><b>${esc(a.name)}</b><span>${esc(a.text)}</span><em>${String(pct(a.key)).replace('.', ',')}% игроков получили это достижение</em></div><small>${got[a.key] ? new Date(got[a.key]).toLocaleDateString('ru-RU') : '🔒'}${mine && got[a.key] ? `<button class="btn ${cur === a.key ? 'green' : 'gray'} sm" data-wear="${cur === a.key ? '' : a.key}">${cur === a.key ? 'В профиле ✓' : 'В профиль'}</button>` : ''}</small></div>`).join('')}</div>
+    <div class="mbody achlist">${list.map(a => `<div class="achrow ${got[a.key] ? 'got' : 'lock'} ${cur === a.key ? 'worn' : ''} ${a.legend ? 'legend' : ''}"><div class="mframe">${medalHTML(a)}</div><div>${a.legend ? '<i class="lgtag">★ Легендарное</i>' : ''}<b>${esc(a.name)}</b><span>${esc(a.text)}</span><em>${String(pct(a.key)).replace('.', ',')}% игроков получили это достижение</em></div><small>${got[a.key] ? new Date(got[a.key]).toLocaleDateString('ru-RU') : '🔒'}${mine && got[a.key] ? `<button class="btn ${cur === a.key ? 'green' : 'gray'} sm" data-wear="${cur === a.key ? '' : a.key}">${cur === a.key ? 'В профиле ✓' : 'В профиль'}</button>` : ''}</small></div>`).join('')}</div>
     <div class="mfoot"><button class="btn gray" id="achBack">Назад</button></div>`);
   $('achBack').onclick = () => openProfile(p.id);
   document.querySelectorAll('[data-wear]').forEach(b => b.onclick = async () => {
@@ -4255,7 +4255,7 @@ async function openAch(p) {
 /** Медаль игрока у ника (выбрана в профиле). */
 function nickMedal(pid) {
   const mm = room && room.members && room.members.find(q => q.id === pid), a = mm && mm.medal && ACH.find(q => q.key === mm.medal);
-  return a ? `<span class="nmedal" title="${esc(a.name)}: ${esc(a.text)}">${medalHTML(a)}</span>` : '';
+  return a ? `<span class="nmedal${a.legend ? ' legend' : ''}" title="${esc(a.name)}: ${esc(a.text)}">${medalHTML(a)}</span>` : '';
 }
 const STAT_ROWS = ['games', 'wins', 'podiums', 'captures', 'kingKills', 'lost', 'earned', 'bought', 'built', 'cards', 'launched', 'brill', 'mvp', 'rounds'];
 async function openProfile(id) {
@@ -4360,7 +4360,7 @@ function renderRules() {
 
 // ======================= ВЕРСИЯ =======================
 // Меняй при каждом обновлении: номер и три слова о главном.
-const VERSION = { n: 80, note: 'достижения «Король королей» и «Монополист»' };
+const VERSION = { n: 81, note: 'легендарные достижения выделены' };
 $('ver').textContent = `version ${VERSION.n}: ${VERSION.note}`;
 
 // ======================= СТАРТ =======================

@@ -1426,3 +1426,15 @@ body.replaying #hand,body.replaying .shop,body.replaying #gameNav{opacity:.35;po
 .achrow em{display:block;font-style:normal;font-size:11px;color:#8f8b83;margin-top:2px}
 .achrow small{display:flex;flex-direction:column;align-items:flex-end;gap:6px}
 .achrow.worn{background:#33402a}
+/* ===== легендарные достижения: жёлтое затухающее свечение ===== */
+@keyframes lgpulse{0%,100%{box-shadow:0 0 10px 2px rgba(255,214,64,.45),inset 0 0 10px rgba(255,214,64,.3)}50%{box-shadow:0 0 22px 6px rgba(255,214,64,.8),inset 0 0 14px rgba(255,214,64,.5)}}
+@keyframes lgglow{0%,100%{filter:drop-shadow(0 0 3px rgba(255,214,64,.6))}50%{filter:drop-shadow(0 0 9px rgba(255,214,64,1))}}
+.achrow.legend{background:linear-gradient(90deg,rgba(255,200,40,.28),rgba(255,200,40,.06) 55%,rgba(255,200,40,0)),#2b2926;border:1px solid rgba(255,214,64,.35)}
+.achrow.legend .mframe{border-color:#ffd640;animation:lgpulse 2.4s ease-in-out infinite}
+.achrow.legend.lock .mframe{animation:none;box-shadow:0 0 8px rgba(255,214,64,.25);border-color:#8a7330}
+.achrow.legend b{color:#ffe27a}.achrow.legend.lock b{color:#b9a364}
+.lgtag{display:block;font-style:normal;font-size:10px;font-weight:800;letter-spacing:.08em;text-transform:uppercase;color:#ffd640;margin-bottom:1px}
+.achpop.legend{background:linear-gradient(135deg,#6b5310,#2a2410 45%,#1b2838);box-shadow:0 0 0 1px rgba(255,214,64,.6),0 0 24px rgba(255,214,64,.55),0 6px 20px rgba(0,0,0,.6);animation:lgpulse 2.4s ease-in-out infinite}
+.achpop.legend small{color:#ffd640;font-weight:800}
+.medal.legend img,.medal.legend .ph{animation:lgglow 2.4s ease-in-out infinite}
+.nmedal.legend{border-radius:50%;animation:lgpulse 2.4s ease-in-out infinite}

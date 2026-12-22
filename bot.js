@@ -18,19 +18,31 @@ export function botAction(S, id, rnd = Math.random) {
   const kingNow0 = () => E.kingOf(S, id);
 
   let best = { type: 'pass' }, bs = -5;
-  const consider = (a, s) => { s += rnd() * 3; if (s > bs) { bs = s; best = a; } };
+  const BUILD_T = ['build', 'house', 'silo', 'mortar', 'aa', 'bag', 'tower', 'lab', 'barracks', 'mine', 'turret', 'mg', 'wire', 'flamer', 'depot', 'forge'];
+  const consider = (a, s) => {
+    if (S.together && BUILD_T.includes(a.type)) { const k = E.kingOf(S, id); if (k && Math.max(Math.abs(k.x - a.x), Math.abs(k.y - a.y)) <= 1) s -= 30; }   // не замуровывать своего короля
+    s += rnd() * 3; if (s > bs) { bs = s; best = a; } };
+  const onPadXY = (x, y) => S.evac && Math.max(Math.abs(x - S.evac.x), Math.abs(y - S.evac.y)) <= 1;
 
   const zs = (S.monsters || []).filter(m => m.kind === 'zombie' || m.kind === 'bear');
   if (S.together && p.king) {   // вместе против орды: вернуть союзника, ставить турели и пулемёт
     const dead = S.players.find(q => !q.alive && q.cause !== 'left');
     if (dead && p.blocks >= cfg.reviveCost) consider({ type: 'revive', id: dead.id }, 80);
-    for (const [type, score] of [['mg', 44], ['turret', 40]]) if (E.canStruct(S, id, type) && E.countOf(S, id, type) < (type === 'mg' ? 2 : 4)) { const t = E.targetsFor(S, id, type).sort((a, b) => dist({ x: a[0], y: a[1] }, S.fort) - dist({ x: b[0], y: b[1] }, S.fort)); const [x, y] = t[Math.floor(rnd() * Math.min(4, t.length))]; consider({ type, x, y }, score - E.countOf(S, id, type) * 4); }
+    for (const [type, score] of [['mg', 44], ['turret', 40]]) if (E.canStruct(S, id, type) && E.countOf(S, id, type) < (type === 'mg' ? 2 : 4)) { const t = E.targetsFor(S, id, type).filter(([x, y]) => !kingNow0() || dist({ x, y }, kingNow0()) > 1); if (!t.length) continue; t.sort((a, b) => dist({ x: a[0], y: a[1] }, S.fort) - dist({ x: b[0], y: b[1] }, S.fort)); const [x, y] = t[Math.floor(rnd() * Math.min(4, t.length))]; consider({ type, x, y }, score - E.countOf(S, id, type) * 4); }
     if (p.blocks >= cfg.ztReloadCost) for (const g of S.structs || []) if (E.canReload(S, id, g) && g.ammo <= 2) consider({ type: 'reload', st: g.id }, 55);
     const near = (t, d) => t.filter(([x, y]) => dist({ x, y }, S.fort) <= d);
-    const put = (type, score, d = 3) => { if (!E.canStruct(S, id, type)) return; const t = near(E.targetsFor(S, id, type), d); if (t.length) { const [x, y] = t[Math.floor(rnd() * t.length)]; consider({ type, x, y }, score); } };
+    const put = (type, score, d = 3) => { if (!E.canStruct(S, id, type)) return; const t = near(E.targetsFor(S, id, type), d).filter(([x, y]) => !kingNow0() || dist({ x, y }, kingNow0()) > 1); if (t.length) { const [x, y] = t[Math.floor(rnd() * t.length)]; consider({ type, x, y }, score); } };
     if (E.countOf(S, id, 'flamer') < 1) put('flamer', 42);
     if (E.structsOf(S, id, 'turret').length + E.structsOf(S, id, 'mg').length >= 2 && E.countOf(S, id, 'depot') < 1) put('depot', 36);
     if (S.round >= 3 && E.countOf(S, id, 'wire') < 3 && p.blocks >= 40) put('wire', 26, 4);
+    for (const c of (S.structs || []).filter(o => o.type === 'car')) {   // машины: починить, сесть, ехать к зомби
+      if (c.broken && (S.parts || 0) >= cfg.carParts[c.car] && mine.some(o => dist(o, c) === 1)) consider({ type: 'car_fix', car: c.id }, 46);
+      if (!c.broken && !c.crew) { const d = mine.find(o => o.kind !== 0 && dist(o, c) === 1); if (d) consider({ type: 'car_in', car: c.id, piece: d.id }, 40); }
+      if (c.crew && c.crew.owner === id) {
+        if (c.fuel <= 0 && p.blocks >= cfg.refuelCost) consider({ type: 'refuel', car: c.id }, 35);
+        const zz = zs.filter(z => z.kind === 'zombie'); if (zz.length) { const t = zz.reduce((a, b) => (dist(a, c) < dist(b, c) ? a : b)); for (const [x, y] of E.carMoves(S, c)) consider({ type: 'drive', car: c.id, x, y }, 20 + (dist(c, t) - dist({ x, y }, t)) * 4); }
+      }
+    }
     if ((S.parts || 0) >= cfg.upParts) for (const g of S.structs || []) if (E.ally(S, g.owner, id) && E.UPGRADES[g.type] && !g.up) { const ks = Object.keys(E.UPGRADES[g.type]); consider({ type: 'upgrade', st: g.id, path: ks[Math.floor(rnd() * ks.length)] }, 50); break; }
     if (E.countOf(S, id, 'forge') < 1 && (S.parts || 0) >= 1 && p.blocks >= 60) put('forge', 24);
     if ((S.parts || 0) >= cfg.armorParts) for (const f of (S.structs || []).filter(o => o.type === 'forge' && E.ally(S, o.owner, id))) for (const pc of mine) if (!pc.armor && dist(pc, f) === 1) consider({ type: 'armor', forge: f.id, piece: pc.id }, pc.kind === 0 ? 48 : 30);
@@ -52,7 +64,9 @@ export function botAction(S, id, rnd = Math.random) {
         { const zm = E.zombieAt(S, x, y); if (zm) s += (zm.kind === 'bear' ? 45 : zm.kind === 'boar' ? 35 : 28) + (pc.kind === 0 ? 10 : 0); }   // зомби бить выгодно и безопасно
       }
       if (S.together) {
-        if (pc.kind === 0 && S.fort) s += (dist(pc, S.fort) - dist({ x, y }, S.fort)) * 3;   // королю безопаснее у крепости
+        if (pc.kind !== 0 && S.evac && S.round >= S.evac.at - 4) s += (onPadXY(pc.x, pc.y) ? 60 : 0) - (onPadXY(x, y) ? 80 : 0);   // площадку — королям
+        if (pc.kind === 0 && S.evac && S.round >= S.evac.at - 3) s += (dist(pc, S.evac) - dist({ x, y }, S.evac)) * 40 + (dist({ x, y }, S.evac) <= 1 ? 200 : dist(pc, S.evac) <= 1 ? -300 : 0);   // эвакуация: королю на площадку
+        else if (pc.kind === 0 && S.fort) s += (dist(pc, S.fort) - dist({ x, y }, S.fort)) * 3;   // королю безопаснее у крепости
         const zm = cap && E.zombieAt(S, x, y); if (zm) s += 40;
         if (zm) s += zm.zt === 'boom' ? -val * 14 - 40 : zm.zt === 'boss' ? 30 : zm.zt === 'mute' ? 15 : 0;
         const zz = zs.filter(z => z.kind === 'zombie');

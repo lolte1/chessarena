@@ -342,7 +342,7 @@ function updWall(o, w) {
 function makeStruct(st) {
   const el = document.createElement('div');
   el.className = 'obj st ' + st.type + ' t-' + st.type; el.dataset.sid = st.id;   // t-тип: класс «mine» занят под «моя постройка» el.style.setProperty('--c', colorOf(st.owner));
-  el.innerHTML = `<div class="plate"></div><div class="body">${pieceSVG(st.type, colorOf(st.owner))}</div>${st.type === 'aa' || st.type === 'tower' ? '<div class="zone"></div>' : ''}${['silo', 'mortar', 'barracks', 'bank', 'lab'].includes(st.type) ? '<div class="cd"></div>' : ''}`;
+  el.innerHTML = `<div class="plate"></div><div class="body">${pieceSVG(st.type === 'car' ? st.car : st.type, st.type === 'car' ? '#d8d8d8' : colorOf(st.owner))}</div>${st.type === 'aa' || st.type === 'tower' ? '<div class="zone"></div>' : ''}${['silo', 'mortar', 'barracks', 'bank', 'lab'].includes(st.type) ? '<div class="cd"></div>' : ''}`;
   el.addEventListener('pointerdown', onStructPointer);
   if (st.type === 'mg' || st.type === 'flamer') el.insertAdjacentHTML('beforeend', '<i class="mgarrow"></i>');
   $('layerObj').appendChild(el);
@@ -359,6 +359,7 @@ function updStruct(o, st) {
   { let ub = o.el.querySelector('.upb'); const un = st.up && E.UPGRADES[st.type]?.[st.up]?.[0];
     if (un && !ub) { ub = document.createElement('b'); ub.className = 'upb'; o.el.appendChild(ub); } if (ub) { if (un) ub.textContent = un; else ub.remove(); } }
   if (st.type === 'wire') o.el.style.setProperty('--wf', (st.hp ?? S.cfg.wireHp) / S.cfg.wireHp);
+  if (st.type === 'car') updCar(o, st);
   if (st.ammo != null) {
     let am = o.el.querySelector('.ammo'); if (!am) { am = document.createElement('b'); am.className = 'ammo'; o.el.appendChild(am); }
     am.textContent = st.ammo; o.el.classList.toggle('noammo', !st.ammo); am.classList.toggle('low', st.ammo <= 2);
@@ -366,7 +367,7 @@ function updStruct(o, st) {
   if (S.together) {
     let hpb = o.el.querySelector('.shp');
     if (st.dmg && !hpb) { hpb = document.createElement('i'); hpb.className = 'shp'; o.el.appendChild(hpb); }
-    if (hpb) { if (st.dmg) hpb.style.setProperty('--f', Math.max(0, 1 - st.dmg / S.cfg.ztStructHp)); else hpb.remove(); }
+    if (hpb) { if (st.dmg) hpb.style.setProperty('--f', Math.max(0, 1 - st.dmg / (st.type === 'car' ? S.cfg.carHp[st.car] : S.cfg.ztStructHp))); else hpb.remove(); }
   }
   const p = E.player(S, st.owner);
   o.el.classList.toggle('doom1', p?.doom === 1); o.el.classList.toggle('doom2', p?.doom >= 2);
@@ -430,6 +431,51 @@ function showForgePop(f) {
   popAt(pop, f, 260);
   pop.querySelectorAll('[data-pc]').forEach(b => b.onclick = () => { closePop(); sendAct({ type: 'armor', forge: f.id, piece: +b.dataset.pc }); });
 }
+// ---------- машины ----------
+function updCar(o, c) {
+  o.el.classList.toggle('broken', !!c.broken); o.el.classList.add('car');
+  const b = o.el.querySelector('.body'); b.style.transform = `rotate(${(c.dir || 0) * 45}deg) scale(1.3)`;
+  const col = c.crew ? colorOf(c.crew.owner) : '#d8d8d8';
+  if (o.col !== col) { o.col = col; b.innerHTML = pieceSVG(c.car, col); }
+  let cr = o.el.querySelector('.crew');
+  if (c.crew) { if (!cr) { cr = document.createElement('i'); cr.className = 'crew'; o.el.appendChild(cr); } const k = c.crew.kind + c.crew.owner; if (cr.dataset.k !== k) { cr.dataset.k = k; cr.innerHTML = pieceSVG(PIECE_KEYS[c.crew.kind], colorOf(c.crew.owner)); } } else cr?.remove();
+  let fu = o.el.querySelector('.fuel');
+  if (!c.broken) { if (!fu) { fu = document.createElement('b'); fu.className = 'fuel'; o.el.appendChild(fu); } fu.textContent = '⛽' + c.fuel; fu.classList.toggle('low', c.fuel <= 1); } else fu?.remove();
+}
+function showCarPop(c) {
+  closePop();
+  const pop = document.createElement('div'); pop.className = 'pop mgpop carpop';
+  const p = myP(), cfg = S.cfg, near = S.pieces.filter(o => o.owner === me && Math.max(Math.abs(o.x - c.x), Math.abs(o.y - c.y)) === 1), mineCrew = c.crew && c.crew.owner === me;
+  let body = `<small>${E.CAR_TEXT[c.car]}</small>`;
+  if (c.broken) {
+    const need = cfg.carParts[c.car], ok = (S.parts || 0) >= need && near.length;
+    body += `<button class="btn ${ok ? 'green' : 'gray'} sm wide" data-c="fix" ${ok ? '' : 'disabled'}>Починить · ${need} ${partIc()}</button><small>${!near.length ? 'Подведи свою фигуру вплотную.' : (S.parts || 0) < need ? 'Не хватает деталей.' : 'Тратит действие.'}</small>`;
+  } else if (!c.crew) {
+    const drv = near.filter(o => o.kind !== 0);
+    body += `<small>Прочность ${cfg.carHp[c.car] - (c.dmg || 0)}/${cfg.carHp[c.car]} · ⛽ ${c.fuel}/${cfg.carFuel}</small><div class="ups">${drv.length ? drv.map(o => `<button class="btn green sm" data-in="${o.id}"><i class="pi">${pieceSVG(PIECE_KEYS[o.kind], p.color)}</i><b>${E.PIECE_NAMES[o.kind]}</b><small>сесть за руль</small></button>`).join('') : '<small>Подведи свою фигуру (не короля) вплотную, чтобы сесть за руль.</small>'}</div>`;
+  } else if (mineCrew) {
+    const can = E.carMoves(S, c).length;
+    body += `<small>Прочность ${cfg.carHp[c.car] - (c.dmg || 0)}/${cfg.carHp[c.car]} · ⛽ ${c.fuel}/${cfg.carFuel}</small><button class="btn green sm wide" data-c="drive" ${can ? '' : 'disabled'}>Ехать</button><button class="btn gray sm wide" data-c="refuel" ${c.fuel < cfg.carFuel && p.blocks >= cfg.refuelCost ? '' : 'disabled'}>Заправить · ${cfg.refuelCost} ${ic('brick')}</button><button class="btn gray sm wide" data-c="out">Высадить водителя</button>`;
+  } else body += `<small>За рулём ${esc(E.player(S, c.crew.owner)?.name || '')}.</small>`;
+  pop.innerHTML = `<h5><i>${pieceSVG(c.car, '#d8d8d8')}</i>${E.CAR_NAMES[c.car]}${c.broken ? ' · сломан' : ''}</h5>` + body;
+  popAt(pop, c, 330);
+  const go = (sel, f) => pop.querySelector(sel)?.addEventListener('click', () => { closePop(); f(); });
+  go('[data-c="fix"]', () => sendAct({ type: 'car_fix', car: c.id }));
+  go('[data-c="refuel"]', () => sendAct({ type: 'refuel', car: c.id }));
+  go('[data-c="drive"]', () => setMode('drive', c.id));
+  go('[data-c="out"]', () => setMode('carout', c.id));
+  pop.querySelectorAll('[data-in]').forEach(b => b.onclick = () => { closePop(); sendAct({ type: 'car_in', car: c.id, piece: +b.dataset.in }); });
+}
+// ---------- эвакуация ----------
+let evacEl = null;
+function renderEvac() {
+  const ev = S && S.together && !S.over ? S.evac : null;
+  if (!ev || S.round < ev.at) { if (evacEl && !evacEl.leaving) { evacEl.remove(); evacEl = null; } return; }
+  if (!evacEl) {
+    evacEl = document.createElement('div'); evacEl.className = 'chinook evacch'; evacEl.innerHTML = CHINOOK_SVG; $('layerFloat').appendChild(evacEl);
+    evacEl.style.transform = chinT(ev.x + 1.6, ev.y - 1.2, 20);
+  }
+}
 // ---------- детали на земле ----------
 const lootEls = new Map();
 function renderLoot() {
@@ -485,7 +531,8 @@ function renderZtHud() {
   if (!S || !S.together || S.over) { h?.remove(); return; }
   if (!h) { h = document.createElement('div'); h.id = 'ztHud'; $('boardWrap').appendChild(h); }
   const c = S.cfg, left = (S.monsters || []).filter(m => m.kind === 'zombie').length, p = myP();
-  const next = (S.zombieWave || 0) >= c.ztWaves ? '' : (() => { let r = Math.max(S.round + 1, c.ztFirst); while ((r - c.ztFirst) % c.ztEvery) r++; return ` · следующая на ${r - 1}-м круге`; })();
+  const ev = S.evac, kingsAlive = S.players.filter(q => q.alive && q.king), onPad = kingsAlive.filter(q => { const k = E.kingOf(S, q.id); return k && E.onPad(S, k); }).length;
+  const next = ev ? (S.round < ev.at ? ` · 🚁 Чинук через ${ev.at - S.round}` : ` · 🚁 на площадку: ${onPad}/${kingsAlive.length}`) : (S.zombieWave || 0) >= c.ztWaves ? '' : (() => { let r = Math.max(S.round + 1, c.ztFirst); while ((r - c.ztFirst) % c.ztEvery) r++; return ` · следующая на ${r - 1}-м круге`; })();
   const dead = p && p.alive ? S.players.filter(q => !q.alive && q.cause !== 'left') : [];
   const cur = E.currentId(S), cp = E.player(S, cur), acts = c.ztActions - (cp?.acted || 0);
   const html = `<span class="zw">Волна <b>${S.zombieWave || 0}/${c.ztWaves}</b></span><span>🧟 ${left}${next}</span><span>🏰 ${S.fort.hp}/${S.fort.max}</span><span class="zparts" title="Детали команды: улучшения построек и броня">${partIc()} ${S.parts || 0}</span><span class="zacts ${cur === me ? 'me' : ''}" title="Действий в этом ходу">${[...Array(c.ztActions)].map((_, k) => `<i class="${k < acts ? 'on' : ''}"></i>`).join('')}</span><button class="btn gray sm" data-leg title="Кто есть кто">Зомби</button><button class="btn gray sm ${showPlans ? 'on' : ''}" data-pl title="Стрелки намерений">➚</button>${dead.map(q => `<button class="btn green sm" data-rev="${q.id}" ${canAct() && p.blocks >= c.reviveCost ? '' : 'disabled'}>♔ Вернуть ${esc(q.name)} · ${c.reviveCost}</button>`).join('')}`;
@@ -645,7 +692,7 @@ function applyState() {
   if ((S.size || 20) !== N) syncSize();
   const warnRing = new Map(S.warn.map(w => [w.ring, w.dropRound - S.round]));
   const zgr = !!(S.together || S.cfg.zombie); $('board').classList.toggle('zmode', zgr);
-  setTimeout(renderLoot, 0);
+  setTimeout(renderLoot, 0); setTimeout(renderEvac, 0);
   const zs = (S.decorSeed || 1) % 1000, f = S.fort, zdirt = (x, y) => (f && Math.max(Math.abs(x - f.x), Math.abs(y - f.y)) <= 1) || Math.sin(x * 0.55 + zs) + Math.sin(y * 0.62 + zs * 1.7) + Math.sin((x - y) * 0.41 + zs * 0.3) + Math.sin(((x * 7 + y * 13 + zs) % 17) * 0.9) * 0.5 > 1.35;
   setTimeout(renderPlans, 0);
   const vis = S.fog ? new Set(S.vis) : null;
@@ -758,6 +805,7 @@ function renderHl() {
   }
   if ((mode === 'buy') && myP()?.king) { const k = E.kingOf(S, me); if (k) add(k.x, k.y, 'sel'); }
   if (mode === 'boatmove') { const b = (S.boats || []).find(q => q.id === sel); if (b) add(b.x, b.y, 'sel'); }
+  if (mode === 'drive' || mode === 'carout') { const c = S.structs.find(q => q.id === sel); if (c) add(c.x, c.y, 'sel'); }
   if (mode === 'scan') { const si = S.structs.find(o => o.id === sel); if (si) add(si.x, si.y, 'sel'); for (const [x, y] of scanSel) add(x, y, 'scansel'); }
   if (mode === 'aim') { const si = S.structs.find(o => o.id === sel); if (si) add(si.x, si.y, 'sel'); if (aimAt) for (const [x, y] of E.strikeArea(S, aimAt[0], aimAt[1], si && si.type === 'mortar')) add(x, y, 'aimprev' + (x === aimAt[0] && y === aimAt[1] ? ' tgt' : '')); }
 }
@@ -799,6 +847,13 @@ function buildHints(add) {
   } else if (mode === 'para') {   // десант: точка, вокруг которой 3×3 хватит места
     const need = PARA.kinds.length;
     for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) if (S.cells[y * N + x] && E.paraSpots(S, x, y).length >= need) add(x, y, 'para').onclick = () => { sendAct({ type: 'para', sat: sel, x, y, kinds: PARA.kinds }); setMode(null); };
+  } else if (mode === 'drive') {
+    const c = S.structs.find(o => o.id === sel); if (!c) return;
+    E.carMoves(S, c).forEach(([x, y], i) => add(x, y, 'build', i).onclick = () => { sendAct({ type: 'drive', car: c.id, x, y }); setMode(null); });
+  } else if (mode === 'carout') {
+    const c = S.structs.find(o => o.id === sel); if (!c) return;
+    [[0, -1], [1, -1], [1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1]].map(([dx, dy]) => [c.x + dx, c.y + dy]).filter(([x, y]) => x >= 0 && y >= 0 && x < N && y < N && S.cells[y * N + x] === 1 && !E.pieceAt(S, x, y) && !E.structAt(S, x, y) && !E.monsterAt(S, x, y) && !E.pawnAt(S, x, y) && !(S.drops || []).some(d => d.x === x && d.y === y))
+      .forEach(([x, y], i) => add(x, y, 'spawn', i).onclick = () => { sendAct({ type: 'car_out', car: c.id, x, y }); setMode(null); });
   } else if (mode === 'ignite') {   // админ: поджечь куст
     (S.grass || []).filter(i => S.cells[i]).forEach((i, k) => add(i % N, (i / N) | 0, 'ignite', k).onclick = () => { send({ t: 'admin', op: 'ignite', arg: `${i % N},${(i / N) | 0}` }); setMode(null); });
   } else if (mode === 'scan') {   // спутник: выбор до 3 соседних клеток кустов
@@ -848,7 +903,7 @@ function openAdmin() {
       <h4>Монеты</h4><div class="admrow">${[10, 50, 100, 500, 1000].map(n => `<button class="btn gray sm" data-give="${n}">+${n}</button>`).join('')}<button class="btn gray sm" data-give="-50">−50</button></div>
       <h4>Фигура</h4><div class="admrow">${[5, 1, 2, 3, 4].map(k => B('piece', k, `<span class="admpc">${pieceSVG(PIECE_KEYS[k], '#eee')}</span>`)).join('')}</div>
       <h4>Карта</h4><div class="admrow"><select id="admCard">${Object.entries(E.CARDS).sort((x, y) => x[1].r - y[1].r).map(([k, c]) => `<option value="${k}">${'◆'.repeat(c.r)} ${esc(c.name)}</option>`).join('')}</select><button class="btn green sm" id="admCardGo">Дать</button>${B('card', 'random', '🎲')}</div>
-      <h4>События</h4><div class="admrow">${B('airdrop', '', '📦 Аирдроп')}${B('chinook', '', '🚁 Чинук')}${B('unlock', '', '🔓 Открыть ящики')}${B('zombies', '', '🧟 Зомби')}${B('clearmon', '', '🧹 Убрать монстров')}${B('reveal', '', '🌿 Убрать кусты')}<button class="btn gray sm" id="admIgnite">🔥 Поджечь куст</button></div>
+      <h4>События</h4><div class="admrow">${S && S.together ? B('parts', '', '⚙ +5 деталей') + B('nest', '', '🪺 Гнездо') + B('evac', '', '🚁 Эвакуация') : ''}${B('airdrop', '', '📦 Аирдроп')}${B('chinook', '', '🚁 Чинук')}${B('unlock', '', '🔓 Открыть ящики')}${B('zombies', '', '🧟 Зомби')}${B('clearmon', '', '🧹 Убрать монстров')}${B('reveal', '', '🌿 Убрать кусты')}<button class="btn gray sm" id="admIgnite">🔥 Поджечь куст</button></div>
       <h4>Хаос</h4><div class="admrow">${Object.entries(E.CHAOS_NAMES).map(([k, n]) => B('chaos', k, n)).join('')}</div>
       <h4>Тест</h4><div class="admrow"><button class="btn gray sm" id="admFork">♞ Вилка</button><button class="btn gray sm" id="admReload">🚀 Перезарядка</button></div>
     </div>
@@ -921,6 +976,7 @@ function infoFor(x, y) {
     { zombie: `Идёт к ближайшей фигуре и кусает; укушенная встаёт зомби. Взять фигурой — +${c.zombieReward}`, boar: `Бродит, от фигур убегает. Взять — +${c.boarReward}`, bear: `Идёт к слабейшей фигуре: 50% задерёт, иначе убежит. Короля не трогает. Взять — +${c.bearReward}`, snail: 'Ползёт к жертве и съедает её. Неуязвима', scp: 'Кто на него «посмотрит» — за тем бежит и разрывает. Неуязвим' }[m.kind] || ''] };
   if (S.together && S.fort && S.fort.x === x && S.fort.y === y) return { t: 'Крепость', l: [`Прочность ${S.fort.hp}/${S.fort.max}. Пока она стоит и жив хоть один король, вы в игре`] };
   const st = (S.structs || []).find(o => o.x === x && o.y === y);
+  if (st && st.type === 'car') return { t: E.CAR_NAMES[st.car] + (st.broken ? ' (сломан)' : ''), l: [E.CAR_TEXT[st.car], st.broken ? `Починить: своя фигура вплотную и ${c.carParts[st.car]} детали` : `Прочность ${c.carHp[st.car] - (st.dmg || 0)}/${c.carHp[st.car]} · топливо ${st.fuel}/${c.carFuel}`, 'Нажми на машину, чтобы починить, сесть, ехать или заправить'] };
   if (st) return { t: E.STRUCT[st.type]?.name || st.type, o: own(st.owner), l: [{
     silo: `Залп ${c.salvo} ракет в квадрат 3×3 до ${c.siloRange} клеток; перезарядка ${c.siloCooldown} хода`,
     mortar: `1 снаряд в любую клетку, крест из 5; перезарядка ${c.mortarCooldown} ход`,
@@ -1105,6 +1161,7 @@ function onStructPointer(e) {
   e.stopPropagation();
   if (st.owner !== me && clickTarget(st.x, st.y)) return;
   if (S.together && E.GUNS.includes(st.type) && canAct() && (isAlly(st.owner) || E.canReload(S, me, st))) { e.preventDefault(); return showGunPop(st); }
+  if (S.together && st.type === 'car' && canAct()) { e.preventDefault(); return showCarPop(st); }
   if (S.together && st.type === 'forge' && canAct() && isAlly(st.owner)) { e.preventDefault(); return showForgePop(st); }
   if (S.together && st.type === 'mortar' && canAct() && st.owner === me && !st.up) { e.preventDefault(); return showMortarPop(st); }
   if (st.type === 'aa' || st.type === 'tower') { o.el.classList.add('showzone'); clearTimeout(o.zt); o.zt = setTimeout(() => o.el.classList.remove('showzone'), 1800); return; }
@@ -1830,6 +1887,38 @@ const FX = {
     for (const [x, y] of e.hits) setTimeout(() => burst(...center(x, y), '#ffe27a', 7, 1.5), 300);
   },
   mg_turn(e) { const st = S.structs.find(o => o.id === e.st), o = sts.get(e.st); if (st) st.dir = e.dir; if (o) setMgDir(o, e.dir); play('build', 0.5); },
+  drive(e) {
+    const st = S.structs.find(o => o.id === e.st), o = sts.get(e.st); if (!st || !o) return;
+    st.dir = e.dir; st.fuel = e.fuel; updCar(o, st);
+    o.el.animate([{ transform: T(...e.from) }, { transform: T(...e.to) }], { duration: 550, easing: 'ease-in-out' });
+    st.x = e.to[0]; st.y = e.to[1]; o.x = st.x; o.y = st.y; o.el.style.transform = T(...e.to); o.el.style.zIndex = 9 + e.to[1] * 2;
+    (e.mow || []).forEach(([x, y], i) => setTimeout(() => burst(...center(x, y), '#c9a46a', 6, 1.4), 80 + i * 25));
+    puff(...center(...e.from), 4, 0.6, 0.6); play(st.car === 'tank' ? 'mortar-boom-1' : 'move-self', 0.5);
+  },
+  car_fix(e) { const st = S.structs.find(o => o.id === e.st), o = sts.get(e.st); if (st) { st.broken = false; st.dmg = 0; st.fuel = e.fuel; if (o) updStruct(o, st); } S.parts = e.parts; renderZtHud(); burst(...center(e.x, e.y), '#ffe27a', 22, 2.6, { star: true }); play('build', 0.9); },
+  car_in(e) {
+    const st = S.structs.find(o => o.id === e.st), o = sts.get(e.st), po = pcs.get(e.piece);
+    if (po) { po.el.animate([{ transform: T(...e.from) }, { transform: T(e.x, e.y) + ' scale(.5)', opacity: 0 }], { duration: 400, fill: 'forwards' }); }
+    S.pieces = S.pieces.filter(q => q.id !== e.piece); if (st) { st.crew = e.crew; if (o) updStruct(o, st); } play('move-self', 0.6);
+  },
+  car_out(e) { const st = S.structs.find(o => o.id === e.st), o = sts.get(e.st); if (st) { st.crew = null; if (o) updStruct(o, st); } if (!S.pieces.find(q => q.id === e.piece.id)) S.pieces.push({ ...e.piece }); const po = pcs.get(e.piece.id) || makePiece(e.piece); updPiece(po, e.piece); po.el.animate([{ transform: T(...e.from) + ' scale(.5)', opacity: 0 }, { transform: T(e.piece.x, e.piece.y) }], { duration: 400 }); play('move-self', 0.6); },
+  refuel(e) { const st = S.structs.find(o => o.id === e.st), o = sts.get(e.st); if (st) { st.fuel = e.fuel; if (o) updStruct(o, st); } bumpBlocks(e.id, e.blocks); burst(...center(e.x, e.y), '#f7c631', 10, 1.6); play('build', 0.5); },
+  car_break(e) {
+    const st = S.structs.find(o => o.id === e.st), o = sts.get(e.st); if (st) { st.broken = true; st.crew = null; st.dmg = 0; if (o) updStruct(o, st); }
+    if (e.crew) { if (!S.pieces.find(q => q.id === e.crew.id)) S.pieces.push({ ...e.crew }); const po = pcs.get(e.crew.id) || makePiece(e.crew); updPiece(po, e.crew); }
+    const [cx, cy] = center(e.x, e.y); burst(cx, cy, '#ff8a2a', 20, 2.6); puff(cx, cy, 8, 1, 1); play('mortar-boom-1', 0.7); if (!calm) shake(1);
+  },
+  tank_shot(e) {
+    tracer(e.from, e.to); play('mortar-boom-1', 0.6);
+    setTimeout(() => { for (const [x, y] of e.cells) { burst(...center(x, y), '#ff8a2a', 10, 2); puff(...center(x, y), 3, 0.6, 0.6); } if (!calm) shake(0.8); }, 250);
+  },
+  evac(e) { S.evac = { x: e.x, y: e.y, at: e.at }; renderChaos(); renderZtHud(); bannerChaos('Эвакуация!', `Через ${e.at - S.round} круга прилетит Чинук. Все живые короли — на площадку!`, 'ФИНАЛ'); play('check', 0.7); },
+  evac_arrive(e) {
+    if (evacEl) evacEl.remove();
+    evacEl = document.createElement('div'); evacEl.className = 'chinook evacch'; evacEl.innerHTML = CHINOOK_SVG; $('layerFloat').appendChild(evacEl);
+    evacEl.animate([{ transform: chinT(e.x - N, e.y - N, 135) }, { transform: chinT(e.x + 1.6, e.y - 1.2, 20) }], { duration: 1800, easing: 'cubic-bezier(.3,0,.2,1)' });
+    evacEl.style.transform = chinT(e.x + 1.6, e.y - 1.2, 20); loopSound('chinook-loop', true, 0.6); setTimeout(() => loopSound('chinook-loop', false, 0.6), 4000);
+  },
   flame(e) {
     const g = S.structs.find(q => q.id === e.st), go = sts.get(e.st); if (go && g && e.ammo != null) { g.ammo = e.ammo; updStruct(go, g); }
     e.cells.forEach(([x, y], i) => setTimeout(() => { const [cx, cy] = center(x, y); burst(cx, cy, '#ff8a2a', 12, 2.2); burst(cx, cy, '#ffd34d', 6, 1.4); puff(cx, cy, 2, 0.5, 0.5); }, i * 50));
@@ -2453,6 +2542,7 @@ function renderChaos() {
   for (const sp of S.spawns || []) mark(sp.x, sp.y, 'spawn ' + sp.kind, sp.at - S.round);
   for (const sp of S.zspawns || []) { const d = mark(sp.x, sp.y, 'zspawn' + (sp.zt ? ' typed' : '') + (sp.zt === 'digger' ? ' dig' : '')); if (sp.zt) d.innerHTML = zombieSVG(sp.zt); }
   if (S.chinook) mark(S.chinook.x, S.chinook.y, 'chinmark');
+  if (S.together && S.evac) { for (let dy = -S.cfg.evacR; dy <= S.cfg.evacR; dy++) for (let dx = -S.cfg.evacR; dx <= S.cfg.evacR; dx++) mark(S.evac.x + dx, S.evac.y + dy, 'evaczone'); mark(S.evac.x, S.evac.y, 'evacpad').innerHTML = pieceSVG('pad', '#f2f2f2'); }
   for (const m of S.molotovs || []) mark(m.x, m.y, 'molmark');
   for (const sc of S.scans || []) for (const i of sc.cells) if (S.cells[i]) mark(i % N, (i / N) | 0, 'scanned');
   for (const b of S.bananas || []) mark(b.x, b.y, 'banana').innerHTML = '<img src="/cards/banana.png" alt="">';
@@ -4193,7 +4283,7 @@ function renderRules() {
     <h3>Кусты</h3><p>На каждой карте растут кусты. Фигура в кусте не видна врагам, пока рядом с ней (вплотную) нет их фигуры; король тоже может прятаться. Сквозь спрятанного врага можно пролететь, а встав на его клетку — взять. Враги видят только шорох, когда фигура входит в куст. Ракеты, миномёт, метеориты, пожар и взрывы сжигают куст насовсем.</p>
     <h3>Продажа</h3><p>Кнопка «💰 Продать» внизу: в свой ход можно продать до ${cfg.sellsPerTurn || 2} своих фигур или построек, стоящих вплотную к королю, за 50% их цены. Ход не тратится.</p>
     <h3>Режим МИНИ</h3><p>Карта 8×8 сразу и сужается только до 6×6, дальше пожар. Город в центре с зоной 3×3, две шахты, одно-два маленьких озера. До 6 игроков.</p>
-    <h3>Режим ЗОМБИ ВМЕСТЕ</h3><p>Все игроки (и боты) — одна команда против орды. В центре общая <b>крепость</b> (${cfg.fortHp} прочности). Нужно отбить ${cfg.ztWaves} волн. Проигрыш — крепость пала или не осталось королей.<br><b>${cfg.ztActions} действия за ход</b>, можно дважды одной фигурой. Стрелки показывают, что сделает орда: жёлтая — шаг, красная — удар. Кнопка «Зомби» над доской объясняет каждый тип.<br><b>Турели и пулемёты</b> без лимита, каждая следующая дороже (+${cfg.turretStep} и +${cfg.mgStep}). ${cfg.ztAmmo} выстрелов, потом перезарядка: своя фигура вплотную, действие и ${cfg.ztReloadCost} монет.<br>Зомби грызут постройки рядом с собой. Фермы ставятся и постройки продаются у короля, ладьи и ферзя. Аирдропы падают далеко от крепости, и орда может растоптать ящик. Карты действуют на зомби. Выбывшего союзника можно вернуть за ${cfg.reviveCost} монет.<br><b>Детали</b> общие на команду: падают с зомби (с сильных чаще, с босса 3) и лежат на земле, пока своя фигура не встанет на клетку; аирдроп даёт ещё 2. За ${cfg.upParts} детали турель, пулемёт, огнемёт или миномёт получают одно из двух улучшений (нажми на постройку). <b>Кузница</b>: своя фигура вплотную получает броню за ${cfg.armorParts} деталь, броня держит один укус. <b>Ветераны</b>: фигура, убившая ${cfg.vetStar} зомби, получает звезду и броню; каждые ${cfg.vetPromote} — повышение (пешка → конь, конь и слон → ладья).<br><b>Огнемёт</b> жжёт ${cfg.flamerRange} клетки вперёд без стрелка. <b>Колючая проволока</b> держит зомби на круг. <b>Склад патронов</b> подносит по патрону постройкам в 2 клетках.</p>
+    <h3>Режим ЗОМБИ ВМЕСТЕ</h3><p>Все игроки (и боты) — одна команда против орды. В центре общая <b>крепость</b> (${cfg.fortHp} прочности). Нужно отбить ${cfg.ztWaves} волн. Проигрыш — крепость пала или не осталось королей.<br><b>${cfg.ztActions} действия за ход</b>, можно дважды одной фигурой. Стрелки показывают, что сделает орда: жёлтая — шаг, красная — удар. Кнопка «Зомби» над доской объясняет каждый тип.<br><b>Турели и пулемёты</b> без лимита, каждая следующая дороже (+${cfg.turretStep} и +${cfg.mgStep}). ${cfg.ztAmmo} выстрелов, потом перезарядка: своя фигура вплотную, действие и ${cfg.ztReloadCost} монет.<br>Зомби грызут постройки рядом с собой. Фермы ставятся и постройки продаются у короля, ладьи и ферзя. Аирдропы падают далеко от крепости, и орда может растоптать ящик. Карты действуют на зомби. Выбывшего союзника можно вернуть за ${cfg.reviveCost} монет.<br><b>Детали</b> общие на команду: падают с зомби (с сильных чаще, с босса 3) и лежат на земле, пока своя фигура не встанет на клетку; аирдроп даёт ещё 2. За ${cfg.upParts} детали турель, пулемёт, огнемёт или миномёт получают одно из двух улучшений (нажми на постройку). <b>Кузница</b>: своя фигура вплотную получает броню за ${cfg.armorParts} деталь, броня держит один укус. <b>Ветераны</b>: фигура, убившая ${cfg.vetStar} зомби, получает звезду и броню; каждые ${cfg.vetPromote} — повышение (пешка → конь, конь и слон → ладья).<br><b>Огнемёт</b> жжёт ${cfg.flamerRange} клетки вперёд без стрелка. <b>Колючая проволока</b> держит зомби на круг. <b>Склад патронов</b> подносит по патрону постройкам в 2 клетках.<br><b>Машины</b> стоят на карте сломанными: комбайн (2 детали), пикап с пулемётом (2) и танк (3). Почини фигурой вплотную, посади водителя (не короля), езди и заправляйся (${cfg.refuelCost} монет за ${cfg.carFuel} поездок). Зомби грызут машины; сломанная выпускает водителя.<br><b>Гнёзда</b> вырастают на краю карты на ${cfg.nestWaves.join(', ')}-й волнах и выпускают зомби; ломаются одним ударом чего угодно. <b>Боссы</b>: на 5-й волне Таран (сносит постройки с одного удара), на 10-й Матка (рожает зомби каждый круг).<br><b>Финал</b>: на последней волне появляется площадка, через ${cfg.evacWait} круга прилетает Чинук. Победа — когда все живые короли стоят на площадке 3×3.</p>
     <h3>Режим ЗОМБИ</h3><p>С ${cfg.zombieFirst || 6}-го круга раз в ${cfg.zombieEvery || 4} круга с краёв арены вылезает волна зомби-пешек — минимум ${cfg.zombieMin || 4}, и каждая следующая больше (места появления помечены за круг). Зомби идут к ближайшей фигуре и кусают её; укушенная фигура через круг встаёт зомби той же фигуры и ходит по 2 клетки. Король от укуса погибает. Зомби, взятый любой фигурой, умирает насовсем (+${cfg.zombieReward || 1} монета); ракеты, миномёт и мины тоже их убивают.</p>
     <h3>Бриллиантовый ход !!</h3><p>Если ладья или ферзь берёт фигуру слабее себя и при этом встаёт под удар фигуры слабее себя — это жертва: ход помечается !! и играет особый звук. Просто для красоты.</p>
     <h3>Птицы с монетами</h3><p>Дважды за игру над экраном пролетает птица с мешочком монет. Кто первым по ней кликнет — получает 5 монет.</p>
@@ -4223,7 +4313,7 @@ function renderRules() {
 
 // ======================= ВЕРСИЯ =======================
 // Меняй при каждом обновлении: номер и три слова о главном.
-const VERSION = { n: 71, note: 'орда: детали, улучшения, кузница, ветераны, огнемёт, проволока, склад' };
+const VERSION = { n: 72, note: 'орда: машины, гнёзда, Таран и Матка, эвакуация' };
 $('ver').textContent = `version ${VERSION.n}: ${VERSION.note}`;
 
 // ======================= СТАРТ =======================

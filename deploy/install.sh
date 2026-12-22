@@ -71,16 +71,7 @@ EOF
 say "Автообновление из GitHub (раз в минуту)"
 cat > /usr/local/bin/chessarena-update <<'EOF'
 #!/usr/bin/env bash
-set -e
-cd /opt/chessarena
-git fetch -q origin main
-[ "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)" ] && exit 0
-OLD=$(git rev-parse HEAD:package-lock.json 2>/dev/null || true)
-git reset -q --hard origin/main
-[ "$OLD" = "$(git rev-parse HEAD:package-lock.json)" ] || npm ci --omit=dev --silent
-chown -R chessarena:chessarena /opt/chessarena
-systemctl restart chessarena
-echo "обновлено до $(git rev-parse --short HEAD)"
+exec bash /opt/chessarena/deploy/update.sh
 EOF
 chmod +x /usr/local/bin/chessarena-update
 cat > /etc/systemd/system/chessarena-update.service <<'EOF'

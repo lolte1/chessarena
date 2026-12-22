@@ -525,6 +525,10 @@ const server = http.createServer((req, res) => {
   if (url.pathname.startsWith('/api/p/')) return profileApi(req, res, url);
   if (url.pathname.startsWith('/api/music/')) return musicApi(req, res, url);
   if (url.pathname === '/api/new') { const code = newCode(); rooms.set(code, new Room(code)); return json(res, { code }); }
+  if (url.pathname === '/api/busy') {   // сколько идёт партий с живыми людьми — автообновление ждёт, пока станет 0
+    const n = [...rooms.values()].filter(r => r.S && !r.S.over && [...r.members.values()].some(m => !m.bot && m.connected)).length;
+    return json(res, { games: n });
+  }
   if (url.pathname === '/api/medals') {   // какие медали уже нарисованы: public/medals/<ключ>.png
     let list = []; try { list = fs.readdirSync(path.join(PUB, 'medals')).filter(f => /\.(png|webp|jpg)$/i.test(f)); } catch { /* */ }
     return json(res, list);
